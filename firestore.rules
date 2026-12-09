@@ -1,0 +1,96 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isMemberOfCoupleData(data) {
+      return isSignedIn() && (
+        data.get('user1Id', null) == request.auth.uid ||
+        data.get('user2Id', null) == request.auth.uid ||
+        request.auth.uid in data.get('memberIds', [])
+      );
+    }
+
+    function isCoupleMember(coupleId) {
+      return isSignedIn() &&
+        coupleId is string &&
+        exists(/databases/$(database)/documents/couples/$(coupleId)) &&
+        isMemberOfCoupleData(get(/databases/$(database)/documents/couples/$(coupleId)).data);
+    }
+
+    // Perfiles privados de usuario: solo el titular puede leer, crear, actualizar o borrar su perfil.
+    match /users/{userId} {
+      allow get, create, update, delete: if isOwner(userId);
+      allow list: if false;
+    }
+
+    // Salas de pareja (y preparadas para futuros modos solo / poliamoroso vía memberIds).
+    match /couples/{coupleId} {
+      // Un miembro puede leer su sala; un usuario autenticado también puede buscar
+      // una sala en espera (waiting_partner) mediante código de invitación (limit <= 1).
+      allow get: if resource != null && (
+        isMemberOfCoupleData(resource.data) ||
+        (isSignedIn() && resource.data.get('status', '') == 'waiting_partner')
+      );
+
+      allow list: if isSignedIn() &&
+        resource.data.get('status', '') == 'waiting_partner' &&
+        request.query.limit <= 1;
+
+      // Al crear la sala, user1Id debe ser el usuario autenticado y user2Id debe iniciar vacío.
+      allow create: if isSignedIn() &&
+        request.resource.data.get('user1Id', null) == request.auth.uid &&
+        request.resource.data.get('user2Id', null) == null;
+
+      // Actualizar:
+      // 1) Miembro existente (sin alterar user1Id ni user2Id).
+      // 2) Segundo usuario uniéndose a una sala en espera (waiting_partner) con user2Id vacío.
+      allow update: if (
+        isMemberOfCoupleData(resource.data) &&
+        request.resource.data.get('user1Id', null) == resource.data.get('user1Id', null) &&
+        request.resource.data.get('user2Id', null) == resource.data.get('user2Id', null)
+      ) || (
+        isSignedIn() &&
+        resource.data.get('status', '') == 'waiting_partner' &&
+        resource.data.get('user2Id', null) == null &&
+        request.resource.data.get('user1Id', null) == resource.data.get('user1Id', null) &&
+        request.resource.data.get('user2Id', null) == request.auth.uid
+      );
+
+      allow delete: if false;
+
+      // Buzón de cartas: solo los miembros de la sala pueden leer y enviar cartas.
+      match /letters/{letterId} {
+        allow read: if isCoupleMember(coupleId);
+        allow create: if isCoupleMember(coupleId) &&
+          request.resource.data.get('senderId', null) == request.auth.uid;
+        allow update: if isCoupleMember(coupleId) &&
+          request.resource.data.get('senderId', null) == resource.data.get('senderId', null);
+        allow delete: if false;
+      }
+    }
+
+    // Mascotas: únicamente accesibles por los miembros de la sala (coupleId) propietaria.
+    match /pets/{petId} {
+      allow get: if resource != null && isCoupleMember(resource.data.get('coupleId', ''));
+      allow list: if false;
+      allow create: if isCoupleMember(request.resource.data.get('coupleId', ''));
+      allow update: if isCoupleMember(resource.data.get('coupleId', '')) &&
+        request.resource.data.get('coupleId', '') == resource.data.get('coupleId', '');
+      allow delete: if false;
+    }
+
+    // Denegar cualquier otra colección o ruta no declarada explícitamente.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

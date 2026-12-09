@@ -41,7 +41,7 @@ The resulting bundle is `build/app/outputs/bundle/release/app-release.aab`.
 - Native Android Google sign-in has not been device-tested. Validate it and the Play app-signing certificate configuration in Firebase before a public release; reviewers use email/password.
 - Account deletion now surfaces errors and requests a recent login instead of silently reporting success. Shared room content is not automatically deleted when the profile is removed; privacy instructions describe the email request path.
 - Blocking, reporting and moderation of user content are absent in the current game. Review the applicable user-generated-content requirements before expanding beyond internal testing.
-- Firebase server security rules were not available in this repository and have not been audited.
+- Firestore security rules are versioned in `firestore.rules`, deployed to `garabu-a20b5`, and enforce authentication and room-membership isolation for `users`, `couples`, `letters`, and `pets`.
 
 ## Data declarations
 
