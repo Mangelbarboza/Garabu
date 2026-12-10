@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/services/audio_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../auth/data/auth_repository.dart';
 import '../../core/theme/garabu_theme.dart';
@@ -227,6 +228,7 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
     }
 
     if (hitIndices.isNotEmpty) {
+      ref.read(audioServiceProvider).playPet();
       // Orden inverso para remover
       hitIndices.sort((a, b) => b.compareTo(a));
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/services/audio_service.dart';
 import '../../../../core/theme/garabu_theme.dart';
 import '../../../../core/widgets/garabu_image.dart';
 import '../../../canvas/presentation/clothes_canvas_screen.dart';
@@ -62,7 +63,8 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
     // Asegurar que la prenda quede visible al editarla directamente sobre la mascota
     if (!_localEquippedIds.contains(garment.id) && _localEquippedIds.length < 5) {
       _localEquippedIds.add(garment.id);
-      ref.read(petRepositoryProvider).updateEquippedGarments(
+      ref.read(audioServiceProvider).playTap();
+    ref.read(petRepositoryProvider).updateEquippedGarments(
             petId: widget.pet.id,
             garmentIds: _localEquippedIds,
           );
@@ -89,6 +91,7 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
       }
     });
 
+    ref.read(audioServiceProvider).playTap();
     ref.read(petRepositoryProvider).updateEquippedGarments(
           petId: widget.pet.id,
           garmentIds: _localEquippedIds,

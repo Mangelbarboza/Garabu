@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
+import 'core/services/audio_service.dart';
 import 'core/theme/garabu_theme.dart';
 import 'features/auth/data/auth_repository.dart';
 import 'features/auth/presentation/auth_screen.dart';
@@ -36,16 +37,50 @@ Future<void> main() async {
   );
 }
 
-class GarabuApp extends StatelessWidget {
+class GarabuApp extends ConsumerStatefulWidget {
   const GarabuApp({super.key});
 
   @override
+  ConsumerState<GarabuApp> createState() => _GarabuAppState();
+}
+
+class _GarabuAppState extends ConsumerState<GarabuApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(audioServiceProvider).ensureBgmStarted();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final isResumed = state == AppLifecycleState.resumed;
+    ref.read(audioServiceProvider).onAppLifecycleChanged(isResumed);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Garabu',
-      debugShowCheckedModeBanner: false,
-      theme: GarabuTheme.lightTheme,
-      home: const AppRouter(),
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) {
+        ref.read(audioServiceProvider).ensureBgmStarted();
+      },
+      child: MaterialApp(
+        title: 'Garabu',
+        debugShowCheckedModeBanner: false,
+        theme: GarabuTheme.lightTheme,
+        home: const AppRouter(),
+      ),
     );
   }
 }

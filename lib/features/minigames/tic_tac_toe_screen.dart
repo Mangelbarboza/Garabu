@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/services/audio_service.dart';
 import '../../core/theme/garabu_theme.dart';
 import '../../core/widgets/notebook_background.dart';
 import '../auth/data/auth_repository.dart';
@@ -99,6 +100,11 @@ class _TicTacToeScreenState extends ConsumerState<TicTacToeScreen> {
 
       board[index] = mySymbol;
       final eval = evaluateTicTacToeBoard(board);
+      if (eval.winnerSymbol != null) {
+        ref.read(audioServiceProvider).playWin();
+      } else {
+        ref.read(audioServiceProvider).playTap();
+      }
 
       String newStatus = 'playing';
       String? winnerId;

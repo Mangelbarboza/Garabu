@@ -181,6 +181,20 @@ class SettingsBottomSheet extends ConsumerWidget {
                     onToggleMute: () => audioNotifier.toggleSoundMute(),
                     onChanged: (val) => audioNotifier.setSoundVolume(val),
                   ),
+
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Divider(color: GarabuTheme.warmSand, height: 1),
+                  ),
+
+                  // Control de Vibración Sutil
+                  _buildNotificationToggleRow(
+                    icon: Icons.vibration_rounded,
+                    label: 'Vibración sutil',
+                    subtitle: 'Respuesta háptica suave al tocar y jugar',
+                    value: audioSettings.hapticsEnabled,
+                    onChanged: audioNotifier.setHapticsEnabled,
+                  ),
                 ],
               ),
             ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/services/audio_service.dart';
 import '../../../../core/theme/garabu_theme.dart';
 import '../../../../core/widgets/garabu_image.dart';
 import '../../../canvas/domain/clothing_catalog.dart';
@@ -101,6 +102,7 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
 
   Future<void> _onBuyItem(String key, int price) async {
     setState(() => _animatingItemKey = key);
+    ref.read(audioServiceProvider).playCoin();
     final petRepo = ref.read(petRepositoryProvider);
     await petRepo.buyFruit(petId: widget.pet.id, fruitKey: key, quantity: 1, price: price);
     Future.delayed(const Duration(milliseconds: 280), () {
@@ -121,6 +123,7 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
       return;
     }
     setState(() => _animatingItemKey = item.id);
+    ref.read(audioServiceProvider).playCoin();
     final garment = await item.toGarmentItem();
     final petRepo = ref.read(petRepositoryProvider);
     await petRepo.buyGarment(petId: pet.id, garment: garment, price: item.price);

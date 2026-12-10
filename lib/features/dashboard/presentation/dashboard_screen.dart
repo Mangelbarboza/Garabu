@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/services/audio_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/offline_sync_service.dart';
 import '../../../core/theme/garabu_theme.dart';
@@ -371,6 +372,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     if (pet.isSleeping) return;
 
     final now = DateTime.now().millisecondsSinceEpoch;
+    ref.read(audioServiceProvider).playPet();
 
     // Generar partículas fluidas cada 140ms
     if (now - _lastParticleTime > 140) {
@@ -478,6 +480,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   void _feedPetDirectly(PetModel pet, FruitInfo fruit) async {
+    ref.read(audioServiceProvider).playEat();
     if (_heldFruit != null || _isFeedingMouthHovered) {
       setState(() {
         _heldFruit = null;
@@ -529,6 +532,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   void _onWaterGiven(PetModel pet) async {
+    ref.read(audioServiceProvider).playEat();
     final petRepo = ref.read(petRepositoryProvider);
     await petRepo.waterPet(petId: pet.id);
     _triggerInteraction();
@@ -553,6 +557,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   void _toggleLight(PetModel pet) async {
     final petRepo = ref.read(petRepositoryProvider);
     final willSleep = !pet.isSleeping;
+    final audio = ref.read(audioServiceProvider);
+    audio.playTap();
+    audio.setSleepingDuck(willSleep);
     await petRepo.toggleSleep(petId: pet.id, isSleeping: willSleep);
     _triggerInteraction();
 

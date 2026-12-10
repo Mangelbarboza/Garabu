@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:garabu/core/services/notification_service.dart';
 import 'package:garabu/features/pet/domain/pet_model.dart';
+import 'package:garabu/features/settings/data/audio_settings_provider.dart';
 import 'package:garabu/features/settings/data/notification_settings_provider.dart';
 
 void main() {
@@ -56,6 +57,22 @@ void main() {
       final sleepingPet = awakePet.copyWith(isSleeping: true);
       final sleepingTimes = computeVitalReminderTimes(sleepingPet, now: now);
       expect(sleepingTimes['sleep'], isNull);
+    });
+
+    test('AudioSettingsState serializa volumenes, mute y vibracion sutil', () {
+      const state = AudioSettingsState(
+        musicVolume: 0.5,
+        soundVolume: 0.75,
+        isMusicMuted: false,
+        isSoundMuted: true,
+        hapticsEnabled: false,
+      );
+      final decoded = AudioSettingsState.fromMap(state.toMap());
+      expect(decoded.musicVolume, 0.5);
+      expect(decoded.soundVolume, 0.75);
+      expect(decoded.effectiveMusicVolume, 0.5);
+      expect(decoded.effectiveSoundVolume, 0.0);
+      expect(decoded.hapticsEnabled, false);
     });
   });
 }

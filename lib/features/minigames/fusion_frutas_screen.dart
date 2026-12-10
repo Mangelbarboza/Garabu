@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/services/audio_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/garabu_theme.dart';
 import '../../core/utils/image_utils.dart';
@@ -360,6 +361,7 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
 
     final spec = kSuikaTiers[_currentTier];
     final clampedX = _aimX.clamp(spec.radius + 2, _boardWidth - spec.radius - 2);
+    ref.read(audioServiceProvider).playTap();
 
     setState(() {
       _bodies.add(
@@ -390,6 +392,11 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
 
     if (result.pointsEarned > 0) {
       _score += result.pointsEarned;
+      if (result.createdWaterGlass) {
+        ref.read(audioServiceProvider).playWin();
+      } else {
+        ref.read(audioServiceProvider).playMerge();
+      }
       for (int i = 0; i < result.mergePositions.length; i++) {
         final tier = kSuikaTiers[result.mergedTiers[i]];
         _popups.add(

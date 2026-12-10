@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/services/audio_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/garabu_theme.dart';
 import '../../core/utils/image_utils.dart';
@@ -263,6 +264,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
           caughtIndices.add(i);
 
           if (item.type == GarabutoType.bomb) {
+            ref.read(audioServiceProvider).playBomb();
             _lives = max(0, _lives - 1);
             _petReactionEmotion = PetEmotion.sad;
             _isBombShaking = true;
@@ -284,6 +286,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
               triggerGameOver = true;
             }
           } else if (item.type == GarabutoType.heart) {
+            ref.read(audioServiceProvider).playCoin();
             if (_lives < _maxLives) {
               _lives++;
               _popups.add(ScorePopup(
@@ -301,6 +304,11 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
             }
             _petReactionEmotion = PetEmotion.happy;
           } else {
+            if (item.type == GarabutoType.star) {
+              ref.read(audioServiceProvider).playCoin();
+            } else {
+              ref.read(audioServiceProvider).playMerge();
+            }
             _score += item.points;
             _petReactionEmotion = PetEmotion.happy;
             _popups.add(ScorePopup(
