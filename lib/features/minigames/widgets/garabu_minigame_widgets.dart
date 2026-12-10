@@ -14,24 +14,31 @@ import '../../pet/data/pet_repository.dart';
 import '../../pet/domain/pet_model.dart';
 
 /// Renderiza al Garabu del usuario con su cuerpo, ojos, boca y ropa equipada a cualquier escala.
+/// Mantiene la proporción exacta 1:1 del Dashboard (referencia 340 px) sin ojos gigantes.
 class GarabuPetAvatar extends StatelessWidget {
   final PetModel pet;
   final double size;
   final PetEmotion emotion;
   final bool mouthOpen;
+  final bool eyesOpen;
+  final Offset lookDirection;
 
   const GarabuPetAvatar({
     super.key,
     required this.pet,
     required this.size,
-    this.emotion = PetEmotion.happy,
+    this.emotion = PetEmotion.neutral,
     this.mouthOpen = false,
+    this.eyesOpen = true,
+    this.lookDirection = Offset.zero,
   });
 
   @override
   Widget build(BuildContext context) {
     final scaleFactor = size / 340.0;
-    final mouthSize = (size * 0.2).clamp(10.0, 28.0);
+    final eyeSize = StaticEyeOverlay.proportionalEyeSize(Size(size, size));
+    final mouthSize = (size * (32.0 / 340.0)).clamp(4.0, 42.0);
+    final cheerEyes = !eyesOpen && emotion == PetEmotion.happy;
 
     return SizedBox(
       width: size,
@@ -51,8 +58,10 @@ class GarabuPetAvatar extends StatelessWidget {
             color: Color(pet.eyesConfig.color),
             hasEyelashes: pet.eyesConfig.hasEyelashes,
             isLeft: true,
+            eyeSize: eyeSize,
             emotion: emotion,
-            isHappy: emotion == PetEmotion.happy,
+            isHappy: cheerEyes,
+            lookDirection: lookDirection,
           ),
           StaticEyeOverlay(
             position: pet.eyesConfig.rightEye,
@@ -60,8 +69,10 @@ class GarabuPetAvatar extends StatelessWidget {
             color: Color(pet.eyesConfig.color),
             hasEyelashes: pet.eyesConfig.hasEyelashes,
             isLeft: false,
+            eyeSize: eyeSize,
             emotion: emotion,
-            isHappy: emotion == PetEmotion.happy,
+            isHappy: cheerEyes,
+            lookDirection: lookDirection,
           ),
           Positioned(
             left: pet.eyesConfig.resolvedMouth.x * size - (mouthSize / 2),
@@ -186,6 +197,7 @@ class MinigameHudBar extends StatelessWidget {
   final VoidCallback onClose;
   final int score;
   final Widget? centerPill;
+  final Widget? extraRight;
   final CoupleModel? couple;
   final String gameKey;
 
@@ -194,6 +206,7 @@ class MinigameHudBar extends StatelessWidget {
     required this.onClose,
     required this.score,
     this.centerPill,
+    this.extraRight,
     this.couple,
     required this.gameKey,
   });
@@ -224,6 +237,10 @@ class MinigameHudBar extends StatelessWidget {
                 centerPill!,
               ],
               const Spacer(),
+              if (extraRight != null) ...[
+                extraRight!,
+                const SizedBox(width: 8),
+              ],
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                 decoration: BoxDecoration(

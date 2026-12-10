@@ -679,7 +679,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
                                 hasEyelashes: widget.pet.eyesConfig.hasEyelashes,
                                 isLeft: true,
                                 emotion: _petReactionEmotion,
-                                isHappy: _petReactionEmotion == PetEmotion.happy,
+                                isHappy: false,
                               ),
                               StaticEyeOverlay(
                                 position: widget.pet.eyesConfig.rightEye,
@@ -688,13 +688,13 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
                                 hasEyelashes: widget.pet.eyesConfig.hasEyelashes,
                                 isLeft: false,
                                 emotion: _petReactionEmotion,
-                                isHappy: _petReactionEmotion == PetEmotion.happy,
+                                isHappy: false,
                               ),
                               Positioned(
-                                left: widget.pet.eyesConfig.resolvedMouth.x * 92 - 9,
-                                top: widget.pet.eyesConfig.resolvedMouth.y * 92 - 5,
+                                left: widget.pet.eyesConfig.resolvedMouth.x * 92 - (92 * 32 / 340) / 2,
+                                top: widget.pet.eyesConfig.resolvedMouth.y * 92 - (92 * 32 / 340) * 0.28,
                                 child: MouthWidget(
-                                  size: 18,
+                                  size: 92 * (32.0 / 340.0),
                                   isOpen: _isItemCloseToMouth,
                                   emotion: _petReactionEmotion,
                                 ),

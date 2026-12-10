@@ -38,9 +38,10 @@ class EyeWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final lashExtra = hasEyelashes ? (size * (8.0 / 30.0)) : 0.0;
     return SizedBox(
       width: size,
-      height: size + (hasEyelashes ? 8 : 0),
+      height: size + lashExtra,
       child: CustomPaint(
         painter: _EyePainter(
           color: color,
@@ -78,6 +79,7 @@ class _EyePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final eyeDiameter = size.width;
+    final s = (eyeDiameter / 30.0).clamp(0.18, 2.5);
     final eyeCenter = Offset(
       eyeDiameter / 2,
       hasEyelashes ? (size.height - eyeDiameter / 2) : (size.height / 2),
@@ -92,44 +94,44 @@ class _EyePainter extends CustomPainter {
       final linePaint = Paint()
         ..color = const Color(0xFF2C2420)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.4
+        ..strokeWidth = (2.4 * s).clamp(0.85, 4.0)
         ..strokeCap = StrokeCap.round;
 
       final path = Path();
       if (isCheer) {
         // Arco hacia arriba (feliz)
-        path.moveTo(eyeCenter.dx - eyeDiameter * 0.45, eyeCenter.dy + 2);
+        path.moveTo(eyeCenter.dx - eyeDiameter * 0.45, eyeCenter.dy + 2 * s);
         path.quadraticBezierTo(
           eyeCenter.dx,
           eyeCenter.dy - eyeDiameter * 0.4,
           eyeCenter.dx + eyeDiameter * 0.45,
-          eyeCenter.dy + 2,
+          eyeCenter.dy + 2 * s,
         );
       } else {
         // Arco suave hacia abajo (sueño pacífico o parpadeo)
-        path.moveTo(eyeCenter.dx - eyeDiameter * 0.45, eyeCenter.dy - 2);
+        path.moveTo(eyeCenter.dx - eyeDiameter * 0.45, eyeCenter.dy - 2 * s);
         path.quadraticBezierTo(
           eyeCenter.dx,
           eyeCenter.dy + eyeDiameter * 0.35,
           eyeCenter.dx + eyeDiameter * 0.45,
-          eyeCenter.dy - 2,
+          eyeCenter.dy - 2 * s,
         );
       }
       canvas.drawPath(path, linePaint);
 
-      // Pestañas cuando está cerrado
+      // Pestañas cuando está cerrado (escaladas proporcionalmente)
       if (hasEyelashes) {
         final lashPaint = Paint()
           ..color = const Color(0xFF2C2420)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.8
+          ..strokeWidth = (1.8 * s).clamp(0.7, 3.2)
           ..strokeCap = StrokeCap.round;
 
         final midX = eyeCenter.dx;
         final midY = eyeCenter.dy + (isHappy ? -eyeDiameter * 0.2 : eyeDiameter * 0.2);
-        canvas.drawLine(Offset(midX - 5, midY), Offset(midX - 9, midY - 4), lashPaint);
-        canvas.drawLine(Offset(midX, midY), Offset(midX, midY - 5), lashPaint);
-        canvas.drawLine(Offset(midX + 5, midY), Offset(midX + 9, midY - 4), lashPaint);
+        canvas.drawLine(Offset(midX - 5 * s, midY), Offset(midX - 9 * s, midY - 4 * s), lashPaint);
+        canvas.drawLine(Offset(midX, midY), Offset(midX, midY - 5 * s), lashPaint);
+        canvas.drawLine(Offset(midX + 5 * s, midY), Offset(midX + 9 * s, midY - 4 * s), lashPaint);
       }
       return;
     }
@@ -148,11 +150,11 @@ class _EyePainter extends CustomPainter {
       ..style = PaintingStyle.fill;
     canvas.drawCircle(eyeCenter, eyeDiameter / 2, scleraPaint);
 
-    // Borde exterior
+    // Borde exterior proporcional
     final borderPaint = Paint()
       ..color = const Color(0xFF2C2420)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0;
+      ..strokeWidth = (2.0 * s).clamp(0.75, 3.5);
     canvas.drawCircle(eyeCenter, eyeDiameter / 2, borderPaint);
 
     // Iris del color seleccionado con desplazamiento de mirada
@@ -186,25 +188,25 @@ class _EyePainter extends CustomPainter {
 
     canvas.restore();
 
-    // Pestañas normales si el ojo está abierto
+    // Pestañas normales si el ojo está abierto (escaladas proporcionalmente)
     if (hasEyelashes) {
       final lashPaint = Paint()
         ..color = const Color(0xFF2C2420)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.8
+        ..strokeWidth = (1.8 * s).clamp(0.7, 3.2)
         ..strokeCap = StrokeCap.round;
 
       final topY = eyeCenter.dy - ((eyeDiameter / 2) * scaleY);
       final midX = eyeCenter.dx;
 
       if (isLeft) {
-        canvas.drawLine(Offset(midX - 4, topY + 2), Offset(midX - 9, topY - 5), lashPaint);
-        canvas.drawLine(Offset(midX, topY), Offset(midX - 1, topY - 7), lashPaint);
-        canvas.drawLine(Offset(midX + 4, topY + 2), Offset(midX + 6, topY - 5), lashPaint);
+        canvas.drawLine(Offset(midX - 4 * s, topY + 2 * s), Offset(midX - 9 * s, topY - 5 * s), lashPaint);
+        canvas.drawLine(Offset(midX, topY), Offset(midX - 1 * s, topY - 7 * s), lashPaint);
+        canvas.drawLine(Offset(midX + 4 * s, topY + 2 * s), Offset(midX + 6 * s, topY - 5 * s), lashPaint);
       } else {
-        canvas.drawLine(Offset(midX - 4, topY + 2), Offset(midX - 6, topY - 5), lashPaint);
-        canvas.drawLine(Offset(midX, topY), Offset(midX + 1, topY - 7), lashPaint);
-        canvas.drawLine(Offset(midX + 4, topY + 2), Offset(midX + 9, topY - 5), lashPaint);
+        canvas.drawLine(Offset(midX - 4 * s, topY + 2 * s), Offset(midX - 6 * s, topY - 5 * s), lashPaint);
+        canvas.drawLine(Offset(midX, topY), Offset(midX + 1 * s, topY - 7 * s), lashPaint);
+        canvas.drawLine(Offset(midX + 4 * s, topY + 2 * s), Offset(midX + 9 * s, topY - 5 * s), lashPaint);
       }
     }
   }
@@ -283,14 +285,15 @@ class DraggableEye extends StatelessWidget {
   }
 }
 
-/// Widget para renderizar un ojo estático con coordenadas relativas fijas
+/// Widget para renderizar un ojo estático con coordenadas relativas fijas.
+/// Si [eyeSize] no se especifica, escala automáticamente a la proporción del Dashboard (30 / 340).
 class StaticEyeOverlay extends StatelessWidget {
   final RelativePoint position;
   final Size canvasSize;
   final Color color;
   final bool hasEyelashes;
   final bool isLeft;
-  final double eyeSize;
+  final double? eyeSize;
   final double blinkProgress;
   final bool isHappy;
   final PetEmotion emotion;
@@ -303,23 +306,29 @@ class StaticEyeOverlay extends StatelessWidget {
     required this.color,
     required this.hasEyelashes,
     required this.isLeft,
-    this.eyeSize = 30.0,
+    this.eyeSize,
     this.blinkProgress = 0.0,
     this.isHappy = false,
     this.emotion = PetEmotion.neutral,
     this.lookDirection = Offset.zero,
   });
 
+  /// Calcula el tamaño proporcional del ojo respecto al tamaño del contenedor de la mascota.
+  static double proportionalEyeSize(Size canvasSize) {
+    return (canvasSize.shortestSide * (30.0 / 340.0)).clamp(3.2, 42.0);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final pixelX = (position.x * canvasSize.width) - (eyeSize / 2);
-    final pixelY = (position.y * canvasSize.height) - (eyeSize / 2);
+    final resolvedEyeSize = eyeSize ?? proportionalEyeSize(canvasSize);
+    final pixelX = (position.x * canvasSize.width) - (resolvedEyeSize / 2);
+    final pixelY = (position.y * canvasSize.height) - (resolvedEyeSize / 2);
 
     return Positioned(
       left: pixelX,
       top: pixelY,
       child: EyeWidget(
-        size: eyeSize,
+        size: resolvedEyeSize,
         color: color,
         hasEyelashes: hasEyelashes,
         isLeft: isLeft,
@@ -521,9 +530,10 @@ class _MouthSmilePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final s = (size.width / 28.0).clamp(0.22, 2.2);
     final strokePaint = Paint()
       ..color = const Color(0xFF2C2420)
-      ..strokeWidth = 2.4
+      ..strokeWidth = (2.4 * s).clamp(0.85, 3.8)
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
 
@@ -535,11 +545,11 @@ class _MouthSmilePainter extends CustomPainter {
     if (emotion == PetEmotion.sleeping && openProgress < 0.1) {
       final cx = size.width * 0.5;
       final cy = size.height * 0.5;
-      final rx = (size.width * 0.13) + (breathe * 1.6);
-      final ry = (size.height * 0.16) + (breathe * 2.2);
+      final rx = (size.width * 0.13) + (breathe * 1.6 * s);
+      final ry = (size.height * 0.16) + (breathe * 2.2 * s);
       canvas.drawOval(
         Rect.fromCenter(center: Offset(cx, cy), width: rx * 2, height: ry * 2),
-        strokePaint..strokeWidth = 2.0,
+        strokePaint..strokeWidth = (2.0 * s).clamp(0.8, 3.4),
       );
       return;
     }

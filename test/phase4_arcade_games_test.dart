@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:garabu/core/services/offline_sync_service.dart';
+import 'package:garabu/features/canvas/presentation/widgets/eye_widget.dart';
 import 'package:garabu/features/dashboard/presentation/widgets/game_center_bottom_sheet.dart';
 import 'package:garabu/features/lobby/domain/couple_model.dart';
 import 'package:garabu/features/minigames/frutas_match_screen.dart';
+import 'package:garabu/features/minigames/fusion_frutas_screen.dart';
 import 'package:garabu/features/minigames/widgets/game_custom_icon.dart';
 import 'package:garabu/features/pet/data/pet_repository.dart';
 import 'package:garabu/features/pet/domain/pet_model.dart';
@@ -142,6 +144,40 @@ void main() {
       // Esperamos que el timer de auto-cierre se limpie
       await tester.pump(const Duration(seconds: 5));
       expect(tester.takeException(), isNull);
+    });
+
+    test('StaticEyeOverlay.proportionalEyeSize escala ojos proporcionalmente en todos los tamaños', () {
+      final dashboardEye = StaticEyeOverlay.proportionalEyeSize(const Size(340, 340));
+      final atrapaEye = StaticEyeOverlay.proportionalEyeSize(const Size(92, 92));
+      final miniPetEye = StaticEyeOverlay.proportionalEyeSize(const Size(44, 44));
+
+      expect(dashboardEye, closeTo(30.0, 0.1));
+      expect(atrapaEye, closeTo(8.1, 0.2));
+      expect(miniPetEye, closeTo(3.9, 0.2));
+      expect(miniPetEye, lessThan(atrapaEye));
+      expect(atrapaEye, lessThan(dashboardEye));
+    });
+
+    test('Fusión de Frutas evoluciona después del Vaso de Agua sin desaparecer', () {
+      int idCounter = 1;
+      final now = DateTime.now();
+      final bodies = [
+        SuikaFruitBody(id: idCounter++, tier: 6, x: 140, y: 300, spawnedAt: now),
+        SuikaFruitBody(id: idCounter++, tier: 6, x: 185, y: 300, spawnedAt: now),
+      ];
+
+      final res = stepSuikaPhysics(
+        bodies: bodies,
+        boardWidth: 360,
+        boardHeight: 460,
+        dt: 0.016,
+        nextId: () => idCounter++,
+      );
+
+      expect(res.createdWaterGlass, true);
+      expect(bodies.length, 1);
+      expect(bodies.first.tier, 7);
+      expect(kSuikaTiers[bodies.first.tier].label, 'Vaso Dorado');
     });
   });
 }

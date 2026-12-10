@@ -40,12 +40,16 @@ const List<SuikaTierSpec> kSuikaTiers = [
   SuikaTierSpec(tier: 3, key: 'naranja', label: 'Naranja', radius: 38, mergePoints: 50, color: Color(0xFFFB8C00)),
   SuikaTierSpec(tier: 4, key: 'banano', label: 'Banano', radius: 46, mergePoints: 100, color: Color(0xFFFBC02D)),
   SuikaTierSpec(tier: 5, key: 'pina', label: 'Piña', radius: 55, mergePoints: 200, color: Color(0xFFFDD835)),
-  SuikaTierSpec(tier: 6, key: 'agua', label: 'Vaso de Agua', radius: 66, mergePoints: 500, color: Color(0xFF29B6F6)),
+  SuikaTierSpec(tier: 6, key: 'agua', label: 'Vaso de Agua', radius: 64, mergePoints: 500, color: Color(0xFF29B6F6)),
+  SuikaTierSpec(tier: 7, key: 'agua', label: 'Vaso Dorado', radius: 73, mergePoints: 1000, color: Color(0xFFFFB300)),
+  SuikaTierSpec(tier: 8, key: 'agua', label: 'Vaso Estelar', radius: 82, mergePoints: 2000, color: Color(0xFF7E57C2)),
+  SuikaTierSpec(tier: 9, key: 'agua', label: 'Vaso Leyenda', radius: 92, mergePoints: 4000, color: Color(0xFFFF4081)),
 ];
 
 class SuikaFruitBody {
   final int id;
   final int tier;
+  final int radiantRank; // Para evoluciones infinitas sobre Vaso Leyenda
   double x;
   double y;
   double vx;
@@ -56,6 +60,7 @@ class SuikaFruitBody {
   SuikaFruitBody({
     required this.id,
     required this.tier,
+    this.radiantRank = 0,
     required this.x,
     required this.y,
     this.vx = 0,
@@ -170,7 +175,7 @@ SuikaPhysicsStepResult stepSuikaPhysics({
               final nextTier = a.tier + 1;
               final nextSpec = kSuikaTiers[nextTier];
               pointsEarned += nextSpec.mergePoints;
-              if (nextTier == kSuikaTiers.length - 1) {
+              if (nextTier >= 6) {
                 createdWaterGlass = true;
               }
               mergePositions.add(Offset(midX, midY));
@@ -185,16 +190,33 @@ SuikaPhysicsStepResult stepSuikaPhysics({
                   x: clampedX,
                   y: clampedY,
                   vx: (a.vx + b.vx) * 0.25,
-                  vy: -70,
+                  vy: -85,
                   spawnedAt: DateTime.now(),
                 ),
               );
             } else {
-              // Dos Vasos de Agua juntos = Súper Bonus y liberan espacio
-              pointsEarned += 1000;
+              // Dos Vasos Leyenda evolucionan a un rango radiante superior en vez de desaparecer
+              final topSpec = kSuikaTiers.last;
+              final nextRank = max(a.radiantRank, b.radiantRank) + 1;
+              pointsEarned += 5000 * nextRank;
               createdWaterGlass = true;
               mergePositions.add(Offset(midX, midY));
               mergedTiers.add(kSuikaTiers.length - 1);
+
+              final clampedX = midX.clamp(topSpec.radius, boardWidth - topSpec.radius);
+              final clampedY = midY.clamp(topSpec.radius, boardHeight - topSpec.radius);
+              toAdd.add(
+                SuikaFruitBody(
+                  id: nextId(),
+                  tier: kSuikaTiers.length - 1,
+                  radiantRank: nextRank,
+                  x: clampedX,
+                  y: clampedY,
+                  vx: (a.vx + b.vx) * 0.2,
+                  vy: -95,
+                  spawnedAt: DateTime.now(),
+                ),
+              );
             }
             continue;
           }
@@ -299,6 +321,7 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
 
   DateTime? _lastDropTime;
   double _dangerSeconds = 0.0;
+  double _glowPhase = 0.0;
 
   @override
   void initState() {
@@ -382,6 +405,7 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
 
   void _onPhysicsTick() {
     const dt = 0.016;
+    _glowPhase += dt * 2.4;
     final result = stepSuikaPhysics(
       bodies: _bodies,
       boardWidth: _boardWidth,
@@ -402,8 +426,8 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
         _popups.add(
           _MergePopup(
             pos: result.mergePositions[i],
-            text: tier.tier == kSuikaTiers.length - 1
-                ? '¡${tier.label}! +${tier.mergePoints}'
+            text: tier.tier >= 6
+                ? '★ ${tier.label}! +${tier.mergePoints}'
                 : '+${tier.mergePoints}',
             color: tier.color,
           ),
@@ -619,33 +643,106 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
     );
   }
 
-  Widget _buildSpriteForTier(int tierIndex, double diameter) {
+  Widget _buildSpriteForTier(int tierIndex, double diameter, {int radiantRank = 0, bool isPreview = false}) {
     final spec = kSuikaTiers[tierIndex];
     final bytes = _decodedSprites[spec.key];
     final rawUrl = widget.pet.drawnFruits[spec.key];
+    final isEpic = tierIndex >= 6 && !isPreview;
+    final pulse = isEpic ? (0.5 + 0.5 * sin(_glowPhase * 2.0)) : 0.0;
 
-    return Container(
+    final innerSprite = bytes != null
+        ? Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true)
+        : (rawUrl != null && rawUrl.isNotEmpty)
+            ? GarabuImage(imageUrl: rawUrl, fit: BoxFit.contain)
+            : Center(
+                child: Icon(
+                  tierIndex >= 6 ? Icons.local_drink_rounded : Icons.eco_rounded,
+                  color: spec.color,
+                  size: diameter * 0.5,
+                ),
+              );
+
+    return SizedBox(
       width: diameter,
       height: diameter,
-      decoration: BoxDecoration(
-        color: spec.color.withValues(alpha: 0.14),
-        shape: BoxShape.circle,
-        border: Border.all(color: spec.color.withValues(alpha: 0.65), width: 1.8),
-      ),
-      padding: EdgeInsets.all(diameter * 0.08),
-      child: bytes != null
-          ? Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true)
-          : (rawUrl != null && rawUrl.isNotEmpty)
-              ? GarabuImage(imageUrl: rawUrl, fit: BoxFit.contain)
-              : Center(
-                  child: Icon(
-                    tierIndex == kSuikaTiers.length - 1
-                        ? Icons.local_drink_rounded
-                        : Icons.eco_rounded,
-                    color: spec.color,
-                    size: diameter * 0.5,
-                  ),
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          if (isEpic && tierIndex >= 7)
+            Positioned.fill(
+              child: CustomPaint(
+                painter: _EpicRaysPainter(
+                  color: spec.color,
+                  phase: _glowPhase,
+                  rayCount: tierIndex >= 9 ? 14 : (tierIndex == 8 ? 10 : 8),
                 ),
+              ),
+            ),
+          Container(
+            width: diameter,
+            height: diameter,
+            decoration: BoxDecoration(
+              gradient: isEpic
+                  ? RadialGradient(
+                      colors: [
+                        Colors.white.withValues(alpha: 0.92),
+                        spec.color.withValues(alpha: 0.26 + pulse * 0.14),
+                        spec.color.withValues(alpha: 0.45),
+                      ],
+                    )
+                  : null,
+              color: isEpic ? null : spec.color.withValues(alpha: 0.14),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: isEpic ? spec.color : spec.color.withValues(alpha: 0.65),
+                width: isEpic ? (tierIndex >= 8 ? 3.2 : 2.5) : 1.8,
+              ),
+              boxShadow: isEpic
+                  ? [
+                      BoxShadow(
+                        color: spec.color.withValues(alpha: 0.38 + pulse * 0.28),
+                        blurRadius: tierIndex >= 8 ? 18 : 11,
+                        spreadRadius: tierIndex >= 8 ? 3 : 1,
+                      ),
+                    ]
+                  : null,
+            ),
+            padding: EdgeInsets.all(diameter * 0.09),
+            child: innerSprite,
+          ),
+          if (isEpic && tierIndex >= 7)
+            Positioned(
+              top: -4,
+              right: -2,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                decoration: BoxDecoration(
+                  color: spec.color,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.white, width: 1.4),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.auto_awesome_rounded, size: 11, color: Colors.white),
+                    if (tierIndex >= 8 || radiantRank > 0) ...[
+                      const SizedBox(width: 2),
+                      Text(
+                        radiantRank > 0 ? 'x${radiantRank + 1}' : (tierIndex == 9 ? 'MAX' : '★'),
+                        style: const TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -747,11 +844,12 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
-                      for (int i = 0; i < kSuikaTiers.length; i++) ...[
-                        _buildSpriteForTier(i, 22),
-                        if (i < kSuikaTiers.length - 1)
+                      for (int i = 0; i < 7; i++) ...[
+                        _buildSpriteForTier(i, 22, isPreview: true),
+                        if (i < 6)
                           const Icon(Icons.arrow_forward_rounded, size: 12, color: GarabuTheme.warmSand),
                       ],
+                      const Icon(Icons.auto_awesome_rounded, size: 15, color: Color(0xFFFFB300)),
                     ],
                   ),
                 ),
@@ -857,7 +955,11 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
                                     top: 8,
                                     child: Opacity(
                                       opacity: 0.9,
-                                      child: _buildSpriteForTier(_currentTier, currentSpec.radius * 2),
+                                      child: _buildSpriteForTier(
+                                        _currentTier,
+                                        currentSpec.radius * 2,
+                                        isPreview: true,
+                                      ),
                                     ),
                                   ),
 
@@ -868,7 +970,11 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
                                     top: b.y - b.radius,
                                     child: Transform.rotate(
                                       angle: b.angle,
-                                      child: _buildSpriteForTier(b.tier, b.radius * 2),
+                                      child: _buildSpriteForTier(
+                                        b.tier,
+                                        b.radius * 2,
+                                        radiantRank: b.radiantRank,
+                                      ),
                                     ),
                                   ),
 
@@ -907,4 +1013,41 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
       ),
     );
   }
+}
+
+class _EpicRaysPainter extends CustomPainter {
+  final Color color;
+  final double phase;
+  final int rayCount;
+
+  _EpicRaysPainter({
+    required this.color,
+    required this.phase,
+    required this.rayCount,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final baseR = size.width * 0.5;
+    final rayPaint = Paint()
+      ..color = color.withValues(alpha: 0.55)
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round;
+
+    for (int i = 0; i < rayCount; i++) {
+      final a = phase + (i * 2 * pi / rayCount);
+      final inner = baseR + 2;
+      final outer = baseR + (i.isEven ? 11.0 : 7.0) + sin(phase * 3 + i) * 2.5;
+      canvas.drawLine(
+        Offset(center.dx + cos(a) * inner, center.dy + sin(a) * inner),
+        Offset(center.dx + cos(a) * outer, center.dy + sin(a) * outer),
+        rayPaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _EpicRaysPainter oldDelegate) =>
+      oldDelegate.phase != phase || oldDelegate.color != color || oldDelegate.rayCount != rayCount;
 }
