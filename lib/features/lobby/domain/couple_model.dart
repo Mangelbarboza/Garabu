@@ -17,6 +17,7 @@ class CoupleModel {
   final Map<String, int> gameRecords;
   final Map<String, dynamic>? activeTrivia;
   final Map<String, dynamic>? activePinturillo;
+  final Map<String, dynamic>? activeTicTacToe;
   final String? user1LastInteractionDate;
   final String? user2LastInteractionDate;
   final DateTime? user1LastSeen;
@@ -42,6 +43,7 @@ class CoupleModel {
     this.gameRecords = const {},
     this.activeTrivia,
     this.activePinturillo,
+    this.activeTicTacToe,
     this.user1LastInteractionDate,
     this.user2LastInteractionDate,
     this.user1LastSeen,
@@ -112,6 +114,7 @@ class CoupleModel {
       'gameRecords': gameRecords,
       'activeTrivia': activeTrivia,
       'activePinturillo': activePinturillo,
+      'activeTicTacToe': activeTicTacToe,
       'user1LastInteractionDate': user1LastInteractionDate,
       'user2LastInteractionDate': user2LastInteractionDate,
       'user1LastSeen': user1LastSeen?.toIso8601String(),
@@ -155,6 +158,9 @@ class CoupleModel {
       activePinturillo: map['activePinturillo'] is Map<String, dynamic>
           ? map['activePinturillo'] as Map<String, dynamic>
           : null,
+      activeTicTacToe: map['activeTicTacToe'] is Map<String, dynamic>
+          ? map['activeTicTacToe'] as Map<String, dynamic>
+          : null,
       user1LastInteractionDate: map['user1LastInteractionDate'] as String?,
       user2LastInteractionDate: map['user2LastInteractionDate'] as String?,
       user1LastSeen: map['user1LastSeen'] != null
@@ -188,6 +194,7 @@ class CoupleModel {
     Map<String, int>? gameRecords,
     Map<String, dynamic>? activeTrivia,
     Map<String, dynamic>? activePinturillo,
+    Map<String, dynamic>? activeTicTacToe,
     String? user1LastInteractionDate,
     String? user2LastInteractionDate,
     DateTime? user1LastSeen,
@@ -213,6 +220,7 @@ class CoupleModel {
       gameRecords: gameRecords ?? this.gameRecords,
       activeTrivia: activeTrivia ?? this.activeTrivia,
       activePinturillo: activePinturillo ?? this.activePinturillo,
+      activeTicTacToe: activeTicTacToe ?? this.activeTicTacToe,
       user1LastInteractionDate:
           user1LastInteractionDate ?? this.user1LastInteractionDate,
       user2LastInteractionDate:

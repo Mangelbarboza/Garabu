@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/services/offline_sync_service.dart';
 import '../../../core/theme/garabu_theme.dart';
 import '../../../core/widgets/notebook_background.dart';
 import '../../../core/widgets/garabu_image.dart';
@@ -150,12 +151,29 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     );
     _scheduleSimultaneousBlink();
 
-    // 5. Verificar y actualizar racha diaria del calendario
+    // 5. Verificar racha diaria y sincronizar recompensas offline pendientes
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         ref.read(lobbyRepositoryProvider).verifyAndUpdateDailyStreak(widget.couple.id);
+        _syncOfflineRewardsIfNeeded();
       }
     });
+  }
+
+  Future<void> _syncOfflineRewardsIfNeeded() async {
+    final syncedCoins = await ref.read(offlineSyncServiceProvider).syncPendingRewards(
+          petRepo: ref.read(petRepositoryProvider),
+          lobbyRepo: ref.read(lobbyRepositoryProvider),
+        );
+    if (syncedCoins > 0 && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('¡Conexión recuperada! Se sincronizaron +$syncedCoins monedas ganadas sin conexión.'),
+          backgroundColor: const Color(0xFF2E7D32),
+          duration: const Duration(seconds: 3),
+        ),
+      );
+    }
   }
 
   void _triggerInteraction() {
@@ -1057,6 +1075,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   @override
   Widget build(BuildContext context) {
+    // Escuchar reconexión de red para sincronizar monedas ganadas sin internet
+    ref.listen<AsyncValue<bool>>(connectivityStatusProvider, (prev, next) {
+      if (next.value == true && prev?.value == false) {
+        _syncOfflineRewardsIfNeeded();
+      }
+    });
+
     final coupleAsync = ref.watch(currentCoupleProvider(widget.couple.id));
     final currentCouple = coupleAsync.value ?? widget.couple;
     final activePetId = currentCouple.resolvedActivePetId;

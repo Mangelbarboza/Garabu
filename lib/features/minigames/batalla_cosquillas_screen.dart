@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/services/offline_sync_service.dart';
 import '../auth/data/auth_repository.dart';
 import '../../core/theme/garabu_theme.dart';
 import '../../core/widgets/garabu_image.dart';
@@ -304,24 +305,24 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
     _fleaJumpTimer?.cancel();
     _feverTimer?.cancel();
 
-    // Recompensa en monedas Garabu🪙 (mínimo 12, proporcional a la puntuación)
+    // Recompensa en monedas Garabu (mínimo 12, proporcional a la puntuación) con soporte offline
     final earnedCoins = max(12, (_score / 2.2).round());
-    final petRepo = ref.read(petRepositoryProvider);
-    await petRepo.addCoins(petId: widget.pet.id, amount: earnedCoins);
-    await petRepo.petAnimal(petId: widget.pet.id); // Aumenta felicidad
-    await petRepo.addExperience(petId: widget.pet.id, expDelta: 45); // +45 EXP
-
-    // Guardar récord del usuario en la pareja
-    if (widget.couple != null) {
-      final authUser = ref.read(currentUserProvider);
-      final userId = authUser?.id ?? widget.couple!.user1Id;
-      await ref.read(lobbyRepositoryProvider).recordGameScore(
-            coupleId: widget.couple!.id,
-            gameKey: 'batalla_cosquillas',
+    final authUser = ref.read(currentUserProvider);
+    final userId = authUser?.id ?? widget.couple?.user1Id;
+    final savedOffline = await ref.read(offlineSyncServiceProvider).submitSoloGameReward(
+          petRepo: ref.read(petRepositoryProvider),
+          lobbyRepo: ref.read(lobbyRepositoryProvider),
+          reward: PendingSoloReward(
+            petId: widget.pet.id,
+            coupleId: widget.couple?.id,
             userId: userId,
+            gameKey: 'batalla_cosquillas',
             score: _score,
-          );
-    }
+            coins: earnedCoins,
+            exp: 45,
+            createdAt: DateTime.now(),
+          ),
+        );
 
     if (!mounted) return;
 
@@ -391,8 +392,15 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
             ),
             const SizedBox(height: 8),
             Text(
-              '¡${widget.pet.name} no para de reír de felicidad!',
-              style: const TextStyle(fontSize: 11.5, color: Color(0xFF2E7D32), fontWeight: FontWeight.w600),
+              savedOffline
+                  ? 'Sin conexión: tus monedas se sincronizarán al recuperar red.'
+                  : '¡${widget.pet.name} no para de reír de felicidad!',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: savedOffline ? const Color(0xFF0277BD) : const Color(0xFF2E7D32),
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ],
         ),

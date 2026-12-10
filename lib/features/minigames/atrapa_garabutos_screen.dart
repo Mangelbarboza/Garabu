@@ -1,38 +1,39 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../auth/data/auth_repository.dart';
+import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/garabu_theme.dart';
+import '../../core/utils/image_utils.dart';
 import '../../core/widgets/garabu_image.dart';
 import '../../core/widgets/notebook_background.dart';
+import '../auth/data/auth_repository.dart';
+import '../canvas/presentation/widgets/eye_widget.dart';
 import '../lobby/data/lobby_repository.dart';
 import '../lobby/domain/couple_model.dart';
-import '../canvas/presentation/widgets/eye_widget.dart';
 import '../pet/data/pet_repository.dart';
 import '../pet/domain/pet_model.dart';
 
 enum GarabutoType {
-  apple,
-  orange,
-  banana,
-  grape,
+  fruit,
   star,
   heart,
   bomb,
-  clock,
 }
 
 class FallingGarabuto {
   final UniqueKey id = UniqueKey();
   final GarabutoType type;
-  double x; // Posición horizontal (0.0 a 1.0)
-  double y; // Posición vertical (0.0 a 1.0)
+  final String? fruitKey; // 'banano', 'manzana', 'pera', 'naranja', 'uva', 'pina'
+  double x; // 0.0 a 1.0
+  double y; // 0.0 a 1.0
   final double speed;
   final double rotation;
 
   FallingGarabuto({
     required this.type,
+    this.fruitKey,
     required this.x,
     required this.y,
     required this.speed,
@@ -41,58 +42,27 @@ class FallingGarabuto {
 
   int get points {
     switch (type) {
-      case GarabutoType.apple:
-      case GarabutoType.orange:
-      case GarabutoType.banana:
-      case GarabutoType.grape:
+      case GarabutoType.fruit:
         return 10;
       case GarabutoType.heart:
-        return 15;
+        return 20;
       case GarabutoType.star:
-        return 25;
-      case GarabutoType.clock:
-        return 10;
+        return 30;
       case GarabutoType.bomb:
         return 0;
     }
   }
 
-  Color get color {
+  Color get accentColor {
     switch (type) {
-      case GarabutoType.apple:
-        return const Color(0xFFE53935);
-      case GarabutoType.orange:
-        return const Color(0xFFFB8C00);
-      case GarabutoType.banana:
-        return const Color(0xFFFBC02D);
-      case GarabutoType.grape:
-        return const Color(0xFF8E24AA);
+      case GarabutoType.fruit:
+        return GarabuTheme.primaryBrown;
       case GarabutoType.heart:
         return const Color(0xFFE91E63);
       case GarabutoType.star:
         return const Color(0xFFFFB300);
-      case GarabutoType.clock:
-        return const Color(0xFF00B0FF);
       case GarabutoType.bomb:
         return const Color(0xFF263238);
-    }
-  }
-
-  IconData get icon {
-    switch (type) {
-      case GarabutoType.apple:
-      case GarabutoType.orange:
-      case GarabutoType.banana:
-      case GarabutoType.grape:
-        return Icons.eco_rounded;
-      case GarabutoType.heart:
-        return Icons.favorite_rounded;
-      case GarabutoType.star:
-        return Icons.star_rounded;
-      case GarabutoType.clock:
-        return Icons.alarm_rounded;
-      case GarabutoType.bomb:
-        return Icons.dangerous_rounded;
     }
   }
 }
@@ -110,6 +80,12 @@ class ScorePopup {
     required this.text,
     required this.color,
   });
+}
+
+String formatStopwatchSeconds(int totalSeconds) {
+  final mins = (totalSeconds ~/ 60).toString().padLeft(2, '0');
+  final secs = (totalSeconds % 60).toString().padLeft(2, '0');
+  return '$mins:$secs';
 }
 
 class AtrapaGarabutosScreen extends ConsumerStatefulWidget {
@@ -130,15 +106,21 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
     with SingleTickerProviderStateMixin {
   final Random _random = Random();
   Timer? _gameTimer;
-  Timer? _spawnTimer;
+  Timer? _stopwatchTimer;
   Timer? _reactionResetTimer;
 
+  static const int _maxLives = 3;
+
   int _score = 0;
-  int _timeLeft = 35; // Segundos por partida
+  int _lives = _maxLives;
+  int _elapsedSeconds = 0;
+  int _msSinceLastSpawn = 0;
   bool _isPlaying = true;
-  double _basketNormalizedX = 0.5; // Posición horizontal del cesto (0.0 a 1.0)
+  double _basketNormalizedX = 0.5;
   final List<FallingGarabuto> _items = [];
   final List<ScorePopup> _popups = [];
+
+  final Map<String, Uint8List> _decodedFruitBytes = {};
 
   PetEmotion _petReactionEmotion = PetEmotion.happy;
   bool _isBombShaking = false;
@@ -146,7 +128,10 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
 
   bool get _isItemCloseToMouth {
     for (final it in _items) {
-      if (it.y > 0.65 && it.y < 0.88 && (it.x - _basketNormalizedX).abs() < 0.18) {
+      if (it.type != GarabutoType.bomb &&
+          it.y > 0.65 &&
+          it.y < 0.88 &&
+          (it.x - _basketNormalizedX).abs() < 0.18) {
         return true;
       }
     }
@@ -156,82 +141,108 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
   @override
   void initState() {
     super.initState();
+    for (final key in kRequiredFruitGameKeys) {
+      final raw = widget.pet.drawnFruits[key];
+      if (raw != null && raw.isNotEmpty) {
+        final bytes = decodeDataUri(raw);
+        if (bytes != null) {
+          _decodedFruitBytes[key] = bytes;
+        }
+      }
+    }
     _startGame();
   }
 
   @override
   void dispose() {
     _gameTimer?.cancel();
-    _spawnTimer?.cancel();
+    _stopwatchTimer?.cancel();
     _reactionResetTimer?.cancel();
     super.dispose();
   }
 
+  /// Dificultad progresiva: empieza lento (0.0) y escala suavemente con el tiempo y puntaje.
+  double get _difficultyFactor {
+    final byTime = _elapsedSeconds / 90.0; // alcanza 1.0 al 1:30 y sigue subiendo suavemente
+    final byScore = _score / 600.0;
+    return (byTime * 0.65 + byScore * 0.35).clamp(0.0, 2.2);
+  }
+
+  int get _currentSpawnIntervalMs {
+    return (900 - (_difficultyFactor * 270)).round().clamp(300, 900);
+  }
+
   void _startGame() {
     _score = 0;
-    _timeLeft = 35;
+    _lives = _maxLives;
+    _elapsedSeconds = 0;
+    _msSinceLastSpawn = 0;
     _isPlaying = true;
     _items.clear();
     _popups.clear();
     _petReactionEmotion = PetEmotion.happy;
+    _isBombShaking = false;
 
-    // Loop de actualización física del juego (60 FPS)
     _gameTimer?.cancel();
     _gameTimer = Timer.periodic(const Duration(milliseconds: 20), (timer) {
       if (!_isPlaying) return;
+      _msSinceLastSpawn += 20;
+      if (_msSinceLastSpawn >= _currentSpawnIntervalMs) {
+        _msSinceLastSpawn = 0;
+        _spawnGarabuto();
+      }
       _updatePhysics();
     });
 
-    // Spawner de garabutos
-    _spawnTimer?.cancel();
-    _spawnTimer = Timer.periodic(const Duration(milliseconds: 520), (timer) {
-      if (!_isPlaying) return;
-      _spawnGarabuto();
-    });
-
-    // Countdown timer de 1 segundo
-    Timer.periodic(const Duration(seconds: 1), (timer) {
+    _stopwatchTimer?.cancel();
+    _stopwatchTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) {
         timer.cancel();
         return;
       }
-      if (_timeLeft > 0 && _isPlaying) {
-        setState(() => _timeLeft--);
-      } else if (_timeLeft <= 0 && _isPlaying) {
-        timer.cancel();
-        _endGame();
+      if (_isPlaying) {
+        setState(() => _elapsedSeconds++);
       }
     });
   }
 
   void _spawnGarabuto() {
+    final diff = _difficultyFactor;
+    final bombChance = (0.12 + diff * 0.08).clamp(0.12, 0.28);
+    // Más probabilidad de corazón si faltan vidas
+    final heartChance = _lives < _maxLives ? 0.11 : 0.04;
+    const starChance = 0.08;
+
     final randVal = _random.nextDouble();
     GarabutoType chosenType;
-    if (randVal < 0.15) {
-      chosenType = GarabutoType.bomb; // 15% bomba (-5s)
-    } else if (randVal < 0.25) {
-      chosenType = GarabutoType.clock; // 10% reloj (+5s)
-    } else if (randVal < 0.35) {
-      chosenType = GarabutoType.star; // 10% estrella (+25)
-    } else if (randVal < 0.45) {
-      chosenType = GarabutoType.heart; // 10% corazón (+15)
+    String? fruitKey;
+
+    if (randVal < bombChance) {
+      chosenType = GarabutoType.bomb;
+    } else if (randVal < bombChance + heartChance) {
+      chosenType = GarabutoType.heart;
+    } else if (randVal < bombChance + heartChance + starChance) {
+      chosenType = GarabutoType.star;
     } else {
-      const basicFruits = [GarabutoType.apple, GarabutoType.orange, GarabutoType.banana, GarabutoType.grape];
-      chosenType = basicFruits[_random.nextInt(basicFruits.length)];
+      chosenType = GarabutoType.fruit;
+      fruitKey = kRequiredFruitGameKeys[_random.nextInt(kRequiredFruitGameKeys.length)];
     }
 
-    final speed = 0.009 + (_random.nextDouble() * 0.008);
+    // Empieza lento (~0.0052) y acelera progresivamente
+    final baseSpeed = 0.0052 + (diff * 0.0046);
+    final speed = (baseSpeed + _random.nextDouble() * 0.0032).clamp(0.0048, 0.019);
     final rotation = (_random.nextDouble() - 0.5) * 0.35;
 
-    setState(() {
-      _items.add(FallingGarabuto(
+    _items.add(
+      FallingGarabuto(
         type: chosenType,
+        fruitKey: fruitKey,
         x: 0.1 + (_random.nextDouble() * 0.8),
-        y: -0.05,
+        y: -0.06,
         speed: speed,
         rotation: rotation,
-      ));
-    });
+      ),
+    );
   }
 
   void _updatePhysics() {
@@ -239,25 +250,25 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
 
     final caughtIndices = <int>[];
     final expiredIndices = <int>[];
+    bool triggerGameOver = false;
 
     for (int i = 0; i < _items.length; i++) {
       final item = _items[i];
       item.y += item.speed;
 
-      // Colisión con la canasta (cerca del fondo, y: 0.78 a 0.92)
-      if (item.y >= 0.78 && item.y <= 0.92) {
+      // Colisión con la mascota (y: 0.76 a 0.91)
+      if (item.y >= 0.76 && item.y <= 0.91) {
         final distanceX = (item.x - _basketNormalizedX).abs();
-        if (distanceX < 0.14) {
+        if (distanceX < 0.145) {
           caughtIndices.add(i);
 
           if (item.type == GarabutoType.bomb) {
-            _timeLeft = max(0, _timeLeft - 5);
-            _score = max(0, _score - 5);
+            _lives = max(0, _lives - 1);
             _petReactionEmotion = PetEmotion.sad;
             _isBombShaking = true;
             _popups.add(ScorePopup(
-              position: Offset(item.x, 0.76),
-              text: '-5s ¡BOMBA!',
+              position: Offset(item.x, 0.74),
+              text: '-1 vida',
               color: const Color(0xFFD32F2F),
             ));
             _reactionResetTimer?.cancel();
@@ -269,26 +280,33 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
                 });
               }
             });
-          } else if (item.type == GarabutoType.clock) {
-            _timeLeft += 5;
-            _score += item.points;
+            if (_lives <= 0) {
+              triggerGameOver = true;
+            }
+          } else if (item.type == GarabutoType.heart) {
+            if (_lives < _maxLives) {
+              _lives++;
+              _popups.add(ScorePopup(
+                position: Offset(item.x, 0.74),
+                text: '+1 vida',
+                color: const Color(0xFFE91E63),
+              ));
+            } else {
+              _score += item.points;
+              _popups.add(ScorePopup(
+                position: Offset(item.x, 0.74),
+                text: '+${item.points}',
+                color: const Color(0xFFE91E63),
+              ));
+            }
             _petReactionEmotion = PetEmotion.happy;
-            _popups.add(ScorePopup(
-              position: Offset(item.x, 0.76),
-              text: '+5s ¡TIEMPO!',
-              color: const Color(0xFF00E676),
-            ));
-            _reactionResetTimer?.cancel();
-            _reactionResetTimer = Timer(const Duration(milliseconds: 600), () {
-              if (mounted) setState(() => _petReactionEmotion = PetEmotion.happy);
-            });
           } else {
             _score += item.points;
             _petReactionEmotion = PetEmotion.happy;
             _popups.add(ScorePopup(
-              position: Offset(item.x, 0.76),
+              position: Offset(item.x, 0.74),
               text: '+${item.points}',
-              color: item.color,
+              color: item.accentColor,
             ));
           }
         }
@@ -297,14 +315,12 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
       }
     }
 
-    // Actualizar popups flotantes
     for (final p in _popups) {
       p.offsetY -= 0.004;
       p.opacity = (p.opacity - 0.035).clamp(0.0, 1.0);
     }
     _popups.removeWhere((p) => p.opacity <= 0.05);
 
-    // Eliminar atrapados y caídos
     final toRemove = {...caughtIndices, ...expiredIndices}.toList()
       ..sort((a, b) => b.compareTo(a));
     for (final idx in toRemove) {
@@ -314,33 +330,59 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
     }
 
     setState(() {});
+
+    if (triggerGameOver) {
+      _endGame();
+    }
   }
 
   Future<void> _endGame() async {
+    if (!_isPlaying) return;
     setState(() => _isPlaying = false);
     _gameTimer?.cancel();
-    _spawnTimer?.cancel();
+    _stopwatchTimer?.cancel();
 
-    // Recompensa en monedas Garabu🪙 (mínimo 10, proporcional a la puntuación)
-    final earnedCoins = max(10, (_score / 2.5).round());
-    final petRepo = ref.read(petRepositoryProvider);
-    await petRepo.addCoins(petId: widget.pet.id, amount: earnedCoins);
-    await petRepo.petAnimal(petId: widget.pet.id); // Aumenta felicidad
-    await petRepo.addExperience(petId: widget.pet.id, expDelta: 40); // +40 EXP
+    final earnedCoins = max(10, (_score / 3.0).round());
+    final authUser = ref.read(currentUserProvider);
+    final userId = authUser?.id ?? widget.couple?.user1Id;
 
-    // Guardar récord del usuario en la pareja
-    if (widget.couple != null) {
-      final authUser = ref.read(currentUserProvider);
-      final userId = authUser?.id ?? widget.couple!.user1Id;
-      await ref.read(lobbyRepositoryProvider).recordGameScore(
-            coupleId: widget.couple!.id,
-            gameKey: 'atrapa_garabutos',
+    final savedOffline = await ref.read(offlineSyncServiceProvider).submitSoloGameReward(
+          petRepo: ref.read(petRepositoryProvider),
+          lobbyRepo: ref.read(lobbyRepositoryProvider),
+          reward: PendingSoloReward(
+            petId: widget.pet.id,
+            coupleId: widget.couple?.id,
             userId: userId,
+            gameKey: 'atrapa_garabutos',
             score: _score,
-          );
-    }
+            extraRecordKey: 'atrapa_garabutos_time',
+            extraRecordValue: _elapsedSeconds,
+            coins: earnedCoins,
+            exp: 40,
+            createdAt: DateTime.now(),
+          ),
+        );
 
     if (!mounted) return;
+
+    final u1 = widget.couple?.user1Name ?? 'Jugador 1';
+    final u2 = widget.couple?.user2Name ?? 'Pareja';
+    final recU1 = max(
+      widget.couple?.gameRecords['atrapa_garabutos_${widget.couple?.user1Id}'] ?? 0,
+      userId == widget.couple?.user1Id ? _score : 0,
+    );
+    final recU2 = max(
+      widget.couple?.gameRecords['atrapa_garabutos_${widget.couple?.user2Id}'] ?? 0,
+      userId == widget.couple?.user2Id ? _score : 0,
+    );
+    final timeU1 = max(
+      widget.couple?.gameRecords['atrapa_garabutos_time_${widget.couple?.user1Id}'] ?? 0,
+      userId == widget.couple?.user1Id ? _elapsedSeconds : 0,
+    );
+    final timeU2 = max(
+      widget.couple?.gameRecords['atrapa_garabutos_time_${widget.couple?.user2Id}'] ?? 0,
+      userId == widget.couple?.user2Id ? _elapsedSeconds : 0,
+    );
 
     showDialog(
       context: context,
@@ -350,13 +392,12 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: const Row(
           children: [
-            Icon(Icons.stars_rounded, color: Color(0xFFFFA000), size: 28),
+            Icon(Icons.emoji_events_rounded, color: Color(0xFFFFA000), size: 28),
             SizedBox(width: 8),
-            Text(
-              '¡Tiempo Terminado!',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
+            Expanded(
+              child: Text(
+                '¡Fin de la Partida!',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
               ),
             ),
           ],
@@ -367,18 +408,22 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
             Text(
               '$_score',
               style: const TextStyle(
-                fontSize: 44,
+                fontSize: 42,
                 fontWeight: FontWeight.bold,
                 color: GarabuTheme.primaryBrown,
               ),
             ),
-            const Text(
-              'Puntos alcanzados',
-              style: TextStyle(fontSize: 13, color: GarabuTheme.textSecondary),
+            Text(
+              'Puntos · Tiempo: ${formatStopwatchSeconds(_elapsedSeconds)}',
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: GarabuTheme.textSecondary,
+              ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
                 color: const Color(0xFFFFF8E1),
                 borderRadius: BorderRadius.circular(16),
@@ -387,12 +432,12 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(Icons.monetization_on_rounded, color: Color(0xFFFFA000), size: 22),
-                  const SizedBox(width: 8),
+                  const Icon(Icons.monetization_on_rounded, color: Color(0xFFFFA000), size: 20),
+                  const SizedBox(width: 6),
                   Text(
-                    '+$earnedCoins Monedas | +40 EXP',
+                    '+$earnedCoins Monedas · +40 EXP',
                     style: const TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 13,
                       fontWeight: FontWeight.bold,
                       color: Color(0xFFE65100),
                     ),
@@ -400,11 +445,60 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
                 ],
               ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              '¡La felicidad de ${widget.pet.name} aumentó!',
-              style: const TextStyle(fontSize: 11.5, color: Color(0xFF2E7D32), fontWeight: FontWeight.w600),
-            ),
+            if (widget.couple != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: GarabuTheme.warmSand),
+                ),
+                child: Column(
+                  children: [
+                    const Text(
+                      'Récords de los padres',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: GarabuTheme.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '$u1: $recU1 pts (${formatStopwatchSeconds(timeU1)})',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: GarabuTheme.deepEspresso,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$u2: $recU2 pts (${formatStopwatchSeconds(timeU2)})',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: GarabuTheme.deepEspresso,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (savedOffline) ...[
+              const SizedBox(height: 10),
+              const Text(
+                'Modo sin conexión: tus monedas se sincronizarán al recuperar internet.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: Color(0xFF0277BD),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
           ],
         ),
         actions: [
@@ -432,19 +526,67 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
     );
   }
 
+  Widget _buildFallingItemWidget(FallingGarabuto item) {
+    if (item.type == GarabutoType.fruit && item.fruitKey != null) {
+      final bytes = _decodedFruitBytes[item.fruitKey!];
+      final rawUrl = widget.pet.drawnFruits[item.fruitKey!];
+      return SizedBox(
+        width: 48,
+        height: 48,
+        child: bytes != null
+            ? Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true)
+            : (rawUrl != null && rawUrl.isNotEmpty)
+                ? GarabuImage(imageUrl: rawUrl, fit: BoxFit.contain)
+                : const Icon(Icons.eco_rounded, color: GarabuTheme.primaryBrown, size: 30),
+      );
+    }
+
+    IconData icon;
+    if (item.type == GarabutoType.bomb) {
+      icon = Icons.dangerous_rounded;
+    } else if (item.type == GarabutoType.heart) {
+      icon = Icons.favorite_rounded;
+    } else {
+      icon = Icons.star_rounded;
+    }
+
+    return Container(
+      width: 42,
+      height: 42,
+      decoration: BoxDecoration(
+        color: item.accentColor.withValues(alpha: 0.18),
+        shape: BoxShape.circle,
+        border: Border.all(color: item.accentColor, width: 2),
+        boxShadow: [
+          BoxShadow(
+            color: item.accentColor.withValues(alpha: 0.25),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Center(
+        child: Icon(icon, color: item.accentColor, size: 22),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
+    final u1 = widget.couple?.user1Name ?? 'P1';
+    final u2 = widget.couple?.user2Name ?? 'P2';
+    final recU1 = widget.couple?.gameRecords['atrapa_garabutos_${widget.couple?.user1Id}'] ?? 0;
+    final recU2 = widget.couple?.gameRecords['atrapa_garabutos_${widget.couple?.user2Id}'] ?? 0;
 
     return Scaffold(
       backgroundColor: GarabuTheme.background,
       body: SafeArea(
         child: Stack(
           children: [
-            // Fondo de cuaderno
             const NotebookBackground(),
 
-            // Controles de movimiento táctil / mouse estables y precisos
+            // Controles de movimiento manteniendo clic o dedo (estables en móvil y PC)
             Listener(
               behavior: HitTestBehavior.opaque,
               onPointerDown: (event) {
@@ -460,304 +602,242 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
               },
               onPointerUp: (_) => _isHoldingTouch = false,
               onPointerCancel: (_) => _isHoldingTouch = false,
-              child: MouseRegion(
-                onHover: (event) {
-                  final normalized = (event.localPosition.dx / size.width).clamp(0.08, 0.92);
-                  setState(() => _basketNormalizedX = normalized);
-                },
-                child: SizedBox(
-                  width: size.width,
-                  height: size.height,
-                  child: Stack(
-                    children: [
-                      // Ítems cayendo
-                      for (final item in _items)
-                        Positioned(
-                          left: item.x * size.width - 18,
-                          top: item.y * size.height - 18,
-                          child: Transform.rotate(
-                            angle: item.rotation,
-                            child: Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                color: item.color.withValues(alpha: 0.2),
-                                shape: BoxShape.circle,
-                                border: Border.all(color: item.color, width: 2),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: item.color.withValues(alpha: 0.3),
-                                    blurRadius: 6,
-                                    offset: const Offset(0, 2),
-                                  ),
-                                ],
-                              ),
-                              child: Center(
-                                child: Icon(item.icon, color: item.color, size: 20),
-                              ),
-                            ),
-                          ),
-                        ),
-
-                      // Popups flotantes de puntuación
-                      for (final popup in _popups)
-                        Positioned(
-                          left: popup.position.dx * size.width - 20,
-                          top: (popup.position.dy + popup.offsetY) * size.height,
-                          child: Opacity(
-                            opacity: popup.opacity,
-                            child: Text(
-                              popup.text,
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: popup.color,
-                                shadows: [
-                                  Shadow(
-                                    color: Colors.white.withValues(alpha: 0.9),
-                                    blurRadius: 4,
-                                    offset: const Offset(0, 1),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-
-                      // Canasta y Mascota grande interactiva con ropa y ojos vivos
+              child: SizedBox(
+                width: size.width,
+                height: size.height,
+                child: Stack(
+                  children: [
+                    // Frutas dibujadas, corazones, estrellas y bombas cayendo
+                    for (final item in _items)
                       Positioned(
-                        left: (_basketNormalizedX * size.width) - 48,
-                        top: (size.height * 0.74) - 20,
-                        child: Transform.translate(
-                          offset: Offset(_isBombShaking ? (_random.nextDouble() - 0.5) * 12 : 0, 0),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
+                        left: item.x * size.width - 24,
+                        top: item.y * size.height - 24,
+                        child: Transform.rotate(
+                          angle: item.rotation,
+                          child: _buildFallingItemWidget(item),
+                        ),
+                      ),
+
+                    // Popups flotantes
+                    for (final popup in _popups)
+                      Positioned(
+                        left: popup.position.dx * size.width - 24,
+                        top: (popup.position.dy + popup.offsetY) * size.height,
+                        child: Opacity(
+                          opacity: popup.opacity,
+                          child: Text(
+                            popup.text,
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.bold,
+                              color: popup.color,
+                              shadows: [
+                                Shadow(
+                                  color: Colors.white.withValues(alpha: 0.92),
+                                  blurRadius: 4,
+                                  offset: const Offset(0, 1),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+
+                    // Mascota grande con ojos reactivos, boca y ropa equipada
+                    Positioned(
+                      left: (_basketNormalizedX * size.width) - 48,
+                      top: (size.height * 0.74) - 20,
+                      child: Transform.translate(
+                        offset: Offset(
+                          _isBombShaking ? (_random.nextDouble() - 0.5) * 12 : 0,
+                          0,
+                        ),
+                        child: SizedBox(
+                          width: 92,
+                          height: 92,
+                          child: Stack(
+                            clipBehavior: Clip.none,
                             children: [
-                              // Mascota viva grande (84x84) con ojos, boca y ropa
-                              SizedBox(
-                                width: 84,
-                                height: 84,
-                                child: Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    // 1. Cuerpo dibujado a mano
-                                    GarabuImage(
-                                      imageUrl: widget.pet.bodyImageUrl,
-                                      width: 84,
-                                      height: 84,
-                                      fit: BoxFit.contain,
+                              GarabuImage(
+                                imageUrl: widget.pet.bodyImageUrl,
+                                width: 92,
+                                height: 92,
+                                fit: BoxFit.contain,
+                              ),
+                              StaticEyeOverlay(
+                                position: widget.pet.eyesConfig.leftEye,
+                                canvasSize: const Size(92, 92),
+                                color: Color(widget.pet.eyesConfig.color),
+                                hasEyelashes: widget.pet.eyesConfig.hasEyelashes,
+                                isLeft: true,
+                                emotion: _petReactionEmotion,
+                                isHappy: _petReactionEmotion == PetEmotion.happy,
+                              ),
+                              StaticEyeOverlay(
+                                position: widget.pet.eyesConfig.rightEye,
+                                canvasSize: const Size(92, 92),
+                                color: Color(widget.pet.eyesConfig.color),
+                                hasEyelashes: widget.pet.eyesConfig.hasEyelashes,
+                                isLeft: false,
+                                emotion: _petReactionEmotion,
+                                isHappy: _petReactionEmotion == PetEmotion.happy,
+                              ),
+                              Positioned(
+                                left: widget.pet.eyesConfig.resolvedMouth.x * 92 - 9,
+                                top: widget.pet.eyesConfig.resolvedMouth.y * 92 - 5,
+                                child: MouthWidget(
+                                  size: 18,
+                                  isOpen: _isItemCloseToMouth,
+                                  emotion: _petReactionEmotion,
+                                ),
+                              ),
+                              for (final id in widget.pet.resolvedEquippedGarmentIds)
+                                ...widget.pet.closet
+                                    .where((g) => g.id == id && g.imageUrl.isNotEmpty)
+                                    .map((garment) {
+                                  const scaleFactor = 92.0 / 340.0;
+                                  return Transform.translate(
+                                    offset: Offset(
+                                      garment.offsetX * scaleFactor,
+                                      garment.offsetY * scaleFactor,
                                     ),
-                                    // 2. Ojos mirando hacia arriba donde caen los garabutos
-                                    StaticEyeOverlay(
-                                      position: widget.pet.eyesConfig.leftEye,
-                                      canvasSize: const Size(84, 84),
-                                      color: Color(widget.pet.eyesConfig.color),
-                                      hasEyelashes: widget.pet.eyesConfig.hasEyelashes,
-                                      isLeft: true,
-                                      eyeSize: 18,
-                                      emotion: _petReactionEmotion,
-                                      lookDirection: const Offset(0.0, -0.9),
-                                    ),
-                                    StaticEyeOverlay(
-                                      position: widget.pet.eyesConfig.rightEye,
-                                      canvasSize: const Size(84, 84),
-                                      color: Color(widget.pet.eyesConfig.color),
-                                      hasEyelashes: widget.pet.eyesConfig.hasEyelashes,
-                                      isLeft: false,
-                                      eyeSize: 18,
-                                      emotion: _petReactionEmotion,
-                                      lookDirection: const Offset(0.0, -0.9),
-                                    ),
-                                    // 3. Boca que se abre cuando un item está cerca
-                                    Positioned(
-                                      left: (widget.pet.eyesConfig.resolvedMouth.x * 84) - 10,
-                                      top: (widget.pet.eyesConfig.resolvedMouth.y * 84) - 5,
-                                      child: MouthWidget(
-                                        size: 20,
-                                        isOpen: _isItemCloseToMouth,
-                                        emotion: _petReactionEmotion,
-                                      ),
-                                    ),
-                                    // 4. Ropa equipada actual
-                                    ...widget.pet.resolvedEquippedGarmentIds.map((id) {
-                                      final garment = widget.pet.closet.cast<GarmentItem?>().firstWhere(
-                                        (g) => g?.id == id,
-                                        orElse: () => null,
-                                      );
-                                      if (garment == null || garment.imageUrl.isEmpty) {
-                                        return const SizedBox.shrink();
-                                      }
-                                      const scale = 84.0 / 300.0;
-                                      return Transform.translate(
-                                        offset: Offset(garment.offsetX * scale, garment.offsetY * scale),
+                                    child: Transform.rotate(
+                                      angle: garment.rotation,
+                                      child: Transform.scale(
+                                        scale: garment.scale,
                                         child: GarabuImage(
                                           imageUrl: garment.imageUrl,
-                                          width: 84,
-                                          height: 84,
+                                          width: 92,
+                                          height: 92,
                                           fit: BoxFit.contain,
                                         ),
-                                      );
-                                    }),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              // Canasta recolectora estilo dibujo (sin el nombre del personaje)
-                              Container(
-                                width: 96,
-                                height: 30,
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFD7CCC8),
-                                  borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16)),
-                                  border: Border.all(color: GarabuTheme.primaryBrown, width: 2.2),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(alpha: 0.08),
-                                      blurRadius: 6,
-                                      offset: const Offset(0, 3),
-                                    ),
-                                  ],
-                                ),
-                                child: const Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(Icons.shopping_basket_rounded, size: 18, color: GarabuTheme.primaryBrown),
-                                    SizedBox(width: 4),
-                                    Text(
-                                      '¡Atrapa!',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                        color: GarabuTheme.deepEspresso,
                                       ),
                                     ),
-                                  ],
-                                ),
-                              ),
+                                  );
+                                }),
                             ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // HUD Superior: Cerrar, Vidas (3 corazones), Cronómetro y Puntos
+            Positioned(
+              top: 10,
+              left: 12,
+              right: 12,
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, color: GarabuTheme.deepEspresso),
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.white.withValues(alpha: 0.9),
+                        ),
+                        onPressed: () {
+                          _gameTimer?.cancel();
+                          _stopwatchTimer?.cancel();
+                          Navigator.of(context).pop();
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                      // 3 Vidas (Corazones)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.92),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: GarabuTheme.warmSand),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: List.generate(_maxLives, (index) {
+                            final alive = index < _lives;
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 2),
+                              child: Icon(
+                                alive ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                                color: alive ? const Color(0xFFE91E63) : GarabuTheme.warmSand,
+                                size: 19,
+                              ),
+                            );
+                          }),
+                        ),
+                      ),
+                      const Spacer(),
+                      // Cronómetro ascendente
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.92),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: GarabuTheme.warmSand),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.timer_outlined, size: 16, color: GarabuTheme.primaryBrown),
+                            const SizedBox(width: 4),
+                            Text(
+                              formatStopwatchSeconds(_elapsedSeconds),
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.bold,
+                                color: GarabuTheme.deepEspresso,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      // Puntaje actual
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: GarabuTheme.primaryBrown,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Text(
+                          '$_score pts',
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
                           ),
                         ),
                       ),
                     ],
                   ),
-                ),
-              ),
-            ),
-
-            // Barra Superior de HUD (Puntuación, Tiempo y Salir)
-            Positioned(
-              top: 10,
-              left: 16,
-              right: 16,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  // Botón Salir
-                  IconButton(
-                    icon: const Icon(Icons.arrow_back_ios_new_rounded, color: GarabuTheme.deepEspresso),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-
-                  // Tiempo restante
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: _timeLeft <= 10 ? Colors.red : GarabuTheme.warmSand,
-                        width: _timeLeft <= 10 ? 2 : 1.2,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.timer_rounded,
-                          size: 16,
-                          color: _timeLeft <= 10 ? Colors.red : GarabuTheme.primaryBrown,
+                  if (widget.couple != null) ...[
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.88),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: GarabuTheme.warmSand),
                         ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '${_timeLeft}s',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                            color: _timeLeft <= 10 ? Colors.red : GarabuTheme.deepEspresso,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  // Puntuación
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: GarabuTheme.warmSand, width: 1.2),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.star_rounded, size: 18, color: Color(0xFFFFA000)),
-                        const SizedBox(width: 4),
-                        Text(
-                          '$_score',
+                        child: Text(
+                          'Récords · $u1: $recU1  |  $u2: $recU2',
                           style: const TextStyle(
-                            fontSize: 16,
+                            fontSize: 11,
                             fontWeight: FontWeight.bold,
                             color: GarabuTheme.deepEspresso,
                           ),
                         ),
-                      ],
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
-
-            // Récords competitivos de la pareja
-            if (widget.couple != null)
-              Positioned(
-                top: 56,
-                left: 16,
-                right: 16,
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.92),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: GarabuTheme.warmSand.withValues(alpha: 0.8)),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.04),
-                          blurRadius: 4,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.emoji_events_rounded, size: 14, color: Color(0xFFFFA000)),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${widget.couple!.user1Name}: ${widget.couple!.gameRecords['atrapa_garabutos_${widget.couple!.user1Id}'] ?? 0} pts',
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: GarabuTheme.deepEspresso),
-                        ),
-                        if (widget.couple!.user2Name != null) ...[
-                          const SizedBox(width: 8),
-                          Text(
-                            '|  ${widget.couple!.user2Name}: ${widget.couple!.gameRecords['atrapa_garabutos_${widget.couple!.user2Id}'] ?? 0} pts',
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: GarabuTheme.primaryBrown),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
           ],
         ),
       ),

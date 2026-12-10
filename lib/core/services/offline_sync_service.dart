@@ -1,0 +1,268 @@
+import 'dart:convert';
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../features/canvas/presentation/fruit_canvas_screen.dart';
+import '../../features/lobby/data/lobby_repository.dart';
+import '../../features/pet/data/pet_repository.dart';
+import '../../features/pet/domain/pet_model.dart';
+
+const List<String> kRequiredFruitGameKeys = [
+  'banano',
+  'manzana',
+  'pera',
+  'naranja',
+  'uva',
+  'pina',
+];
+
+const List<String> kSuikaOrderedItemKeys = [
+  'uva',
+  'manzana',
+  'pera',
+  'naranja',
+  'banano',
+  'pina',
+  'agua',
+];
+
+/// Devuelve las frutas que aún no han sido dibujadas por la pareja en el mercado.
+List<FruitInfo> getMissingFruitsForGame(PetModel pet, {bool includeWater = false}) {
+  final requiredKeys = includeWater
+      ? [...kRequiredFruitGameKeys, 'agua']
+      : kRequiredFruitGameKeys;
+  return kAvailableFruits.where((f) {
+    if (!requiredKeys.contains(f.key)) return false;
+    final url = pet.drawnFruits[f.key];
+    return url == null || url.trim().isEmpty;
+  }).toList();
+}
+
+class PendingSoloReward {
+  final String petId;
+  final String? coupleId;
+  final String? userId;
+  final String gameKey;
+  final int score;
+  final String? extraRecordKey;
+  final int? extraRecordValue;
+  final int coins;
+  final int exp;
+  final DateTime createdAt;
+
+  const PendingSoloReward({
+    required this.petId,
+    this.coupleId,
+    this.userId,
+    required this.gameKey,
+    required this.score,
+    this.extraRecordKey,
+    this.extraRecordValue,
+    required this.coins,
+    required this.exp,
+    required this.createdAt,
+  });
+
+  Map<String, dynamic> toMap() => {
+        'petId': petId,
+        'coupleId': coupleId,
+        'userId': userId,
+        'gameKey': gameKey,
+        'score': score,
+        'extraRecordKey': extraRecordKey,
+        'extraRecordValue': extraRecordValue,
+        'coins': coins,
+        'exp': exp,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory PendingSoloReward.fromMap(Map<String, dynamic> map) {
+    return PendingSoloReward(
+      petId: map['petId'] as String? ?? '',
+      coupleId: map['coupleId'] as String?,
+      userId: map['userId'] as String?,
+      gameKey: map['gameKey'] as String? ?? '',
+      score: (map['score'] as num?)?.toInt() ?? 0,
+      extraRecordKey: map['extraRecordKey'] as String?,
+      extraRecordValue: (map['extraRecordValue'] as num?)?.toInt(),
+      coins: (map['coins'] as num?)?.toInt() ?? 0,
+      exp: (map['exp'] as num?)?.toInt() ?? 0,
+      createdAt: map['createdAt'] != null
+          ? DateTime.tryParse(map['createdAt'] as String) ?? DateTime.now()
+          : DateTime.now(),
+    );
+  }
+}
+
+final offlineSyncServiceProvider = Provider<OfflineSyncService>((ref) {
+  return OfflineSyncService();
+});
+
+final connectivityStatusProvider = StreamProvider<bool>((ref) {
+  final service = ref.watch(offlineSyncServiceProvider);
+  return service.onlineStatusStream;
+});
+
+class OfflineSyncService {
+  static const String _pendingRewardsKey = 'garabu_pending_solo_rewards_v1';
+
+  final Connectivity _connectivity;
+
+  OfflineSyncService({Connectivity? connectivity})
+      : _connectivity = connectivity ?? Connectivity();
+
+  bool _isConnectedResult(List<ConnectivityResult> results) {
+    return results.any((r) => r != ConnectivityResult.none);
+  }
+
+  Stream<bool> get onlineStatusStream async* {
+    yield await checkIsOnline();
+    try {
+      await for (final results in _connectivity.onConnectivityChanged) {
+        yield _isConnectedResult(results);
+      }
+    } catch (_) {
+      yield true;
+    }
+  }
+
+  Future<bool> checkIsOnline() async {
+    try {
+      final results = await _connectivity.checkConnectivity();
+      return _isConnectedResult(results);
+    } catch (_) {
+      // En entorno de tests unitarios sin canal nativo asumimos conexión activa
+      return true;
+    }
+  }
+
+  Future<List<PendingSoloReward>> loadPendingRewards() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_pendingRewardsKey);
+      if (raw == null || raw.isEmpty) return [];
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      return decoded
+          .whereType<Map<String, dynamic>>()
+          .map(PendingSoloReward.fromMap)
+          .toList();
+    } catch (e) {
+      debugPrint('Error leyendo recompensas offline: $e');
+      return [];
+    }
+  }
+
+  Future<void> _savePendingRewards(List<PendingSoloReward> list) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (list.isEmpty) {
+        await prefs.remove(_pendingRewardsKey);
+      } else {
+        await prefs.setString(
+          _pendingRewardsKey,
+          jsonEncode(list.map((e) => e.toMap()).toList()),
+        );
+      }
+    } catch (e) {
+      debugPrint('Error guardando recompensas offline: $e');
+    }
+  }
+
+  Future<void> enqueueReward(PendingSoloReward reward) async {
+    final current = await loadPendingRewards();
+    current.add(reward);
+    await _savePendingRewards(current);
+  }
+
+  /// Guarda las recompensas de un minijuego solitario.
+  /// Devuelve `true` si se guardó en cola sin conexión, o `false` si se sincronizó al instante.
+  Future<bool> submitSoloGameReward({
+    required PetRepository petRepo,
+    required LobbyRepository lobbyRepo,
+    required PendingSoloReward reward,
+  }) async {
+    final isOnline = await checkIsOnline();
+    if (!isOnline) {
+      await enqueueReward(reward);
+      return true;
+    }
+
+    try {
+      await _applyRewardToCloud(
+        petRepo: petRepo,
+        lobbyRepo: lobbyRepo,
+        reward: reward,
+      );
+      return false;
+    } catch (e) {
+      debugPrint('Fallo al sincronizar recompensa, guardando offline: $e');
+      await enqueueReward(reward);
+      return true;
+    }
+  }
+
+  Future<void> _applyRewardToCloud({
+    required PetRepository petRepo,
+    required LobbyRepository lobbyRepo,
+    required PendingSoloReward reward,
+  }) async {
+    if (reward.coins > 0) {
+      await petRepo.addCoins(petId: reward.petId, amount: reward.coins);
+    }
+    if (reward.exp > 0) {
+      await petRepo.addExperience(petId: reward.petId, expDelta: reward.exp);
+    }
+    await petRepo.petAnimal(petId: reward.petId);
+
+    if (reward.coupleId != null && reward.userId != null) {
+      await lobbyRepo.recordGameScore(
+        coupleId: reward.coupleId!,
+        gameKey: reward.gameKey,
+        userId: reward.userId!,
+        score: reward.score,
+      );
+      if (reward.extraRecordKey != null && reward.extraRecordValue != null) {
+        await lobbyRepo.recordGameScore(
+          coupleId: reward.coupleId!,
+          gameKey: reward.extraRecordKey!,
+          userId: reward.userId!,
+          score: reward.extraRecordValue!,
+        );
+      }
+    }
+  }
+
+  /// Sincroniza todas las recompensas pendientes acumuladas sin conexión.
+  /// Devuelve la cantidad total de monedas sincronizadas.
+  Future<int> syncPendingRewards({
+    required PetRepository petRepo,
+    required LobbyRepository lobbyRepo,
+  }) async {
+    final isOnline = await checkIsOnline();
+    if (!isOnline) return 0;
+
+    final pending = await loadPendingRewards();
+    if (pending.isEmpty) return 0;
+
+    int syncedCoins = 0;
+    final remaining = <PendingSoloReward>[];
+
+    for (final reward in pending) {
+      try {
+        await _applyRewardToCloud(
+          petRepo: petRepo,
+          lobbyRepo: lobbyRepo,
+          reward: reward,
+        );
+        syncedCoins += reward.coins;
+      } catch (e) {
+        debugPrint('No se pudo sincronizar recompensa pendiente: $e');
+        remaining.add(reward);
+      }
+    }
+
+    await _savePendingRewards(remaining);
+    return syncedCoins;
+  }
+}

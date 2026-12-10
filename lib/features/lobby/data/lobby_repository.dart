@@ -503,4 +503,27 @@ class LobbyRepository {
       }
     }
   }
+
+  /// Guarda o actualiza el estado de la partida por turnos de Gato (Tic-Tac-Toe)
+  Future<void> updateActiveTicTacToe({
+    required String coupleId,
+    required Map<String, dynamic>? ticTacToeData,
+  }) async {
+    final now = DateTime.now();
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set({
+        'activeTicTacToe': ticTacToeData,
+        'lastInteraction': now.toIso8601String(),
+      }, SetOptions(merge: true));
+    } else {
+      if (_mockCouples.containsKey(coupleId)) {
+        final updated = _mockCouples[coupleId]!.copyWith(
+          activeTicTacToe: ticTacToeData,
+          lastInteraction: now,
+        );
+        _mockCouples[coupleId] = updated;
+        _mockControllers[coupleId]?.add(updated);
+      }
+    }
+  }
 }
