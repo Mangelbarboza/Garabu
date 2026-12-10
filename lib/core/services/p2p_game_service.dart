@@ -17,16 +17,23 @@ enum P2PConnectionState {
 
 /// Sesión directa WebRTC DataChannel entre ambos teléfonos/navegadores de la pareja.
 ///
-/// Usa "Vanilla ICE" (empaqueta todos los candidatos ICE dentro del SDP) para que
+/// Usa "Vanilla ICE" (empaqueta todos los candidatos ICE + STUN dentro del SDP) para que
 /// conectar a la pareja cueste únicamente **2 escrituras en Firestore en total**
 /// (1 oferta del host + 1 respuesta del invitado) y **0 escrituras / 0 lecturas**
 /// durante toda la partida en tiempo real y revanchas.
+///
+/// Incluye:
+/// - Resolución determinística de entrada simultánea (glare): nunca se quedan ambos como Host.
+/// - Espera real de candidatos STUN (`srflx`) para conectar entre redes Wi-Fi / 4G / 5G.
+/// - Detección inmediata si el `RTCDataChannel` llega ya abierto al invitado.
+/// - Saludo interno `_hello` / `_hello_ack` (~20ms) para asegurar que ambos lados escuchan antes del primer paquete.
 class P2PGameSession {
   final LobbyRepository lobbyRepo;
   final String coupleId;
   final String gameKey;
   final String myUserId;
   final String myName;
+  final bool reliable;
 
   final void Function(P2PConnectionState state, {String? errorMessage}) onStateChanged;
   final void Function(Map<String, dynamic> message) onMessage;
@@ -36,10 +43,15 @@ class P2PGameSession {
   RTCDataChannel? _dc;
   StreamSubscription<CoupleModel?>? _signalingSub;
   Timer? _pingTimer;
+  Timer? _connectTimeoutTimer;
+  Timer? _helloRetryTimer;
 
   bool isHost = false;
   String? _sessionId;
   bool _remoteAnswerApplied = false;
+  bool _isSwitchingToGuest = false;
+  bool _channelReady = false;
+  bool _peerConfirmed = false;
   bool _disposed = false;
   P2PConnectionState _state = P2PConnectionState.idle;
 
@@ -51,7 +63,7 @@ class P2PGameSession {
       {'urls': 'stun:stun.l.google.com:19302'},
       {'urls': 'stun:stun1.l.google.com:19302'},
       {'urls': 'stun:stun2.l.google.com:19302'},
-      {'urls': 'stun:stun3.l.google.com:19302'},
+      {'urls': 'stun:stun.cloudflare.com:3478'},
     ],
     'sdpSemantics': 'unified-plan',
   };
@@ -62,6 +74,7 @@ class P2PGameSession {
     required this.gameKey,
     required this.myUserId,
     required this.myName,
+    this.reliable = true,
     required this.onStateChanged,
     required this.onMessage,
     this.onPingUpdated,
@@ -69,12 +82,13 @@ class P2PGameSession {
 
   void _setState(P2PConnectionState next, {String? errorMessage}) {
     if (_disposed) return;
+    if (_state == next && errorMessage == null) return;
     _state = next;
     onStateChanged(next, errorMessage: errorMessage);
   }
 
   /// Determina automáticamente si existe una invitación fresca de tu pareja para unirse
-  /// como invitado, o si debes crear una nueva sala como anfitrión (Host).
+  /// como invitado, tolerando pequeñas diferencias de reloj entre teléfonos.
   static bool canJoinExistingOffer({
     required Map<String, dynamic>? activeP2P,
     required String gameKey,
@@ -92,12 +106,22 @@ class P2PGameSession {
     final updatedAt = updatedAtRaw != null ? DateTime.tryParse(updatedAtRaw) : null;
     if (updatedAt == null) return false;
     final refNow = now ?? DateTime.now();
-    return refNow.difference(updatedAt).inSeconds <= 120;
+    return refNow.difference(updatedAt).inSeconds.abs() <= 180;
+  }
+
+  /// Desempate determinístico cuando ambos entran al mismo tiempo y crean ofertas simultáneas.
+  /// Devuelve `true` si el usuario actual debe ceder el rol de Host y unirse como Invitado.
+  static bool shouldYieldHostToPartner({
+    required String myUserId,
+    required String partnerHostId,
+  }) {
+    return myUserId.compareTo(partnerHostId) > 0;
   }
 
   /// Inicia el emparejamiento P2P automático.
   Future<void> connect() async {
     if (_disposed) return;
+    _resetInternalRuntime();
     _setState(P2PConnectionState.gatheringOffer);
 
     try {
@@ -119,6 +143,30 @@ class P2PGameSession {
     }
   }
 
+  void _resetInternalRuntime() {
+    _connectTimeoutTimer?.cancel();
+    _helloRetryTimer?.cancel();
+    _pingTimer?.cancel();
+    _remoteAnswerApplied = false;
+    _isSwitchingToGuest = false;
+    _channelReady = false;
+    _peerConfirmed = false;
+  }
+
+  Future<void> _closePeerOnly() async {
+    _connectTimeoutTimer?.cancel();
+    _helloRetryTimer?.cancel();
+    _pingTimer?.cancel();
+    try {
+      await _dc?.close();
+    } catch (_) {}
+    try {
+      await _pc?.close();
+    } catch (_) {}
+    _dc = null;
+    _pc = null;
+  }
+
   Future<void> _createAsHost() async {
     isHost = true;
     _remoteAnswerApplied = false;
@@ -127,15 +175,16 @@ class P2PGameSession {
     _pc = await createPeerConnection(_rtcConfig);
     _wirePeerConnectionCallbacks();
 
-    final dcInit = RTCDataChannelInit()
-      ..ordered = false
-      ..maxRetransmits = 0;
+    final dcInit = RTCDataChannelInit()..ordered = reliable;
+    if (!reliable) {
+      dcInit.maxRetransmits = 0;
+    }
     final dc = await _pc!.createDataChannel('garabu_p2p', dcInit);
     _attachDataChannel(dc);
 
     final offer = await _pc!.createOffer({});
-    await _pc!.setLocalDescription(offer);
-    await _waitForIceGatheringComplete(_pc!);
+    final gatheredCandidates = <Map<String, dynamic>>[];
+    await _setLocalAndGatherIce(_pc!, offer, gatheredCandidates);
 
     if (_disposed) return;
     final fullOffer = await _pc!.getLocalDescription();
@@ -144,7 +193,20 @@ class P2PGameSession {
       return;
     }
 
-    // ESCRITURA #1 (única del Host): publica oferta con candidatos ICE incluidos
+    // Antes de publicar nuestra oferta, verificamos si nuestra pareja ya publicó mientras recogíamos ICE
+    final latestCouple = await lobbyRepo.getCouple(coupleId);
+    final latestOffer = latestCouple?.activeP2PGame;
+    if (canJoinExistingOffer(
+      activeP2P: latestOffer,
+      gameKey: gameKey,
+      myUserId: myUserId,
+    )) {
+      await _closePeerOnly();
+      await _joinAsGuest(latestOffer!);
+      return;
+    }
+
+    // ESCRITURA #1 (única del Host): publica oferta con candidatos ICE+STUN incluidos
     await lobbyRepo.updateActiveP2PGame(
       coupleId: coupleId,
       p2pData: {
@@ -153,6 +215,7 @@ class P2PGameSession {
         'hostId': myUserId,
         'hostName': myName,
         'offerSdp': fullOffer.sdp,
+        'offerCandidates': gatheredCandidates,
         'status': 'waiting_peer',
         'updatedAt': DateTime.now().toIso8601String(),
       },
@@ -160,19 +223,57 @@ class P2PGameSession {
 
     _setState(P2PConnectionState.waitingForPartner);
 
-    // Esperar respuesta única del invitado y cerrar listener apenas conecte P2P
-    _signalingSub?.cancel();
+    // Esperar respuesta única del invitado (y resolver choques si ambos entraron a la vez)
+    await _signalingSub?.cancel();
     _signalingSub = lobbyRepo.watchCouple(coupleId).listen((couple) async {
-      if (_disposed || _remoteAnswerApplied) return;
+      if (_disposed || _remoteAnswerApplied || _isSwitchingToGuest) return;
       final data = couple?.activeP2PGame;
-      if (data == null || data['sessionId'] != _sessionId) return;
+      if (data == null) return;
 
+      // Caso A: nuestra pareja sobrescribió con otra oferta para este mismo juego (entrada simultánea)
+      if (data['sessionId'] != _sessionId &&
+          canJoinExistingOffer(
+            activeP2P: data,
+            gameKey: gameKey,
+            myUserId: myUserId,
+          )) {
+        final partnerHostId = data['hostId'] as String? ?? '';
+        if (shouldYieldHostToPartner(myUserId: myUserId, partnerHostId: partnerHostId)) {
+          _isSwitchingToGuest = true;
+          await _signalingSub?.cancel();
+          _signalingSub = null;
+          await _closePeerOnly();
+          await _joinAsGuest(data);
+        } else {
+          // Nosotros conservamos prioridad de Host: republicamos nuestra oferta para que el otro se una
+          await lobbyRepo.updateActiveP2PGame(
+            coupleId: coupleId,
+            p2pData: {
+              'sessionId': _sessionId,
+              'gameKey': gameKey,
+              'hostId': myUserId,
+              'hostName': myName,
+              'offerSdp': fullOffer.sdp,
+              'offerCandidates': gatheredCandidates,
+              'status': 'waiting_peer',
+              'updatedAt': DateTime.now().toIso8601String(),
+            },
+          );
+        }
+        return;
+      }
+
+      if (data['sessionId'] != _sessionId) return;
+
+      // Caso B: llegó la respuesta SDP del invitado
       final answerSdp = data['answerSdp'] as String?;
       if (answerSdp != null && answerSdp.isNotEmpty) {
         _remoteAnswerApplied = true;
         _setState(P2PConnectionState.connecting);
+        _startConnectTimeout();
         try {
           await _pc?.setRemoteDescription(RTCSessionDescription(answerSdp, 'answer'));
+          await _applyRemoteCandidates(data['answerCandidates']);
         } catch (e) {
           debugPrint('Error aplicando respuesta SDP: $e');
           _setState(P2PConnectionState.error, errorMessage: 'Error conectando con tu pareja.');
@@ -185,6 +286,7 @@ class P2PGameSession {
     isHost = false;
     _sessionId = offerData['sessionId'] as String?;
     _setState(P2PConnectionState.connecting);
+    _startConnectTimeout();
 
     _pc = await createPeerConnection(_rtcConfig);
     _wirePeerConnectionCallbacks();
@@ -194,10 +296,11 @@ class P2PGameSession {
 
     final offerSdp = offerData['offerSdp'] as String;
     await _pc!.setRemoteDescription(RTCSessionDescription(offerSdp, 'offer'));
+    await _applyRemoteCandidates(offerData['offerCandidates']);
 
     final answer = await _pc!.createAnswer({});
-    await _pc!.setLocalDescription(answer);
-    await _waitForIceGatheringComplete(_pc!);
+    final gatheredAnswerCandidates = <Map<String, dynamic>>[];
+    await _setLocalAndGatherIce(_pc!, answer, gatheredAnswerCandidates);
 
     if (_disposed) return;
     final fullAnswer = await _pc!.getLocalDescription();
@@ -206,9 +309,10 @@ class P2PGameSession {
       return;
     }
 
-    // ESCRITURA #2 (única del Invitado): envía respuesta con ICE incluido
+    // ESCRITURA #2 (única del Invitado): envía respuesta con ICE+STUN incluido
     final updatedPayload = Map<String, dynamic>.from(offerData);
     updatedPayload['answerSdp'] = fullAnswer.sdp;
+    updatedPayload['answerCandidates'] = gatheredAnswerCandidates;
     updatedPayload['guestId'] = myUserId;
     updatedPayload['guestName'] = myName;
     updatedPayload['status'] = 'connected_handshake';
@@ -220,11 +324,27 @@ class P2PGameSession {
     );
   }
 
+  void _startConnectTimeout() {
+    _connectTimeoutTimer?.cancel();
+    _connectTimeoutTimer = Timer(const Duration(seconds: 12), () {
+      if (_disposed || _state == P2PConnectionState.connected) return;
+      _setState(
+        P2PConnectionState.error,
+        errorMessage: 'La red tardó demasiado en enlazar P2P. Toca Reintentar.',
+      );
+    });
+  }
+
   void _wirePeerConnectionCallbacks() {
     _pc?.onIceConnectionState = (iceState) {
       if (_disposed) return;
-      if (iceState == RTCIceConnectionState.RTCIceConnectionStateFailed ||
-          iceState == RTCIceConnectionState.RTCIceConnectionStateDisconnected ||
+      if (iceState == RTCIceConnectionState.RTCIceConnectionStateFailed) {
+        _connectTimeoutTimer?.cancel();
+        _setState(
+          P2PConnectionState.error,
+          errorMessage: 'Red bloqueada (NAT/Firewall). Prueba en Wi-Fi o toca Reintentar.',
+        );
+      } else if (iceState == RTCIceConnectionState.RTCIceConnectionStateDisconnected ||
           iceState == RTCIceConnectionState.RTCIceConnectionStateClosed) {
         if (_state == P2PConnectionState.connected) {
           _setState(P2PConnectionState.disconnected);
@@ -235,14 +355,11 @@ class P2PGameSession {
 
   void _attachDataChannel(RTCDataChannel dc) {
     _dc = dc;
+
     dc.onDataChannelState = (dcState) {
       if (_disposed) return;
       if (dcState == RTCDataChannelState.RTCDataChannelOpen) {
-        // ¡Canal P2P directo abierto! Cerramos Firestore -> 0 lecturas/escrituras desde aquí.
-        _signalingSub?.cancel();
-        _signalingSub = null;
-        _setState(P2PConnectionState.connected);
-        _startPingLoop();
+        _onDataChannelOpened();
       } else if (dcState == RTCDataChannelState.RTCDataChannelClosed ||
           dcState == RTCDataChannelState.RTCDataChannelClosing) {
         if (_state == P2PConnectionState.connected) {
@@ -258,8 +375,17 @@ class P2PGameSession {
         if (decoded is! Map<String, dynamic>) return;
 
         final type = decoded['t'];
+        if (type == '_hello') {
+          _sendRaw({'t': '_hello_ack'});
+          _markPeerConfirmed();
+          return;
+        }
+        if (type == '_hello_ack') {
+          _markPeerConfirmed();
+          return;
+        }
         if (type == 'ping') {
-          send({'t': 'pong', 'ts': decoded['ts']});
+          _sendRaw({'t': 'pong', 'ts': decoded['ts']});
           return;
         }
         if (type == 'pong') {
@@ -275,32 +401,96 @@ class P2PGameSession {
           return;
         }
 
+        // Cualquier mensaje de juego también confirma que el canal está activo
+        if (!_peerConfirmed) {
+          _markPeerConfirmed();
+        }
         onMessage(decoded);
       } catch (_) {}
     };
+
+    // En flutter_webrtc 1.7.0 el DataChannel suele llegar YA en estado Open al Invitado:
+    // verificamos inmediatamente para no quedarnos pegados esperando un evento pasado.
+    if (dc.state == RTCDataChannelState.RTCDataChannelOpen) {
+      _onDataChannelOpened();
+    }
+  }
+
+  void _onDataChannelOpened() {
+    if (_disposed || _channelReady) return;
+    _channelReady = true;
+    // ¡Canal P2P abierto! Cerramos Firestore -> 0 lecturas/escrituras desde este instante.
+    _signalingSub?.cancel();
+    _signalingSub = null;
+
+    // Saludo rápido P2P para garantizar que ambos lados ya registraron onMessage
+    _sendRaw({'t': '_hello'});
+    _helloRetryTimer?.cancel();
+    int retries = 0;
+    _helloRetryTimer = Timer.periodic(const Duration(milliseconds: 220), (timer) {
+      if (_disposed || _peerConfirmed || retries >= 8) {
+        timer.cancel();
+        if (!_disposed && !_peerConfirmed && _channelReady) {
+          _markPeerConfirmed();
+        }
+        return;
+      }
+      retries++;
+      _sendRaw({'t': '_hello'});
+    });
+  }
+
+  void _markPeerConfirmed() {
+    if (_disposed || _peerConfirmed) return;
+    _peerConfirmed = true;
+    _connectTimeoutTimer?.cancel();
+    _helloRetryTimer?.cancel();
+    _setState(P2PConnectionState.connected);
+    _startPingLoop();
   }
 
   void _startPingLoop() {
     _pingTimer?.cancel();
     _pingTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       if (!isConnected) return;
-      send({'t': 'ping', 'ts': DateTime.now().millisecondsSinceEpoch});
+      _sendRaw({'t': 'ping', 'ts': DateTime.now().millisecondsSinceEpoch});
     });
   }
 
-  /// Espera a que se recolecten los candidatos ICE locales y STUN para empaquetarlos
-  /// en una sola escritura SDP (evita 20+ escrituras de Trickle ICE en Firestore).
-  Future<void> _waitForIceGatheringComplete(RTCPeerConnection pc) async {
-    if (pc.iceGatheringState == RTCIceGatheringState.RTCIceGatheringStateComplete) {
-      return;
+  Future<void> _applyRemoteCandidates(dynamic rawList) async {
+    if (_pc == null || rawList is! List) return;
+    for (final item in rawList) {
+      if (item is Map) {
+        final cand = item['c']?.toString() ?? '';
+        if (cand.isEmpty) continue;
+        try {
+          await _pc!.addCandidate(
+            RTCIceCandidate(
+              cand,
+              item['m']?.toString(),
+              (item['i'] as num?)?.toInt(),
+            ),
+          );
+        } catch (_) {}
+      }
     }
+  }
+
+  /// Registra los listeners ICE ANTES de llamar a `setLocalDescription` para no perder
+  /// ningún candidato local ni STUN (`srflx`) que se emita inmediatamente al fijar el SDP.
+  Future<void> _setLocalAndGatherIce(
+    RTCPeerConnection pc,
+    RTCSessionDescription desc,
+    List<Map<String, dynamic>> collected,
+  ) async {
     final completer = Completer<void>();
     Timer? hardTimeout;
-    Timer? softTimeout;
+    Timer? srflxTimeout;
+    bool gotSrflx = false;
 
     void finish() {
       hardTimeout?.cancel();
-      softTimeout?.cancel();
+      srflxTimeout?.cancel();
       if (!completer.isCompleted) completer.complete();
     }
 
@@ -310,41 +500,70 @@ class P2PGameSession {
       }
     };
     pc.onIceCandidate = (candidate) {
-      if (candidate.candidate == null || candidate.candidate!.isEmpty) {
+      final raw = candidate.candidate ?? '';
+      if (raw.isEmpty) {
         finish();
-      } else {
-        // Una vez tenemos al menos 1 candidato, damos 700 ms extra para los demás STUN
-        softTimeout ??= Timer(const Duration(milliseconds: 700), finish);
+        return;
+      }
+      collected.add({
+        'c': raw,
+        'm': candidate.sdpMid,
+        'i': candidate.sdpMLineIndex,
+      });
+      if (raw.contains('typ srflx') && !gotSrflx) {
+        gotSrflx = true;
+        // Ya tenemos IP pública STUN: damos 450 ms más para posibles candidatos extra
+        srflxTimeout = Timer(const Duration(milliseconds: 450), finish);
       }
     };
 
-    hardTimeout = Timer(const Duration(milliseconds: 2200), finish);
+    hardTimeout = Timer(const Duration(milliseconds: 2800), finish);
+    await pc.setLocalDescription(desc);
+    if (pc.iceGatheringState == RTCIceGatheringState.RTCIceGatheringStateComplete) {
+      finish();
+    }
     await completer.future;
   }
 
-  /// Envía un mensaje JSON directamente al otro teléfono (0 Firebase).
-  void send(Map<String, dynamic> payload) {
-    if (_disposed || _dc == null || _state != P2PConnectionState.connected) return;
+  void _sendRaw(Map<String, dynamic> payload) {
+    if (_disposed || _dc == null) return;
     try {
       _dc!.send(RTCDataChannelMessage(jsonEncode(payload)));
     } catch (_) {}
   }
 
+  /// Envía un mensaje JSON directamente al otro teléfono (0 Firebase).
+  void send(Map<String, dynamic> payload) {
+    if (_disposed || _dc == null || _state != P2PConnectionState.connected) return;
+    _sendRaw(payload);
+  }
+
   Future<void> dispose() async {
     if (_disposed) return;
+    final wasWaitingHost = isHost && _state == P2PConnectionState.waitingForPartner;
     if (isConnected) {
-      send({'t': 'bye'});
+      _sendRaw({'t': 'bye'});
     }
     _disposed = true;
-    _pingTimer?.cancel();
     await _signalingSub?.cancel();
-    try {
-      await _dc?.close();
-    } catch (_) {}
-    try {
-      await _pc?.close();
-    } catch (_) {}
-    _dc = null;
-    _pc = null;
+    _signalingSub = null;
+    await _closePeerOnly();
+
+    // Si el Host salió antes de que su pareja entrara, marcamos la sala como cerrada
+    // para que el otro teléfono no intente unirse a una oferta muerta.
+    if (wasWaitingHost) {
+      try {
+        await lobbyRepo.updateActiveP2PGame(
+          coupleId: coupleId,
+          p2pData: {
+            'sessionId': _sessionId,
+            'gameKey': gameKey,
+            'hostId': myUserId,
+            'status': 'cancelled',
+            'updatedAt': DateTime.now().toIso8601String(),
+          },
+        );
+      } catch (_) {}
+    }
   }
 }

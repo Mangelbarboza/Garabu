@@ -69,7 +69,10 @@ class P2PRoomController {
     required this.onStartBot,
   });
 
-  String get myUid => ref.read(currentUserProvider)?.id ?? couple.user1Id;
+  String get myUid =>
+      ref.read(currentUserProvider)?.id ??
+      ref.read(authRepositoryProvider).currentUser?.id ??
+      couple.user1Id;
   bool get amUser1 => myUid == couple.user1Id;
   String get myName => amUser1 ? couple.user1Name : (couple.user2Name ?? 'Tú');
   String get partnerName => amUser1 ? (couple.user2Name ?? 'Pareja') : couple.user1Name;
@@ -369,15 +372,16 @@ class P2PWaitingOverlay extends StatelessWidget {
                   runSpacing: 8,
                   alignment: WrapAlignment.center,
                   children: [
-                    if (isErr)
-                      OutlinedButton(
+                    if (isErr || room.state == P2PConnectionState.waitingForPartner)
+                      OutlinedButton.icon(
                         onPressed: room.connect,
+                        icon: const Icon(Icons.refresh_rounded, size: 16),
+                        label: const Text('Reintentar'),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: GarabuTheme.primaryBrown,
                           side: const BorderSide(color: GarabuTheme.primaryBrown),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         ),
-                        child: const Text('Reintentar'),
                       ),
                     ElevatedButton(
                       onPressed: room.startBotPractice,

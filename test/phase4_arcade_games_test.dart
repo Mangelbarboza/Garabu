@@ -258,6 +258,11 @@ void main() {
         ),
         false,
       );
+
+      // Desempate simétrico anti-choque cuando ambos entran al mismo tiempo
+      final aYields = P2PGameSession.shouldYieldHostToPartner(myUserId: 'uid_a', partnerHostId: 'uid_b');
+      final bYields = P2PGameSession.shouldYieldHostToPartner(myUserId: 'uid_b', partnerHostId: 'uid_a');
+      expect(aYields != bYields, true);
     });
 
     test('Nuevos juegos P2P Plato: UNO Frutal, Conecta 4, Batalla Naval y Othello', () {

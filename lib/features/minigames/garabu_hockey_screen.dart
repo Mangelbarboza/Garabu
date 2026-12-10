@@ -251,7 +251,10 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   double _myLocalX = 0.5;
   double _myLocalY = 0.82;
 
-  String get _myUid => ref.read(currentUserProvider)?.id ?? widget.couple.user1Id;
+  String get _myUid =>
+      ref.read(currentUserProvider)?.id ??
+      ref.read(authRepositoryProvider).currentUser?.id ??
+      widget.couple.user1Id;
   bool get _amUser1 => _myUid == widget.couple.user1Id;
   String get _myName => _amUser1 ? widget.couple.user1Name : (widget.couple.user2Name ?? 'Tú');
   String get _partnerName => _amUser1 ? (widget.couple.user2Name ?? 'Pareja') : widget.couple.user1Name;
