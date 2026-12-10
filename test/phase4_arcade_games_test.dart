@@ -1,0 +1,147 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:garabu/core/services/offline_sync_service.dart';
+import 'package:garabu/features/dashboard/presentation/widgets/game_center_bottom_sheet.dart';
+import 'package:garabu/features/lobby/domain/couple_model.dart';
+import 'package:garabu/features/minigames/frutas_match_screen.dart';
+import 'package:garabu/features/minigames/widgets/game_custom_icon.dart';
+import 'package:garabu/features/pet/data/pet_repository.dart';
+import 'package:garabu/features/pet/domain/pet_model.dart';
+
+void main() {
+  group('Arcade Minimalista y 10 Minijuegos Offline', () {
+    test('findMatch3Cells detecta líneas horizontales, verticales y en L/T', () {
+      // Tablero 4x4: fila 0 tiene 3 manzanas, col 3 tiene 3 uvas
+      final board = [
+        'manzana', 'manzana', 'manzana', 'uva',
+        'pera', 'naranja', 'banano', 'uva',
+        'banano', 'pera', 'naranja', 'uva',
+        'naranja', 'banano', 'pera', 'pina',
+      ];
+
+      final matches = findMatch3Cells(board, 4);
+      expect(matches, containsAll([0, 1, 2, 3, 7, 11]));
+      expect(matches.length, 6);
+
+      // Sin coincidencias
+      final noMatch = [
+        'a', 'b', 'a', 'b',
+        'b', 'a', 'b', 'a',
+        'a', 'b', 'a', 'b',
+        'b', 'a', 'b', 'a',
+      ];
+      expect(findMatch3Cells(noMatch, 4), isEmpty);
+    });
+
+    testWidgets('GameCustomIcon renderiza los 16 íconos vectoriales sin errores', (tester) async {
+      const allIds = [
+        'fusion_frutas',
+        'atrapa_garabutos',
+        'batalla_cosquillas',
+        'salto_garabu',
+        'garabu_run',
+        'brinca_nubes',
+        'torre_garabu',
+        'esquiva_lluvia',
+        'vibora_frutal',
+        'frutas_match',
+        'corta_frutas',
+        'memoria_frutal',
+        'simon_garabu',
+        'tic_tac_toe',
+        'trivia_pareja',
+        'dibuja_adivina',
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Wrap(
+              children: [
+                for (final id in allIds) GameCustomIcon(gameId: id),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(GameCustomIcon), findsNWidgets(16));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('GameCenterBottomSheet muestra diseño minimalista, récords y botón ! sin texto saturado', (tester) async {
+      final now = DateTime(2026, 12, 10);
+      final allFruits = {
+        for (final k in kRequiredFruitGameKeys) k: 'data:image/png;base64,ok',
+        'agua': 'data:image/png;base64,w',
+      };
+      final pet = PetModel(
+        id: 'pet1',
+        coupleId: 'c1',
+        name: 'Saguate',
+        bodyImageUrl: '',
+        eyesConfig: const EyesConfig(
+          leftEye: RelativePoint(x: 0.4, y: 0.4),
+          rightEye: RelativePoint(x: 0.6, y: 0.4),
+        ),
+        drawnFruits: allFruits,
+        createdAt: now,
+        updatedAt: now,
+      );
+      final couple = CoupleModel(
+        id: 'c1',
+        user1Id: 'u1',
+        user1Name: 'Angel',
+        user2Id: 'u2',
+        user2Name: 'Nicole',
+        inviteCode: '123456',
+        lastInteraction: now,
+        status: 'ready',
+        gameRecords: {
+          'fusion_frutas_u1': 420,
+          'fusion_frutas_u2': 380,
+        },
+        createdAt: now,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            connectivityStatusProvider.overrideWith((ref) => Stream.value(true)),
+            currentPetProvider('pet1').overrideWith((ref) => Stream.value(pet)),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                height: 760,
+                child: GameCenterBottomSheet(pet: pet, couple: couple),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Títulos visibles y botones minimalistas
+      expect(find.text('Fusión de Frutas'), findsOneWidget);
+      expect(find.text('Angel 420 · Nicole 380'), findsOneWidget);
+      expect(find.text('!'), findsWidgets);
+      expect(find.byIcon(Icons.play_arrow_rounded), findsWidgets);
+
+      // Sin textos verbosos ni etiquetas de ruido
+      expect(find.textContaining('OFFLINE OK'), findsNothing);
+      expect(find.textContaining('+40 EXP'), findsNothing);
+      expect(find.textContaining('Jugar Atrapa Garabutos'), findsNothing);
+
+      // Al tocar "!" aparece el recuadro flotante de cómo jugar
+      await tester.tap(find.text('!').first);
+      await tester.pump();
+      expect(find.textContaining('Deja caer frutas'), findsOneWidget);
+
+      // Esperamos que el timer de auto-cierre se limpie
+      await tester.pump(const Duration(seconds: 5));
+      expect(tester.takeException(), isNull);
+    });
+  });
+}

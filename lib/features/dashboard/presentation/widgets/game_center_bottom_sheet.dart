@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/services/audio_service.dart';
 import '../../../../core/services/offline_sync_service.dart';
 import '../../../../core/theme/garabu_theme.dart';
 import '../../../auth/data/auth_repository.dart';
@@ -7,12 +9,41 @@ import '../../../canvas/presentation/fruit_canvas_screen.dart';
 import '../../../lobby/domain/couple_model.dart';
 import '../../../minigames/atrapa_garabutos_screen.dart';
 import '../../../minigames/batalla_cosquillas_screen.dart';
+import '../../../minigames/brinca_nubes_screen.dart';
+import '../../../minigames/corta_frutas_screen.dart';
 import '../../../minigames/dibuja_adivina_screen.dart';
+import '../../../minigames/esquiva_lluvia_screen.dart';
+import '../../../minigames/frutas_match_screen.dart';
 import '../../../minigames/fusion_frutas_screen.dart';
+import '../../../minigames/garabu_run_screen.dart';
+import '../../../minigames/memoria_frutal_screen.dart';
+import '../../../minigames/salto_garabu_screen.dart';
+import '../../../minigames/simon_garabu_screen.dart';
 import '../../../minigames/tic_tac_toe_screen.dart';
+import '../../../minigames/torre_garabu_screen.dart';
 import '../../../minigames/trivia_pareja_screen.dart';
+import '../../../minigames/vibora_frutal_screen.dart';
+import '../../../minigames/widgets/game_custom_icon.dart';
 import '../../../pet/data/pet_repository.dart';
 import '../../../pet/domain/pet_model.dart';
+
+class _GameCatalogEntry {
+  final String id;
+  final String title;
+  final String howToPlay;
+  final bool requires6Fruits;
+  final bool requiresWater;
+  final Widget Function(PetModel pet, CoupleModel? couple) builder;
+
+  const _GameCatalogEntry({
+    required this.id,
+    required this.title,
+    required this.howToPlay,
+    this.requires6Fruits = false,
+    this.requiresWater = false,
+    required this.builder,
+  });
+}
 
 class GameCenterBottomSheet extends ConsumerStatefulWidget {
   final PetModel pet;
@@ -38,7 +69,183 @@ class GameCenterBottomSheet extends ConsumerStatefulWidget {
 }
 
 class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
-  int _selectedTabIndex = 0; // 0: En Solitario, 1: En Pareja
+  int _selectedTabIndex = 0; // 0: Solitario, 1: Pareja
+  OverlayEntry? _activeInfoOverlay;
+  Timer? _autoDismissTimer;
+
+  static final List<_GameCatalogEntry> _soloCatalog = [
+    _GameCatalogEntry(
+      id: 'fusion_frutas',
+      title: 'Fusión de Frutas',
+      howToPlay: 'Deja caer frutas y junta dos iguales para hacerlas crecer hasta crear el Vaso de Agua.',
+      requires6Fruits: true,
+      requiresWater: true,
+      builder: (pet, couple) => FusionFrutasScreen(pet: pet, couple: couple),
+    ),
+    _GameCatalogEntry(
+      id: 'atrapa_garabutos',
+      title: 'Atrapa Garabutos',
+      howToPlay: 'Mantén presionado para mover a tu Garabu. Atrapa frutas y corazones, esquiva bombas (3 vidas).',
+      requires6Fruits: true,
+      builder: (pet, couple) => AtrapaGarabutosScreen(pet: pet, couple: couple),
+    ),
+    _GameCatalogEntry(
+      id: 'batalla_cosquillas',
+      title: 'Batalla de Cosquillas',
+      howToPlay: 'Toca rápido las pulguitas sobre tu Garabu para llenar la barra de risas x2.',
+      builder: (pet, couple) => BatallaCosquillasScreen(pet: pet, couple: couple),
+    ),
+    _GameCatalogEntry(
+      id: 'salto_garabu',
+      title: 'Salto Garabu',
+      howToPlay: 'Toca la pantalla para impulsar a tu Garabu entre las columnas y recoger frutas.',
+      builder: (pet, couple) => SaltoGarabuScreen(pet: pet, couple: couple),
+    ),
+    _GameCatalogEntry(
+      id: 'garabu_run',
+      title: 'Garabu Run',
+      howToPlay: 'Toca para saltar obstáculos (permite doble salto) y atrapa frutas en el aire.',
+      builder: (pet, couple) => GarabuRunScreen(pet: pet, couple: couple),
+    ),
+    _GameCatalogEntry(
+      id: 'brinca_nubes',
+      title: 'Brinca Nubes',
+      howToPlay: 'Desliza de lado a lado para guiar a tu Garabu saltando cada vez más alto.',
+      builder: (pet, couple) => BrincaNubesScreen(pet: pet, couple: couple),
+    ),
+    _GameCatalogEntry(
+      id: 'torre_garabu',
+      title: 'Torre Garabu',
+      howToPlay: 'Toca en el instante exacto para apilar cada bloque y subir a tu Garabu lo más alto posible.',
+      builder: (pet, couple) => TorreGarabuScreen(pet: pet, couple: couple),
+    ),
+    _GameCatalogEntry(
+      id: 'esquiva_lluvia',
+      title: 'Esquiva Lluvia',
+      howToPlay: 'Arrastra a tu Garabu libremente por todo el cuaderno esquivando rayos y recogiendo estrellas.',
+      builder: (pet, couple) => EsquivaLluviaScreen(pet: pet, couple: couple),
+    ),
+    _GameCatalogEntry(
+      id: 'vibora_frutal',
+      title: 'Víbora Frutal',
+      howToPlay: 'Desliza para dirigir a tu Garabu comiendo frutas sin chocar contigo ni con los bordes.',
+      requires6Fruits: true,
+      builder: (pet, couple) => ViboraFrutalScreen(pet: pet, couple: couple),
+    ),
+    _GameCatalogEntry(
+      id: 'frutas_match',
+      title: 'Frutas Match-3',
+      howToPlay: 'Intercambia frutas vecinas para alinear 3 o más iguales y crear combos en 20 movimientos.',
+      requires6Fruits: true,
+      builder: (pet, couple) => FrutasMatchScreen(pet: pet, couple: couple),
+    ),
+    _GameCatalogEntry(
+      id: 'corta_frutas',
+      title: 'Corta Frutas',
+      howToPlay: 'Desliza el dedo para rebanar las frutas en el aire sin tocar las bombas (3 vidas).',
+      requires6Fruits: true,
+      builder: (pet, couple) => CortaFrutasScreen(pet: pet, couple: couple),
+    ),
+    _GameCatalogEntry(
+      id: 'memoria_frutal',
+      title: 'Memoria Frutal',
+      howToPlay: 'Voltea cartas y encuentra todas las parejas de frutas y a tu Garabu en pocos intentos.',
+      requires6Fruits: true,
+      requiresWater: true,
+      builder: (pet, couple) => MemoriaFrutalScreen(pet: pet, couple: couple),
+    ),
+    _GameCatalogEntry(
+      id: 'simon_garabu',
+      title: 'Simón Garabu',
+      howToPlay: 'Observa qué frutas ilumina tu Garabu y repite la secuencia en el mismo orden.',
+      requires6Fruits: true,
+      builder: (pet, couple) => SimonGarabuScreen(pet: pet, couple: couple),
+    ),
+  ];
+
+  @override
+  void dispose() {
+    _hideInfoOverlay();
+    super.dispose();
+  }
+
+  void _showInfoOverlay(BuildContext anchorContext, String title, String howToPlay, {bool autoClose = false}) {
+    _hideInfoOverlay();
+    ref.read(audioServiceProvider).hapticSelection();
+
+    final overlay = Overlay.of(context);
+    final renderBox = anchorContext.findRenderObject() as RenderBox?;
+    final screenSize = MediaQuery.of(context).size;
+    final top = renderBox != null
+        ? (renderBox.localToGlobal(Offset.zero).dy - 92).clamp(64.0, screenSize.height - 150.0)
+        : screenSize.height * 0.35;
+
+    _activeInfoOverlay = OverlayEntry(
+      builder: (_) => Positioned(
+        top: top,
+        left: 24,
+        right: 24,
+        child: IgnorePointer(
+          ignoring: !autoClose,
+          child: GestureDetector(
+            onTap: _hideInfoOverlay,
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: GarabuTheme.deepEspresso.withValues(alpha: 0.95),
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.22),
+                      blurRadius: 14,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      howToPlay,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: Colors.white.withValues(alpha: 0.9),
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    overlay.insert(_activeInfoOverlay!);
+    if (autoClose) {
+      _autoDismissTimer = Timer(const Duration(seconds: 3), _hideInfoOverlay);
+    }
+  }
+
+  void _hideInfoOverlay() {
+    _autoDismissTimer?.cancel();
+    _autoDismissTimer = null;
+    _activeInfoOverlay?.remove();
+    _activeInfoOverlay = null;
+  }
 
   void _showMissingFruitsDialog(
     BuildContext context,
@@ -57,9 +264,9 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Dibuja tus frutas para $gameTitle',
+                gameTitle,
                 style: const TextStyle(
-                  fontSize: 16.5,
+                  fontSize: 16,
                   fontWeight: FontWeight.bold,
                   color: GarabuTheme.deepEspresso,
                 ),
@@ -72,8 +279,8 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Este minijuego usa los garabatos reales de tu pareja. Dibuja primero lo que falta:',
-              style: TextStyle(fontSize: 13, color: GarabuTheme.textSecondary, height: 1.35),
+              'Dibuja primero las frutas que faltan:',
+              style: TextStyle(fontSize: 13, color: GarabuTheme.textSecondary),
             ),
             const SizedBox(height: 12),
             Wrap(
@@ -112,34 +319,34 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Entendido', style: TextStyle(color: GarabuTheme.primaryBrown)),
+            child: const Text('Cerrar', style: TextStyle(color: GarabuTheme.primaryBrown)),
           ),
         ],
       ),
     );
   }
 
-  void _launchFruitGame({
-    required PetModel livePet,
-    required String gameTitle,
-    required bool includeWater,
-    required WidgetBuilder screenBuilder,
-  }) {
-    final missing = getMissingFruitsForGame(livePet, includeWater: includeWater);
-    if (missing.isNotEmpty) {
-      _showMissingFruitsDialog(context, livePet, missing, gameTitle);
-      return;
+  void _launchSoloEntry(PetModel livePet, _GameCatalogEntry entry) {
+    ref.read(audioServiceProvider).playTap();
+    if (entry.requires6Fruits) {
+      final missing = getMissingFruitsForGame(livePet, includeWater: entry.requiresWater);
+      if (missing.isNotEmpty) {
+        _showMissingFruitsDialog(context, livePet, missing, entry.title);
+        return;
+      }
     }
     Navigator.of(context).pop();
-    Navigator.of(context).push(MaterialPageRoute(builder: screenBuilder));
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => entry.builder(livePet, widget.couple)),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final livePet = ref.watch(currentPetProvider(widget.pet.id)).value ?? widget.pet;
     final isOnline = ref.watch(connectivityStatusProvider).value ?? true;
-    final u1 = widget.couple?.user1Name ?? 'Uno';
-    final u2 = widget.couple?.user2Name ?? 'El otro';
+    final u1 = widget.couple?.user1Name ?? 'P1';
+    final u2 = widget.couple?.user2Name ?? 'P2';
 
     return Container(
       decoration: const BoxDecoration(
@@ -147,187 +354,115 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       padding: EdgeInsets.only(
-        left: 20,
-        right: 20,
-        top: 16,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 28,
+        left: 18,
+        right: 18,
+        top: 14,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
       ),
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: GarabuTheme.warmSand,
-                  borderRadius: BorderRadius.circular(2),
-                ),
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.84),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: GarabuTheme.warmSand,
+                borderRadius: BorderRadius.circular(2),
               ),
-              const SizedBox(height: 16),
+            ),
+            const SizedBox(height: 12),
 
-              // Encabezado
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: GarabuTheme.primaryBrown.withValues(alpha: 0.1),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.sports_esports_rounded,
-                          size: 26,
-                          color: GarabuTheme.primaryBrown,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      const Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Sala de Juegos',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              color: GarabuTheme.deepEspresso,
-                            ),
-                          ),
-                          Text(
-                            '¡Gana Monedas, EXP y sube la diversión!',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: GarabuTheme.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+            // Header limpio y minimalista
+            Row(
+              children: [
+                const Icon(Icons.sports_esports_rounded, size: 24, color: GarabuTheme.primaryBrown),
+                const SizedBox(width: 8),
+                const Text(
+                  'Juegos',
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.bold,
+                    color: GarabuTheme.deepEspresso,
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded, color: GarabuTheme.textSecondary),
-                    onPressed: () => Navigator.of(context).pop(),
+                ),
+                const Spacer(),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, color: GarabuTheme.textSecondary),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+
+            // Pestañas minimalistas: [Solitario] / [Pareja]
+            Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: GarabuTheme.warmSand.withValues(alpha: 0.3),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _buildTabButton(index: 0, icon: Icons.person_rounded, title: 'Solitario'),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _buildTabButton(index: 1, icon: Icons.favorite_rounded, title: 'Pareja'),
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
-
-              // Aviso sutil si el dispositivo está sin internet
-              if (!isOnline) ...[
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE1F5FE),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFF81D4FA)),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.wifi_off_rounded, size: 18, color: Color(0xFF0277BD)),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Sin conexión: los juegos en solitario funcionan y sincronizan tus monedas al volver la red.',
-                          style: TextStyle(fontSize: 11.5, color: Color(0xFF01579B), fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-
-              // Selector de Pestañas: [En Solitario] / [En Pareja]
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: GarabuTheme.warmSand.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _buildTabButton(
-                        index: 0,
-                        icon: Icons.person_rounded,
-                        title: 'En Solitario',
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: _buildTabButton(
-                        index: 1,
-                        icon: Icons.favorite_rounded,
-                        title: 'En Pareja',
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              if (_selectedTabIndex == 0)
-                _buildSoloGames(livePet, u1, u2)
-              else
-                _buildCoupleGames(livePet, u1, u2, isOnline),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTabButton({
-    required int index,
-    required IconData icon,
-    required String title,
-  }) {
-    final isSelected = _selectedTabIndex == index;
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: () => setState(() => _selectedTabIndex = index),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          color: isSelected ? Colors.white : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.06),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
-                  ),
-                ]
-              : null,
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 17,
-              color: isSelected
-                  ? (index == 1 ? const Color(0xFFE91E63) : GarabuTheme.primaryBrown)
-                  : GarabuTheme.textSecondary,
             ),
-            const SizedBox(width: 6),
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                color: isSelected
-                    ? (index == 1 ? const Color(0xFFE91E63) : GarabuTheme.deepEspresso)
-                    : GarabuTheme.textSecondary,
-              ),
+            const SizedBox(height: 14),
+
+            // Lista compacta y limpia de juegos
+            Flexible(
+              child: _selectedTabIndex == 0
+                  ? ListView.separated(
+                      shrinkWrap: true,
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: _soloCatalog.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (context, index) {
+                        final entry = _soloCatalog[index];
+                        final rec1 =
+                            widget.couple?.gameRecords['${entry.id}_${widget.couple?.user1Id}'] ?? 0;
+                        final rec2 =
+                            widget.couple?.gameRecords['${entry.id}_${widget.couple?.user2Id}'] ?? 0;
+
+                        String? recordStr;
+                        if (widget.couple != null) {
+                          if (entry.id == 'atrapa_garabutos') {
+                            final t1 = widget.couple?.gameRecords[
+                                    'atrapa_garabutos_time_${widget.couple?.user1Id}'] ??
+                                0;
+                            final t2 = widget.couple?.gameRecords[
+                                    'atrapa_garabutos_time_${widget.couple?.user2Id}'] ??
+                                0;
+                            recordStr =
+                                '$u1 $rec1 (${formatStopwatchSeconds(t1)}) · $u2 $rec2 (${formatStopwatchSeconds(t2)})';
+                          } else {
+                            recordStr = '$u1 $rec1 · $u2 $rec2';
+                          }
+                        }
+
+                        final hasMissing = entry.requires6Fruits &&
+                            getMissingFruitsForGame(livePet, includeWater: entry.requiresWater)
+                                .isNotEmpty;
+
+                        return _buildMinimalGameTile(
+                          gameId: entry.id,
+                          title: entry.title,
+                          recordText: recordStr,
+                          howToPlay: entry.howToPlay,
+                          needsDrawingHint: hasMissing,
+                          onPlay: () => _launchSoloEntry(livePet, entry),
+                        );
+                      },
+                    )
+                  : _buildCoupleList(livePet, u1, u2, isOnline),
             ),
           ],
         ),
@@ -335,174 +470,53 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
     );
   }
 
-  Widget _buildSoloGames(PetModel livePet, String u1, String u2) {
-    final recAtrapaU1 = widget.couple?.gameRecords['atrapa_garabutos_${widget.couple?.user1Id}'] ?? 0;
-    final recAtrapaU2 = widget.couple?.gameRecords['atrapa_garabutos_${widget.couple?.user2Id}'] ?? 0;
-    final timeAtrapaU1 = widget.couple?.gameRecords['atrapa_garabutos_time_${widget.couple?.user1Id}'] ?? 0;
-    final timeAtrapaU2 = widget.couple?.gameRecords['atrapa_garabutos_time_${widget.couple?.user2Id}'] ?? 0;
-
-    final recFusionU1 = widget.couple?.gameRecords['fusion_frutas_${widget.couple?.user1Id}'] ?? 0;
-    final recFusionU2 = widget.couple?.gameRecords['fusion_frutas_${widget.couple?.user2Id}'] ?? 0;
-
-    final recCosquillasU1 = widget.couple?.gameRecords['batalla_cosquillas_${widget.couple?.user1Id}'] ?? 0;
-    final recCosquillasU2 = widget.couple?.gameRecords['batalla_cosquillas_${widget.couple?.user2Id}'] ?? 0;
-
-    final missing6Fruits = getMissingFruitsForGame(livePet);
-    final missingSuika = getMissingFruitsForGame(livePet, includeWater: true);
-
-    return Column(
-      children: [
-        // 1. Atrapa Garabutos (3 vidas + cronómetro + frutas dibujadas)
-        _buildGameCard(
-          tag: '3 VIDAS · OFFLINE OK',
-          tagBg: const Color(0xFFE8F5E9),
-          tagColor: const Color(0xFF2E7D32),
-          expLabel: '+40 EXP',
-          accentColor: GarabuTheme.primaryBrown,
-          iconBg: const Color(0xFFFFF8E1),
-          iconBorder: const Color(0xFFFFD54F),
-          icon: Icons.star_rounded,
-          iconColor: const Color(0xFFFFA000),
-          title: 'Atrapa Garabutos',
-          description:
-              'Empieza lento y aguanta con 3 vidas. Esquiva bombas, recoge corazones y atrapa las frutas que dibujaron.',
-          recordsText: widget.couple != null
-              ? '$u1: $recAtrapaU1 pts (${formatStopwatchSeconds(timeAtrapaU1)})  |  $u2: $recAtrapaU2 pts (${formatStopwatchSeconds(timeAtrapaU2)})'
-              : null,
-          warningText: missing6Fruits.isNotEmpty
-              ? 'Faltan ${missing6Fruits.length} frutas por dibujar en la tienda.'
-              : null,
-          buttonLabel: 'Jugar Atrapa Garabutos',
-          onPlay: () => _launchFruitGame(
-            livePet: livePet,
-            gameTitle: 'Atrapa Garabutos',
-            includeWater: false,
-            screenBuilder: (_) => AtrapaGarabutosScreen(pet: livePet, couple: widget.couple),
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        // 2. Nuevo Juego: Fusión de Frutas (Estilo Suika -> Vaso de Agua)
-        _buildGameCard(
-          tag: 'NUEVO · FÍSICA 2D · OFFLINE OK',
-          tagBg: const Color(0xFFE1F5FE),
-          tagColor: const Color(0xFF0277BD),
-          expLabel: '+50 EXP',
-          accentColor: const Color(0xFF0288D1),
-          iconBg: const Color(0xFFE1F5FE),
-          iconBorder: const Color(0xFF81D4FA),
-          icon: Icons.water_drop_rounded,
-          iconColor: const Color(0xFF0288D1),
-          title: 'Fusión de Frutas',
-          description:
-              'Deja caer y combina dos frutas iguales para hacerlas crecer hasta conseguir el Vaso de Agua.',
-          recordsText: widget.couple != null
-              ? 'Récords: $u1 ($recFusionU1 pts)  |  $u2 ($recFusionU2 pts)'
-              : null,
-          warningText: missingSuika.isNotEmpty
-              ? 'Faltan ${missingSuika.length} dibujos (6 frutas + agua) en la tienda.'
-              : null,
-          buttonLabel: 'Jugar Fusión de Frutas',
-          onPlay: () => _launchFruitGame(
-            livePet: livePet,
-            gameTitle: 'Fusión de Frutas',
-            includeWater: true,
-            screenBuilder: (_) => FusionFrutasScreen(pet: livePet, couple: widget.couple),
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        // 3. Batalla de Cosquillas
-        _buildGameCard(
-          tag: 'FIEBRE DE RISAS · OFFLINE OK',
-          tagBg: const Color(0xFFFCE4EC),
-          tagColor: const Color(0xFFC2185B),
-          expLabel: '+45 EXP',
-          accentColor: const Color(0xFFE91E63),
-          iconBg: const Color(0xFFFCE4EC),
-          iconBorder: const Color(0xFFF48FB1),
-          icon: Icons.mood_rounded,
-          iconColor: const Color(0xFFE91E63),
-          title: 'Batalla de Cosquillas',
-          description:
-              '¡Toca rápido las garabu-pulguitas y activa la Fiebre de Carcajadas x2!',
-          recordsText: widget.couple != null
-              ? 'Récords: $u1 ($recCosquillasU1 pts)  |  $u2 ($recCosquillasU2 pts)'
-              : null,
-          buttonLabel: 'Jugar Batalla de Cosquillas',
-          onPlay: () {
-            Navigator.of(context).pop();
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => BatallaCosquillasScreen(pet: livePet, couple: widget.couple),
-              ),
-            );
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCoupleGames(PetModel livePet, String u1, String u2, bool isOnline) {
-    final recTriviaU1 = widget.couple?.gameRecords['trivia_pareja_${widget.couple?.user1Id}'] ?? 0;
-    final recTriviaU2 = widget.couple?.gameRecords['trivia_pareja_${widget.couple?.user2Id}'] ?? 0;
-
-    final winsTttU1 = widget.couple?.gameRecords['tic_tac_toe_${widget.couple?.user1Id}'] ?? 0;
-    final winsTttU2 = widget.couple?.gameRecords['tic_tac_toe_${widget.couple?.user2Id}'] ?? 0;
-
+  Widget _buildCoupleList(PetModel livePet, String u1, String u2, bool isOnline) {
     final myUid = ref.read(currentUserProvider)?.id;
     final tttData = widget.couple?.activeTicTacToe;
-    final isMyTttTurn = tttData != null &&
-        tttData['status'] == 'playing' &&
-        tttData['turnUserId'] == myUid;
+    final isMyTttTurn =
+        tttData != null && tttData['status'] == 'playing' && tttData['turnUserId'] == myUid;
 
-    return Column(
+    final winsTtt1 = widget.couple?.gameRecords['tic_tac_toe_${widget.couple?.user1Id}'] ?? 0;
+    final winsTtt2 = widget.couple?.gameRecords['tic_tac_toe_${widget.couple?.user2Id}'] ?? 0;
+    final recTrivia1 = widget.couple?.gameRecords['trivia_pareja_${widget.couple?.user1Id}'] ?? 0;
+    final recTrivia2 = widget.couple?.gameRecords['trivia_pareja_${widget.couple?.user2Id}'] ?? 0;
+    final recDraw1 = widget.couple?.gameRecords['dibuja_adivina_${widget.couple?.user1Id}'] ?? 0;
+    final recDraw2 = widget.couple?.gameRecords['dibuja_adivina_${widget.couple?.user2Id}'] ?? 0;
+
+    return ListView(
+      shrinkWrap: true,
+      physics: const BouncingScrollPhysics(),
       children: [
-        if (!isOnline) ...[
+        if (!isOnline)
           Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(14),
-            margin: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            margin: const EdgeInsets.only(bottom: 10),
             decoration: BoxDecoration(
               color: const Color(0xFFFFEBEE),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFEF9A9A)),
+              borderRadius: BorderRadius.circular(14),
             ),
             child: const Row(
               children: [
-                Icon(Icons.cloud_off_rounded, color: Color(0xFFC62828), size: 22),
-                SizedBox(width: 10),
+                Icon(Icons.wifi_off_rounded, size: 17, color: Color(0xFFC62828)),
+                SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Los juegos en pareja requieren internet para sincronizar los turnos con tu pareja.',
-                    style: TextStyle(fontSize: 12.5, color: Color(0xFFB71C1C), fontWeight: FontWeight.w600),
+                    'Requiere conexión a internet',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFB71C1C)),
                   ),
                 ),
               ],
             ),
           ),
-        ],
-
-        // 1. Nuevo: Tic-Tac-Toe (Gato) por turnos
-        _buildGameCard(
-          tag: isMyTttTurn ? '¡ES TU TURNO!' : 'NUEVO · POR TURNOS',
-          tagBg: isMyTttTurn ? const Color(0xFFE8F5E9) : const Color(0xFFFFF3E0),
-          tagColor: isMyTttTurn ? const Color(0xFF2E7D32) : const Color(0xFFE65100),
-          expLabel: '+45 EXP',
-          accentColor: const Color(0xFFEF6C00),
-          iconBg: const Color(0xFFFFF3E0),
-          iconBorder: const Color(0xFFFFCC80),
-          icon: Icons.grid_3x3_rounded,
-          iconColor: const Color(0xFFEF6C00),
-          title: 'Tic-Tac-Toe (Gato)',
-          description:
-              'Jueguen una partida clásica 3×3 por turnos sin prisa y acumulen victorias de pareja.',
-          recordsText: widget.couple != null
-              ? 'Victorias: $u1 ($winsTttU1)  |  $u2 ($winsTttU2)'
-              : null,
-          buttonLabel: isOnline ? 'Jugar Tic-Tac-Toe' : 'Requiere conexión',
+        _buildMinimalGameTile(
+          gameId: 'tic_tac_toe',
+          title: 'Tic-Tac-Toe',
+          recordText: widget.couple != null ? '$u1 $winsTtt1 · $u2 $winsTtt2' : null,
+          howToPlay: 'Gato clásico 3×3 por turnos con tu pareja.',
+          showDotAlert: isMyTttTurn,
           onPlay: (isOnline && widget.couple != null)
               ? () {
+                  ref.read(audioServiceProvider).playTap();
                   Navigator.of(context).pop();
                   Navigator.of(context).push(
                     MaterialPageRoute(
@@ -512,28 +526,15 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
                 }
               : null,
         ),
-        const SizedBox(height: 14),
-
-        // 2. Trivia de Pareja
-        _buildGameCard(
-          tag: 'COOPERATIVO DE PAREJA',
-          tagBg: const Color(0xFFFCE4EC),
-          tagColor: const Color(0xFFC2185B),
-          expLabel: '+50 EXP',
-          accentColor: const Color(0xFFE91E63),
-          iconBg: const Color(0xFFFCE4EC),
-          iconBorder: const Color(0xFFF48FB1),
-          icon: Icons.favorite_rounded,
-          iconColor: const Color(0xFFE91E63),
+        const SizedBox(height: 10),
+        _buildMinimalGameTile(
+          gameId: 'trivia_pareja',
           title: 'Trivia de Pareja',
-          description:
-              'Responde las preguntas y descubre cuántos match hacen cuando responda tu pareja.',
-          recordsText: widget.couple != null
-              ? 'Récords: $u1 ($recTriviaU1 pts)  |  $u2 ($recTriviaU2 pts)'
-              : null,
-          buttonLabel: isOnline ? 'Jugar Trivia en Pareja' : 'Requiere conexión',
+          recordText: widget.couple != null ? '$u1 $recTrivia1 · $u2 $recTrivia2' : null,
+          howToPlay: 'Responde preguntas y descubre cuántos match logran juntos.',
           onPlay: isOnline
               ? () {
+                  ref.read(audioServiceProvider).playTap();
                   Navigator.of(context).pop();
                   Navigator.of(context).push(
                     MaterialPageRoute(
@@ -543,25 +544,15 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
                 }
               : null,
         ),
-        const SizedBox(height: 14),
-
-        // 3. Dibuja y Adivina
-        _buildGameCard(
-          tag: 'CREATIVIDAD POR TURNOS',
-          tagBg: const Color(0xFFEDE7F6),
-          tagColor: const Color(0xFF512DA8),
-          expLabel: '+60 EXP',
-          accentColor: const Color(0xFF673AB7),
-          iconBg: const Color(0xFFEDE7F6),
-          iconBorder: const Color(0xFFB39DDB),
-          icon: Icons.palette_rounded,
-          iconColor: const Color(0xFF673AB7),
+        const SizedBox(height: 10),
+        _buildMinimalGameTile(
+          gameId: 'dibuja_adivina',
           title: 'Dibuja y Adivina',
-          description:
-              'Uno dibuja una palabra secreta en el lienzo y su pareja intenta adivinarla.',
-          buttonLabel: isOnline ? 'Jugar Dibuja y Adivina' : 'Requiere conexión',
+          recordText: widget.couple != null ? '$u1 $recDraw1 · $u2 $recDraw2' : null,
+          howToPlay: 'Dibuja una palabra secreta para que tu pareja la adivine.',
           onPlay: isOnline
               ? () {
+                  ref.read(audioServiceProvider).playTap();
                   Navigator.of(context).pop();
                   Navigator.of(context).push(
                     MaterialPageRoute(
@@ -575,159 +566,189 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
     );
   }
 
-  Widget _buildGameCard({
-    required String tag,
-    required Color tagBg,
-    required Color tagColor,
-    required String expLabel,
-    required Color accentColor,
-    required Color iconBg,
-    required Color iconBorder,
+  Widget _buildTabButton({
+    required int index,
     required IconData icon,
-    required Color iconColor,
     required String title,
-    required String description,
-    String? recordsText,
-    String? warningText,
-    required String buttonLabel,
+  }) {
+    final isSelected = _selectedTabIndex == index;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () {
+        ref.read(audioServiceProvider).hapticSelection();
+        setState(() => _selectedTabIndex = index);
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        decoration: BoxDecoration(
+          color: isSelected ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: isSelected
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.05),
+                    blurRadius: 5,
+                    offset: const Offset(0, 2),
+                  ),
+                ]
+              : null,
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: isSelected
+                  ? (index == 1 ? const Color(0xFFE91E63) : GarabuTheme.primaryBrown)
+                  : GarabuTheme.textSecondary,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                color: isSelected ? GarabuTheme.deepEspresso : GarabuTheme.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMinimalGameTile({
+    required String gameId,
+    required String title,
+    String? recordText,
+    required String howToPlay,
+    bool needsDrawingHint = false,
+    bool showDotAlert = false,
     required VoidCallback? onPlay,
   }) {
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: GarabuTheme.paperWhite,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: accentColor, width: 1.8),
-        boxShadow: [
-          BoxShadow(
-            color: accentColor.withValues(alpha: 0.07),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GarabuTheme.warmSand.withValues(alpha: 0.9), width: 1.3),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Row(
+          // Ícono vectorial a medida del juego
+          Stack(
+            clipBehavior: Clip.none,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: tagBg,
-                  borderRadius: BorderRadius.circular(10),
+              GameCustomIcon(gameId: gameId, size: 46),
+              if (showDotAlert)
+                Positioned(
+                  top: -3,
+                  right: -3,
+                  child: Container(
+                    width: 11,
+                    height: 11,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF2E7D32),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                  ),
                 ),
-                child: Text(
-                  tag,
-                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: tagColor),
-                ),
-              ),
-              const Spacer(),
-              const Icon(Icons.star_rounded, color: Color(0xFF2E7D32), size: 15),
-              const SizedBox(width: 3),
-              Text(
-                expLabel,
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF2E7D32)),
-              ),
             ],
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: iconBg,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: iconBorder),
+          const SizedBox(width: 12),
+
+          // Título + Récords compactos
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.bold,
+                    color: GarabuTheme.deepEspresso,
+                  ),
                 ),
-                child: Center(child: Icon(icon, color: iconColor, size: 28)),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: GarabuTheme.deepEspresso,
+                if (recordText != null) ...[
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      const Icon(Icons.emoji_events_rounded, size: 13, color: Color(0xFFFFA000)),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          recordText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: GarabuTheme.textSecondary,
+                          ),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      description,
-                      style: const TextStyle(fontSize: 12, color: GarabuTheme.textSecondary),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          if (recordsText != null) ...[
-            const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: iconBg.withValues(alpha: 0.65),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.emoji_events_rounded, size: 15, color: iconColor),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      recordsText,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: GarabuTheme.deepEspresso,
-                      ),
-                    ),
+                    ],
                   ),
                 ],
-              ),
+              ],
             ),
-          ],
-          if (warningText != null) ...[
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                const Icon(Icons.brush_outlined, size: 14, color: Color(0xFFE65100)),
-                const SizedBox(width: 5),
-                Expanded(
+          ),
+
+          // Botoncito "!" (mantener presionado para ver cómo se juega)
+          Builder(
+            builder: (btnContext) => GestureDetector(
+              onLongPressStart: (_) => _showInfoOverlay(btnContext, title, howToPlay),
+              onLongPressEnd: (_) => _hideInfoOverlay(),
+              onLongPressCancel: _hideInfoOverlay,
+              onTap: () => _showInfoOverlay(btnContext, title, howToPlay, autoClose: true),
+              child: Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: GarabuTheme.warmSand, width: 1.4),
+                ),
+                child: const Center(
                   child: Text(
-                    warningText,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFFE65100),
+                    '!',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900,
+                      color: GarabuTheme.primaryBrown,
                     ),
                   ),
                 ),
-              ],
+              ),
             ),
-          ],
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: onPlay,
-              icon: Icon(onPlay != null ? Icons.play_arrow_rounded : Icons.wifi_off_rounded, size: 20),
-              label: Text(buttonLabel, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: accentColor,
-                foregroundColor: Colors.white,
-                disabledBackgroundColor: GarabuTheme.warmSand,
-                disabledForegroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                padding: const EdgeInsets.symmetric(vertical: 12),
+          ),
+          const SizedBox(width: 8),
+
+          // Botón minimalista solo de Play (▶)
+          Material(
+            color: onPlay != null
+                ? (needsDrawingHint ? const Color(0xFFEF6C00) : GarabuTheme.primaryBrown)
+                : GarabuTheme.warmSand,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: onPlay,
+              child: SizedBox(
+                width: 40,
+                height: 40,
+                child: Icon(
+                  onPlay == null
+                      ? Icons.wifi_off_rounded
+                      : (needsDrawingHint ? Icons.brush_rounded : Icons.play_arrow_rounded),
+                  color: Colors.white,
+                  size: onPlay == null || needsDrawingHint ? 19 : 24,
+                ),
               ),
             ),
           ),
