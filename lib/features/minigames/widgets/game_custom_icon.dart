@@ -67,6 +67,26 @@ class GameCustomIcon extends StatelessWidget {
         return const Color(0xFFEF6C00);
       case 'garabu_hockey':
         return const Color(0xFF00897B);
+      case 'p2p_uno_frutal':
+        return const Color(0xFFE53935);
+      case 'p2p_conecta4':
+        return const Color(0xFF8D6E63);
+      case 'p2p_batalla_naval':
+        return const Color(0xFF0288D1);
+      case 'p2p_othello':
+        return const Color(0xFF2E7D32);
+      case 'p2p_memorama_duelo':
+        return const Color(0xFF5C6BC0);
+      case 'p2p_pong':
+        return const Color(0xFF37474F);
+      case 'p2p_penales':
+        return const Color(0xFF43A047);
+      case 'p2p_tiro_blanco':
+        return const Color(0xFFD81B60);
+      case 'p2p_duelo_reflejos':
+        return const Color(0xFFFF8F00);
+      case 'p2p_futbol_chapas':
+        return const Color(0xFF388E3C);
       case 'trivia_pareja':
         return const Color(0xFFD81B60);
       case 'dibuja_adivina':
@@ -305,6 +325,142 @@ class _GameIconPainter extends CustomPainter {
         canvas.drawCircle(Offset(w * 0.50, h * 0.72), w * 0.13, softFill);
         canvas.drawCircle(Offset(w * 0.50, h * 0.72), w * 0.13, stroke);
         canvas.drawCircle(Offset(w * 0.66, h * 0.48), w * 0.08, fill);
+        break;
+
+      case 'p2p_uno_frutal':
+        // Abanico de 2 cartas con óvalo central
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.18, h * 0.24, w * 0.42, h * 0.56), const Radius.circular(6)),
+          softFill,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.18, h * 0.24, w * 0.42, h * 0.56), const Radius.circular(6)),
+          stroke,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.40, h * 0.18, w * 0.42, h * 0.56), const Radius.circular(6)),
+          Paint()..color = Colors.white,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.40, h * 0.18, w * 0.42, h * 0.56), const Radius.circular(6)),
+          stroke,
+        );
+        canvas.drawCircle(Offset(w * 0.61, h * 0.46), w * 0.11, fill);
+        break;
+
+      case 'p2p_conecta4':
+        // Rejilla de 4 fichas conectadas en diagonal
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.16, h * 0.22, w * 0.68, h * 0.56), const Radius.circular(6)),
+          softFill,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.16, h * 0.22, w * 0.68, h * 0.56), const Radius.circular(6)),
+          stroke,
+        );
+        for (int i = 0; i < 4; i++) {
+          canvas.drawCircle(Offset(w * (0.28 + i * 0.15), h * (0.66 - i * 0.11)), w * 0.06, fill);
+        }
+        break;
+
+      case 'p2p_batalla_naval':
+        // Barquito de papel/boceto sobre olas
+        final ship = Path()
+          ..moveTo(w * 0.20, h * 0.58)
+          ..lineTo(w * 0.80, h * 0.58)
+          ..lineTo(w * 0.68, h * 0.72)
+          ..lineTo(w * 0.32, h * 0.72)
+          ..close();
+        canvas.drawPath(ship, softFill);
+        canvas.drawPath(ship, stroke);
+        final sail = Path()
+          ..moveTo(w * 0.48, h * 0.56)
+          ..lineTo(w * 0.48, h * 0.24)
+          ..lineTo(w * 0.70, h * 0.48)
+          ..close();
+        canvas.drawPath(sail, fill);
+        break;
+
+      case 'p2p_othello':
+        // Tablero 2×2 con fichas opuestas
+        canvas.drawRect(Rect.fromLTWH(w * 0.18, h * 0.18, w * 0.64, h * 0.64), stroke);
+        canvas.drawLine(Offset(w * 0.50, h * 0.18), Offset(w * 0.50, h * 0.82), stroke);
+        canvas.drawLine(Offset(w * 0.18, h * 0.50), Offset(w * 0.82, h * 0.50), stroke);
+        canvas.drawCircle(Offset(w * 0.34, h * 0.34), w * 0.10, fill);
+        canvas.drawCircle(Offset(w * 0.66, h * 0.66), w * 0.10, fill);
+        canvas.drawCircle(Offset(w * 0.66, h * 0.34), w * 0.10, stroke);
+        canvas.drawCircle(Offset(w * 0.34, h * 0.66), w * 0.10, stroke);
+        break;
+
+      case 'p2p_memorama_duelo':
+        // Dos cartas emparejadas con destello
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.16, h * 0.24, w * 0.30, h * 0.48), const Radius.circular(6)),
+          softFill,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.16, h * 0.24, w * 0.30, h * 0.48), const Radius.circular(6)),
+          stroke,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.54, h * 0.24, w * 0.30, h * 0.48), const Radius.circular(6)),
+          softFill,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.54, h * 0.24, w * 0.30, h * 0.48), const Radius.circular(6)),
+          stroke,
+        );
+        canvas.drawCircle(Offset(w * 0.31, h * 0.48), w * 0.06, fill);
+        canvas.drawCircle(Offset(w * 0.69, h * 0.48), w * 0.06, fill);
+        break;
+
+      case 'p2p_pong':
+        // Dos paletas enfrentadas y pelotita con trayectoria
+        canvas.drawLine(Offset(w * 0.28, h * 0.22), Offset(w * 0.62, h * 0.22), stroke..strokeWidth = 3.8);
+        canvas.drawLine(Offset(w * 0.38, h * 0.78), Offset(w * 0.72, h * 0.78), stroke..strokeWidth = 3.8);
+        canvas.drawCircle(Offset(w * 0.54, h * 0.50), w * 0.09, fill);
+        break;
+
+      case 'p2p_penales':
+        // Arco de portería + balón
+        final goal = Path()
+          ..moveTo(w * 0.18, h * 0.66)
+          ..lineTo(w * 0.18, h * 0.26)
+          ..lineTo(w * 0.82, h * 0.26)
+          ..lineTo(w * 0.82, h * 0.66);
+        canvas.drawPath(goal, stroke..strokeWidth = 2.6);
+        canvas.drawCircle(Offset(w * 0.58, h * 0.54), w * 0.12, softFill);
+        canvas.drawCircle(Offset(w * 0.58, h * 0.54), w * 0.12, stroke);
+        break;
+
+      case 'p2p_tiro_blanco':
+        // Diana concéntrica con flecha
+        canvas.drawCircle(Offset(w * 0.50, h * 0.50), w * 0.32, softFill);
+        canvas.drawCircle(Offset(w * 0.50, h * 0.50), w * 0.32, stroke);
+        canvas.drawCircle(Offset(w * 0.50, h * 0.50), w * 0.18, stroke);
+        canvas.drawCircle(Offset(w * 0.50, h * 0.50), w * 0.07, fill);
+        break;
+
+      case 'p2p_duelo_reflejos':
+        // Rayo rápido de reflejos
+        final bolt = Path()
+          ..moveTo(w * 0.56, h * 0.16)
+          ..lineTo(w * 0.28, h * 0.54)
+          ..lineTo(w * 0.50, h * 0.54)
+          ..lineTo(w * 0.42, h * 0.84)
+          ..lineTo(w * 0.74, h * 0.44)
+          ..lineTo(w * 0.52, h * 0.44)
+          ..close();
+        canvas.drawPath(bolt, fill);
+        break;
+
+      case 'p2p_futbol_chapas':
+        // 3 chapas triangulares y balón
+        canvas.drawCircle(Offset(w * 0.30, h * 0.68), w * 0.12, softFill);
+        canvas.drawCircle(Offset(w * 0.30, h * 0.68), w * 0.12, stroke);
+        canvas.drawCircle(Offset(w * 0.70, h * 0.68), w * 0.12, softFill);
+        canvas.drawCircle(Offset(w * 0.70, h * 0.68), w * 0.12, stroke);
+        canvas.drawCircle(Offset(w * 0.50, h * 0.34), w * 0.11, fill);
         break;
 
       case 'tic_tac_toe':

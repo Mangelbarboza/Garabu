@@ -18,6 +18,16 @@ import '../../../minigames/fusion_frutas_screen.dart';
 import '../../../minigames/garabu_hockey_screen.dart';
 import '../../../minigames/garabu_run_screen.dart';
 import '../../../minigames/memoria_frutal_screen.dart';
+import '../../../minigames/p2p_batalla_naval_screen.dart';
+import '../../../minigames/p2p_conecta4_screen.dart';
+import '../../../minigames/p2p_duelo_reflejos_screen.dart';
+import '../../../minigames/p2p_futbol_chapas_screen.dart';
+import '../../../minigames/p2p_memorama_duelo_screen.dart';
+import '../../../minigames/p2p_othello_screen.dart';
+import '../../../minigames/p2p_penales_screen.dart';
+import '../../../minigames/p2p_pong_screen.dart';
+import '../../../minigames/p2p_tiro_blanco_screen.dart';
+import '../../../minigames/p2p_uno_frutal_screen.dart';
 import '../../../minigames/salto_garabu_screen.dart';
 import '../../../minigames/simon_garabu_screen.dart';
 import '../../../minigames/tic_tac_toe_screen.dart';
@@ -477,19 +487,88 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
     final isMyTttTurn =
         tttData != null && tttData['status'] == 'playing' && tttData['turnUserId'] == myUid;
     final p2pData = widget.couple?.activeP2PGame;
-    final isPartnerWaitingHockey = p2pData != null &&
-        p2pData['gameKey'] == 'garabu_hockey' &&
+
+    bool isPartnerWaitingP2P(String key) =>
+        p2pData != null &&
+        p2pData['gameKey'] == key &&
         p2pData['status'] == 'waiting_peer' &&
         p2pData['hostId'] != myUid;
 
-    final winsHockey1 = widget.couple?.gameRecords['garabu_hockey_${widget.couple?.user1Id}'] ?? 0;
-    final winsHockey2 = widget.couple?.gameRecords['garabu_hockey_${widget.couple?.user2Id}'] ?? 0;
-    final winsTtt1 = widget.couple?.gameRecords['tic_tac_toe_${widget.couple?.user1Id}'] ?? 0;
-    final winsTtt2 = widget.couple?.gameRecords['tic_tac_toe_${widget.couple?.user2Id}'] ?? 0;
-    final recTrivia1 = widget.couple?.gameRecords['trivia_pareja_${widget.couple?.user1Id}'] ?? 0;
-    final recTrivia2 = widget.couple?.gameRecords['trivia_pareja_${widget.couple?.user2Id}'] ?? 0;
-    final recDraw1 = widget.couple?.gameRecords['dibuja_adivina_${widget.couple?.user1Id}'] ?? 0;
-    final recDraw2 = widget.couple?.gameRecords['dibuja_adivina_${widget.couple?.user2Id}'] ?? 0;
+    String? winsRecord(String key) {
+      if (widget.couple == null) return null;
+      final r1 = widget.couple!.gameRecords['${key}_${widget.couple!.user1Id}'] ?? 0;
+      final r2 = widget.couple!.gameRecords['${key}_${widget.couple!.user2Id}'] ?? 0;
+      return '$u1 $r1 · $u2 $r2';
+    }
+
+    final p2pEntries = <({String id, String title, String howToPlay, Widget Function() builder})>[
+      (
+        id: 'garabu_hockey',
+        title: 'Garabu Hockey',
+        howToPlay: 'Air Hockey en vivo P2P (0 Firebase en partida). Primero en llegar a 7 goles gana.',
+        builder: () => GarabuHockeyScreen(pet: livePet, couple: widget.couple!),
+      ),
+      (
+        id: 'p2p_uno_frutal',
+        title: 'UNO Frutal',
+        howToPlay: 'UNO en vivo con tus frutas, +2, salta y comodines de agua. ¡Queda sin cartas primero!',
+        builder: () => P2PUnoFrutalScreen(pet: livePet, couple: widget.couple!),
+      ),
+      (
+        id: 'p2p_conecta4',
+        title: 'Conecta 4',
+        howToPlay: 'Deja caer tus frutas y conecta 4 en línea horizontal, vertical o diagonal.',
+        builder: () => P2PConecta4Screen(pet: livePet, couple: widget.couple!),
+      ),
+      (
+        id: 'p2p_futbol_chapas',
+        title: 'Fútbol Chapas',
+        howToPlay: 'Arrastra tus 3 chapas de Garabu como resortera para meter la fruta en el arco rival.',
+        builder: () => P2PFutbolChapasScreen(pet: livePet, couple: widget.couple!),
+      ),
+      (
+        id: 'p2p_pong',
+        title: 'Ping-Pong Garabu',
+        howToPlay: 'Desliza tu paleta en vivo y devuelve la fruta cada vez más rápido (a 7 puntos).',
+        builder: () => P2PPongScreen(pet: livePet, couple: widget.couple!),
+      ),
+      (
+        id: 'p2p_penales',
+        title: 'Penales Garabu',
+        howToPlay: 'Alterna entre patear tu fruta y atajar lanzando a tu Garabu portero.',
+        builder: () => P2PPenalesScreen(pet: livePet, couple: widget.couple!),
+      ),
+      (
+        id: 'p2p_batalla_naval',
+        title: 'Batalla Naval',
+        howToPlay: 'Acomoda tu flota y hunde los 4 barcos ocultos de tu pareja antes que ella los tuyos.',
+        builder: () => P2PBatallaNavalScreen(pet: livePet, couple: widget.couple!),
+      ),
+      (
+        id: 'p2p_othello',
+        title: 'Othello Frutal',
+        howToPlay: 'Encierra las frutas rivales entre las tuyas para voltearlas y dominar el tablero 6×6.',
+        builder: () => P2POthelloScreen(pet: livePet, couple: widget.couple!),
+      ),
+      (
+        id: 'p2p_tiro_blanco',
+        title: 'Tiro al Blanco',
+        howToPlay: 'Toca cuando la mira pase por el centro para clavar 5 frutas-dardo en la diana.',
+        builder: () => P2PTiroBlancoScreen(pet: livePet, couple: widget.couple!),
+      ),
+      (
+        id: 'p2p_duelo_reflejos',
+        title: 'Duelo de Reflejos',
+        howToPlay: 'Espera a que aparezca la fruta y toca antes que tu pareja (¡no toques bombas!).',
+        builder: () => P2PDueloReflejosScreen(pet: livePet, couple: widget.couple!),
+      ),
+      (
+        id: 'p2p_memorama_duelo',
+        title: 'Memorama Duelo',
+        howToPlay: 'Destapen cartas en vivo por turnos con sus frutas y Garabu. Quien junte más pares gana.',
+        builder: () => P2PMemoramaDueloScreen(pet: livePet, couple: widget.couple!),
+      ),
+    ];
 
     return ListView(
       shrinkWrap: true,
@@ -516,29 +595,29 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
               ],
             ),
           ),
-        _buildMinimalGameTile(
-          gameId: 'garabu_hockey',
-          title: 'Garabu Hockey',
-          recordText: widget.couple != null ? '$u1 $winsHockey1 · $u2 $winsHockey2' : null,
-          howToPlay: 'Air Hockey en vivo P2P (0 Firebase en partida). Primero en llegar a 7 goles gana.',
-          showDotAlert: isPartnerWaitingHockey,
-          onPlay: (isOnline && widget.couple != null)
-              ? () {
-                  ref.read(audioServiceProvider).playTap();
-                  Navigator.of(context).pop();
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => GarabuHockeyScreen(pet: livePet, couple: widget.couple!),
-                    ),
-                  );
-                }
-              : null,
-        ),
-        const SizedBox(height: 10),
+        for (final entry in p2pEntries) ...[
+          _buildMinimalGameTile(
+            gameId: entry.id,
+            title: entry.title,
+            recordText: winsRecord(entry.id),
+            howToPlay: entry.howToPlay,
+            showDotAlert: isPartnerWaitingP2P(entry.id),
+            onPlay: (isOnline && widget.couple != null)
+                ? () {
+                    ref.read(audioServiceProvider).playTap();
+                    Navigator.of(context).pop();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => entry.builder()),
+                    );
+                  }
+                : null,
+          ),
+          const SizedBox(height: 10),
+        ],
         _buildMinimalGameTile(
           gameId: 'tic_tac_toe',
           title: 'Tic-Tac-Toe',
-          recordText: widget.couple != null ? '$u1 $winsTtt1 · $u2 $winsTtt2' : null,
+          recordText: winsRecord('tic_tac_toe'),
           howToPlay: 'Gato clásico 3×3 por turnos con tu pareja.',
           showDotAlert: isMyTttTurn,
           onPlay: (isOnline && widget.couple != null)
@@ -557,7 +636,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         _buildMinimalGameTile(
           gameId: 'trivia_pareja',
           title: 'Trivia de Pareja',
-          recordText: widget.couple != null ? '$u1 $recTrivia1 · $u2 $recTrivia2' : null,
+          recordText: winsRecord('trivia_pareja'),
           howToPlay: 'Responde preguntas y descubre cuántos match logran juntos.',
           onPlay: isOnline
               ? () {
@@ -575,7 +654,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         _buildMinimalGameTile(
           gameId: 'dibuja_adivina',
           title: 'Dibuja y Adivina',
-          recordText: widget.couple != null ? '$u1 $recDraw1 · $u2 $recDraw2' : null,
+          recordText: winsRecord('dibuja_adivina'),
           howToPlay: 'Dibuja una palabra secreta para que tu pareja la adivine.',
           onPlay: isOnline
               ? () {

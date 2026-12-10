@@ -18,6 +18,7 @@ import '../../lobby/data/lobby_repository.dart';
 import '../../lobby/domain/couple_model.dart';
 import '../../mailbox/data/mailbox_repository.dart';
 import '../../mailbox/domain/letter_model.dart';
+import '../../minigames/widgets/p2p_game_shell.dart';
 import '../../pet/data/pet_repository.dart';
 import '../../pet/domain/pet_model.dart';
 import '../../settings/data/notification_settings_provider.dart';
@@ -314,9 +315,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           nextP2P['status'] == 'waiting_peer' &&
           nextP2P['hostId'] != myUid &&
           nextP2P['sessionId'] != prevP2P?['sessionId']) {
+        final gTitle = p2pGameDisplayTitle((nextP2P['gameKey'] as String?) ?? '');
         notif.showImmediateNotification(
           title: petName,
-          body: '$partnerName te invita a jugar Garabu Hockey en vivo',
+          body: '$partnerName te invita a jugar $gTitle en vivo',
           petImageUrl: petImg,
         );
       }

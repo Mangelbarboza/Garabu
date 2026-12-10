@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,10 @@ import 'package:garabu/features/lobby/domain/couple_model.dart';
 import 'package:garabu/features/minigames/frutas_match_screen.dart';
 import 'package:garabu/features/minigames/fusion_frutas_screen.dart';
 import 'package:garabu/features/minigames/garabu_hockey_screen.dart';
+import 'package:garabu/features/minigames/p2p_batalla_naval_screen.dart';
+import 'package:garabu/features/minigames/p2p_conecta4_screen.dart';
+import 'package:garabu/features/minigames/p2p_othello_screen.dart';
+import 'package:garabu/features/minigames/p2p_uno_frutal_screen.dart';
 import 'package:garabu/features/minigames/widgets/game_custom_icon.dart';
 import 'package:garabu/features/pet/data/pet_repository.dart';
 import 'package:garabu/features/pet/domain/pet_model.dart';
@@ -54,6 +59,16 @@ void main() {
         'memoria_frutal',
         'simon_garabu',
         'garabu_hockey',
+        'p2p_uno_frutal',
+        'p2p_conecta4',
+        'p2p_batalla_naval',
+        'p2p_othello',
+        'p2p_memorama_duelo',
+        'p2p_pong',
+        'p2p_penales',
+        'p2p_tiro_blanco',
+        'p2p_duelo_reflejos',
+        'p2p_futbol_chapas',
         'tic_tac_toe',
         'trivia_pareja',
         'dibuja_adivina',
@@ -71,7 +86,7 @@ void main() {
         ),
       );
 
-      expect(find.byType(GameCustomIcon), findsNWidgets(17));
+      expect(find.byType(GameCustomIcon), findsNWidgets(27));
       expect(tester.takeException(), isNull);
     });
 
@@ -243,6 +258,38 @@ void main() {
         ),
         false,
       );
+    });
+
+    test('Nuevos juegos P2P Plato: UNO Frutal, Conecta 4, Batalla Naval y Othello', () {
+      // UNO Frutal
+      final deck = buildUnoFruitDeck(Random(42));
+      expect(deck.length, 80); // 4 palos * (14 números + 2 skip + 2 +2) + 8 comodines
+      const top = UnoFruitCard(suit: 'manzana', value: '5');
+      expect(const UnoFruitCard(suit: 'manzana', value: '2').canPlayOn(top, 'manzana'), true);
+      expect(const UnoFruitCard(suit: 'uva', value: '5').canPlayOn(top, 'manzana'), true);
+      expect(const UnoFruitCard(suit: 'wild', value: '+4').canPlayOn(top, 'manzana'), true);
+      expect(const UnoFruitCard(suit: 'pera', value: '3').canPlayOn(top, 'manzana'), false);
+
+      // Conecta 4
+      final c4 = List.filled(42, 0);
+      c4[5 * 7 + 1] = 1;
+      c4[5 * 7 + 2] = 1;
+      c4[5 * 7 + 3] = 1;
+      c4[5 * 7 + 4] = 1;
+      expect(findConnect4Winner(c4), hasLength(4));
+
+      // Batalla Naval (4 barcos: 3 + 2 + 2 + 1 = 8 casillas)
+      final fleet = generateSeaBattleFleet(Random(7));
+      expect(fleet.where((c) => c != 0).length, 8);
+
+      // Othello 6×6 posición inicial
+      final oth = List.filled(36, 0);
+      oth[2 * 6 + 2] = 2;
+      oth[2 * 6 + 3] = 1;
+      oth[3 * 6 + 2] = 1;
+      oth[3 * 6 + 3] = 2;
+      expect(getOthelloFlips(oth, 2 * 6 + 1, 1), [2 * 6 + 2]);
+      expect(getOthelloFlips(oth, 0, 1), isEmpty);
     });
   });
 }
