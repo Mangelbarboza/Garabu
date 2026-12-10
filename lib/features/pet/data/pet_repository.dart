@@ -7,6 +7,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import '../domain/pet_model.dart';
 
+const int kMaxClosetSlots = 20;
+
 final petRepositoryProvider = Provider<PetRepository>((ref) {
   return PetRepository();
 });
@@ -147,7 +149,7 @@ class PetRepository {
     }
   }
 
-  /// Clóset: Agregar una nueva prenda (hasta 5 slots)
+  /// Clóset: Agregar una nueva prenda (hasta 20 slots)
   Future<void> addGarment({
     required String petId,
     required String coupleId,
@@ -157,8 +159,8 @@ class PetRepository {
   }) async {
     final current = await getPet(petId);
     final closet = List<GarmentItem>.from(current?.closet ?? []);
-    if (closet.length >= 5) {
-      throw Exception('El clóset ya tiene el máximo de 5 prendas.');
+    if (closet.length >= kMaxClosetSlots) {
+      throw Exception('El clóset ya tiene el máximo de $kMaxClosetSlots prendas.');
     }
 
     final garmentId = 'garment_${DateTime.now().millisecondsSinceEpoch}';
@@ -212,6 +214,9 @@ class PetRepository {
 
     final closet = List<GarmentItem>.from(current.closet);
     if (closet.any((g) => g.id == garment.id)) return;
+    if (closet.length >= kMaxClosetSlots) {
+      throw Exception('El clóset ya tiene el máximo de $kMaxClosetSlots prendas.');
+    }
 
     final newCoins = max(0, current.coins - price);
     closet.add(garment);

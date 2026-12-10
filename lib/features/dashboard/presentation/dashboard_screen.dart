@@ -8,6 +8,7 @@ import '../../../core/widgets/garabu_image.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../canvas/presentation/background_canvas_screen.dart';
 import '../../canvas/presentation/body_canvas_screen.dart';
+import '../../canvas/presentation/clothes_canvas_screen.dart';
 import '../../canvas/presentation/fruit_canvas_screen.dart';
 import '../../canvas/presentation/widgets/eye_widget.dart';
 import '../../lobby/data/lobby_repository.dart';
@@ -76,6 +77,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   bool _isFeedingMouthHovered = false;
   bool _isChewing = false;
   final GlobalKey _petContainerKey = GlobalKey();
+
+  // Edición directa 1:1 de prendas sobre la mascota real
+  GarmentItem? _editingGarment;
+  double _editOffsetX = 0.0;
+  double _editOffsetY = 0.0;
+  double _editScale = 1.0;
+  double _editRotation = 0.0;
+  Offset _editStartOffset = Offset.zero;
+  Offset _editStartFocal = Offset.zero;
+  double _editStartScale = 1.0;
+  double _editStartRotation = 0.0;
+  bool _isSavingGarmentEdit = false;
 
   final List<String> _cutePurrMessages = [
     '¡Ronroneos de felicidad!',
@@ -451,7 +464,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   List<Widget> _buildEquippedGarments(PetModel pet, Size canvasSize) {
     final equippedIds = pet.resolvedEquippedGarmentIds;
-    if (equippedIds.isEmpty) {
+    if (equippedIds.isEmpty && _editingGarment == null) {
       if (pet.clothesImageUrl != null && pet.clothesImageUrl!.isNotEmpty) {
         return [
           GarabuImage(
@@ -466,19 +479,28 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     }
 
     final widgets = <Widget>[];
+    bool renderedEditingGarment = false;
+
     for (final id in equippedIds) {
       final garment = pet.closet.cast<GarmentItem?>().firstWhere(
         (g) => g?.id == id,
         orElse: () => null,
       );
       if (garment != null && garment.imageUrl.isNotEmpty) {
+        final isEditingThis = _editingGarment?.id == garment.id;
+        if (isEditingThis) renderedEditingGarment = true;
+        final dx = isEditingThis ? _editOffsetX : garment.offsetX;
+        final dy = isEditingThis ? _editOffsetY : garment.offsetY;
+        final rot = isEditingThis ? _editRotation : garment.rotation;
+        final sc = isEditingThis ? _editScale : garment.scale;
+
         widgets.add(
           Transform.translate(
-            offset: Offset(garment.offsetX, garment.offsetY),
+            offset: Offset(dx, dy),
             child: Transform.rotate(
-              angle: garment.rotation,
+              angle: rot,
               child: Transform.scale(
-                scale: garment.scale,
+                scale: sc,
                 child: GarabuImage(
                   imageUrl: garment.imageUrl,
                   width: canvasSize.width,
@@ -491,7 +513,324 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         );
       }
     }
+
+    if (_editingGarment != null &&
+        !renderedEditingGarment &&
+        _editingGarment!.imageUrl.isNotEmpty) {
+      widgets.add(
+        Transform.translate(
+          offset: Offset(_editOffsetX, _editOffsetY),
+          child: Transform.rotate(
+            angle: _editRotation,
+            child: Transform.scale(
+              scale: _editScale,
+              child: GarabuImage(
+                imageUrl: _editingGarment!.imageUrl,
+                width: canvasSize.width,
+                height: canvasSize.height,
+                fit: BoxFit.contain,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return widgets;
+  }
+
+  void _startEditingGarment(GarmentItem garment) {
+    setState(() {
+      _heldFruit = null;
+      _showStatsDrawer = false;
+      _editingGarment = garment;
+      _editOffsetX = garment.offsetX;
+      _editOffsetY = garment.offsetY;
+      _editScale = garment.scale;
+      _editRotation = garment.rotation;
+    });
+  }
+
+  Future<void> _saveEditingGarment(PetModel pet) async {
+    final target = _editingGarment;
+    if (target == null || _isSavingGarmentEdit) return;
+    setState(() => _isSavingGarmentEdit = true);
+    try {
+      await ref.read(petRepositoryProvider).updateGarmentTransform(
+            petId: pet.id,
+            garmentId: target.id,
+            offsetX: _editOffsetX,
+            offsetY: _editOffsetY,
+            scale: _editScale,
+            rotation: _editRotation,
+          );
+      if (mounted) {
+        setState(() {
+          _editingGarment = null;
+          _isSavingGarmentEdit = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isSavingGarmentEdit = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error al guardar ajuste: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _confirmDeleteEditingGarment(PetModel pet) async {
+    final target = _editingGarment;
+    if (target == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text(
+          'Eliminar prenda',
+          style: TextStyle(fontWeight: FontWeight.bold, color: GarabuTheme.deepEspresso),
+        ),
+        content: Text('¿Seguro que deseas eliminar "${target.name}" del clóset?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar', style: TextStyle(color: GarabuTheme.textSecondary)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFD32F2F),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await ref.read(petRepositoryProvider).deleteGarment(
+            petId: pet.id,
+            garmentId: target.id,
+          );
+      if (mounted) {
+        setState(() => _editingGarment = null);
+      }
+    }
+  }
+
+  Widget _buildCoinsChip(PetModel pet) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => ShopBottomSheet.show(context: context, pet: pet),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF8E1),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFFFD54F), width: 1.2),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFFFFA000).withValues(alpha: 0.12),
+              blurRadius: 4,
+              offset: const Offset(0, 1),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.monetization_on_rounded, color: Color(0xFFFFA000), size: 15),
+            const SizedBox(width: 4),
+            Text(
+              '${pet.coins}',
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.bold,
+                color: GarabuTheme.deepEspresso,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGarmentEditDock(PetModel pet, CoupleModel couple) {
+    final garment = _editingGarment!;
+    final degrees = (_editRotation * 180 / pi).round();
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.97),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: GarabuTheme.primaryBrown.withValues(alpha: 0.55), width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 12,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.open_with_rounded, size: 17, color: GarabuTheme.primaryBrown),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Arrastra "${garment.name}" sobre ${pet.name}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: GarabuTheme.deepEspresso,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Redibujar prenda',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.brush_rounded, size: 18, color: GarabuTheme.primaryBrown),
+                onPressed: () {
+                  final target = garment;
+                  setState(() => _editingGarment = null);
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ClothesCanvasScreen(
+                        couple: couple,
+                        pet: pet,
+                        editingGarmentId: target.id,
+                        initialGarmentName: target.name,
+                      ),
+                    ),
+                  );
+                },
+              ),
+              IconButton(
+                tooltip: 'Centrar',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.restart_alt_rounded, size: 19, color: GarabuTheme.textSecondary),
+                onPressed: () => setState(() {
+                  _editOffsetX = 0.0;
+                  _editOffsetY = 0.0;
+                  _editScale = 1.0;
+                  _editRotation = 0.0;
+                }),
+              ),
+              IconButton(
+                tooltip: 'Eliminar prenda',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.delete_outline_rounded, size: 19, color: Color(0xFFD32F2F)),
+                onPressed: () => _confirmDeleteEditingGarment(pet),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              const Icon(Icons.zoom_in_rounded, size: 16, color: GarabuTheme.textSecondary),
+              Expanded(
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 3,
+                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                    overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                  ),
+                  child: Slider(
+                    value: _editScale.clamp(0.25, 2.5),
+                    min: 0.25,
+                    max: 2.5,
+                    activeColor: GarabuTheme.primaryBrown,
+                    inactiveColor: GarabuTheme.warmSand.withValues(alpha: 0.45),
+                    onChanged: (v) => setState(() => _editScale = v),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 38,
+                child: Text(
+                  '${_editScale.toStringAsFixed(1)}x',
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: GarabuTheme.deepEspresso),
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Icon(Icons.rotate_right_rounded, size: 16, color: GarabuTheme.textSecondary),
+              Expanded(
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 3,
+                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                    overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                  ),
+                  child: Slider(
+                    value: _editRotation.clamp(-pi, pi),
+                    min: -pi,
+                    max: pi,
+                    activeColor: GarabuTheme.primaryBrown,
+                    inactiveColor: GarabuTheme.warmSand.withValues(alpha: 0.45),
+                    onChanged: (v) => setState(() => _editRotation = v),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 34,
+                child: Text(
+                  '$degrees°',
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: GarabuTheme.deepEspresso),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _isSavingGarmentEdit
+                      ? null
+                      : () => setState(() => _editingGarment = null),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: GarabuTheme.textSecondary,
+                    side: const BorderSide(color: GarabuTheme.warmSand),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                  child: const Text('Cancelar', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _isSavingGarmentEdit ? null : () => _saveEditingGarment(pet),
+                  icon: _isSavingGarmentEdit
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.check_rounded, size: 18),
+                  label: const Text('Aceptar', style: TextStyle(fontWeight: FontWeight.bold)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: GarabuTheme.primaryBrown,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildCoupleStreakHearts(CoupleModel couple) {
@@ -775,14 +1114,41 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   },
                   builder: (context, candidateData, rejectedData) {
                     return GestureDetector(
-                      onTapDown: (details) {
-                        if (_heldFruit != null) {
-                          _feedPetDirectly(pet, _heldFruit!);
-                        } else {
-                          _onPetStroke(pet, details.localPosition);
-                        }
-                      },
-                      onPanUpdate: (details) => _onPetStroke(pet, details.localPosition),
+                      onTapDown: _editingGarment != null
+                          ? null
+                          : (details) {
+                              if (_heldFruit != null) {
+                                _feedPetDirectly(pet, _heldFruit!);
+                              } else {
+                                _onPetStroke(pet, details.localPosition);
+                              }
+                            },
+                      onScaleStart: _editingGarment == null
+                          ? null
+                          : (details) {
+                              _editStartOffset = Offset(_editOffsetX, _editOffsetY);
+                              _editStartFocal = details.localFocalPoint;
+                              _editStartScale = _editScale;
+                              _editStartRotation = _editRotation;
+                            },
+                      onScaleUpdate: _editingGarment == null
+                          ? (details) => _onPetStroke(pet, details.localFocalPoint)
+                          : (details) {
+                              final delta = details.localFocalPoint - _editStartFocal;
+                              final limit = canvasSize.width * 0.75;
+                              setState(() {
+                                _editOffsetX =
+                                    (_editStartOffset.dx + delta.dx).clamp(-limit, limit);
+                                _editOffsetY =
+                                    (_editStartOffset.dy + delta.dy).clamp(-limit, limit);
+                                if (details.pointerCount >= 2) {
+                                  _editScale =
+                                      (_editStartScale * details.scale).clamp(0.25, 2.5);
+                                  _editRotation =
+                                      (_editStartRotation + details.rotation).clamp(-pi, pi);
+                                }
+                              });
+                            },
                       child: Container(
                         key: _petContainerKey,
                         width: canvasSize.width,
@@ -790,10 +1156,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(28),
                           border: Border.all(
-                            color: _isFeedingMouthHovered
+                            color: (_isFeedingMouthHovered || _editingGarment != null)
                                 ? GarabuTheme.primaryBrown
                                 : GarabuTheme.warmSand,
-                            width: _isFeedingMouthHovered ? 2.8 : 1.5,
+                            width: (_isFeedingMouthHovered || _editingGarment != null) ? 2.8 : 1.5,
                           ),
                           boxShadow: [
                             BoxShadow(
@@ -827,11 +1193,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                 _purrController,
                               ]),
                               builder: (context, child) {
-                                final bounce = pet.isSleeping ? 0.0 : _bounceAnimation.value;
-                                final purrScale = _purrScaleAnimation.value;
-                                final purrRot = _purrRotateAnimation.value;
-                                final squashX = _scaleXAnimation.value;
-                                final squashY = _scaleYAnimation.value;
+                                final isStill = pet.isSleeping || _editingGarment != null;
+                                final bounce = isStill ? 0.0 : _bounceAnimation.value;
+                                final purrScale = isStill ? 1.0 : _purrScaleAnimation.value;
+                                final purrRot = isStill ? 0.0 : _purrRotateAnimation.value;
+                                final squashX = isStill ? 1.0 : _scaleXAnimation.value;
+                                final squashY = isStill ? 1.0 : _scaleYAnimation.value;
 
                                 return Transform.translate(
                                   offset: Offset(0, bounce),
@@ -1167,14 +1534,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                 ],
                               ),
 
-                              // Barras de estadísticas compactas en móvil o toggle
+                              // Barras de estadísticas compactas + Monedas visibles en móvil
                               const SizedBox(height: 6),
                               if (!isWideScreen)
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
+                                Wrap(
+                                  alignment: WrapAlignment.center,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 6,
+                                  runSpacing: 4,
                                   children: [
+                                    _buildCoinsChip(pet),
                                     PetVitalBars(pet: pet, isCompact: true),
-                                    const SizedBox(width: 6),
                                     InkWell(
                                       onTap: () => setState(() => _showStatsDrawer = !_showStatsDrawer),
                                       borderRadius: BorderRadius.circular(12),
@@ -1207,6 +1577,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                             Column(
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
+                                                _buildCoinsChip(pet),
+                                                const SizedBox(height: 10),
                                                 PetVitalBars(pet: pet),
                                               ],
                                             ),
@@ -1216,7 +1588,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                 ),
                               ),
 
-                              // 3. Dock Flotante de Acciones Inferior
+                              // 3. Dock Flotante de Acciones Inferior (o barra directa de edición de prenda)
+                              if (_editingGarment != null)
+                                _buildGarmentEditDock(pet, currentCouple)
+                              else
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                                 decoration: BoxDecoration(
@@ -1258,8 +1633,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     _buildDockButton(
                                       icon: Icons.checkroom_rounded,
                                       label: 'Clóset',
-                                      badgeText: '${pet.closet.length}/5',
-                                      onTap: () => ClosetBottomSheet.show(context, currentCouple, pet),
+                                      badgeText: '${pet.closet.length}/$kMaxClosetSlots',
+                                      onTap: () => ClosetBottomSheet.show(
+                                        context,
+                                        currentCouple,
+                                        pet,
+                                        onEditGarmentPosition: _startEditingGarment,
+                                      ),
                                     ),
 
                                     // 4. Buzón de cartas

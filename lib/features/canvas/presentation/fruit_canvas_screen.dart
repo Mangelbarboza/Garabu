@@ -55,6 +55,8 @@ class _FruitCanvasScreenState extends ConsumerState<FruitCanvasScreen> {
   Color _selectedDrawColor = const Color(0xFFE53935);
   double _selectedStrokeWidth = 4.0;
   BucketPower _selectedBucketPower = BucketPower.medium;
+  int _stabilizerLevel = 0;
+  bool _shapeFilled = false;
   Uint8List? _existingFruitBytes;
   bool _showStencil = true;
   bool _isExporting = false;
@@ -243,12 +245,6 @@ class _FruitCanvasScreenState extends ConsumerState<FruitCanvasScreen> {
                       child: DrawingCanvas(
                         canvasSize: canvasSize,
                         initialImageBytes: _existingFruitBytes,
-                        onDrawingStarted: () {
-                          // Ocultar la silueta sombra de la fruta apenas se comienza a dibujar
-                          if (_showStencil) {
-                            setState(() => _showStencil = false);
-                          }
-                        },
                         onControllerReady: (c) {
                           _canvasController = c;
                           if (_existingFruitBytes != null) {
@@ -257,7 +253,10 @@ class _FruitCanvasScreenState extends ConsumerState<FruitCanvasScreen> {
                           _canvasController?.setColor(_selectedDrawColor);
                         },
                         onColorPicked: (color) {
-                          setState(() => _selectedDrawColor = color);
+                          setState(() {
+                            _selectedDrawColor = color;
+                            _selectedTool = CanvasTool.pencil;
+                          });
                         },
                         backgroundWidget: Stack(
                           children: [
@@ -282,6 +281,8 @@ class _FruitCanvasScreenState extends ConsumerState<FruitCanvasScreen> {
               selectedColor: _selectedDrawColor,
               selectedStrokeWidth: _selectedStrokeWidth,
               selectedBucketPower: _selectedBucketPower,
+              stabilizerLevel: _stabilizerLevel,
+              shapeFilled: _shapeFilled,
               onToolChanged: (tool) {
                 setState(() => _selectedTool = tool);
                 _canvasController?.setTool(tool);
@@ -297,6 +298,18 @@ class _FruitCanvasScreenState extends ConsumerState<FruitCanvasScreen> {
               onBucketPowerChanged: (power) {
                 setState(() => _selectedBucketPower = power);
                 _canvasController?.setBucketPower(power);
+              },
+              onStabilizerLevelChanged: (level) {
+                setState(() => _stabilizerLevel = level);
+                _canvasController?.setStabilizerLevel(level);
+              },
+              onShapeFilledChanged: (filled) {
+                setState(() => _shapeFilled = filled);
+                _canvasController?.setShapeFilled(filled);
+              },
+              onShapeSelected: (shape) {
+                setState(() => _selectedTool = CanvasTool.shape);
+                _canvasController?.spawnShape(shape, isFilled: _shapeFilled);
               },
               onUndo: () => _canvasController?.undo(),
               onClear: () => _canvasController?.clear(),

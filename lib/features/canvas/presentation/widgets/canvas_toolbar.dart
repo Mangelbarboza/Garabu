@@ -8,10 +8,15 @@ class CanvasToolbar extends StatefulWidget {
   final Color selectedColor;
   final double selectedStrokeWidth;
   final BucketPower selectedBucketPower;
+  final int stabilizerLevel;
+  final bool shapeFilled;
   final ValueChanged<CanvasTool> onToolChanged;
   final ValueChanged<Color> onColorChanged;
   final ValueChanged<double> onStrokeWidthChanged;
   final ValueChanged<BucketPower> onBucketPowerChanged;
+  final ValueChanged<int>? onStabilizerLevelChanged;
+  final ValueChanged<bool>? onShapeFilledChanged;
+  final ValueChanged<CanvasShapeType>? onShapeSelected;
   final VoidCallback onUndo;
   final VoidCallback onClear;
   final Widget? extraControls; // Por ejemplo controles de ojos en BodyCanvas
@@ -22,10 +27,15 @@ class CanvasToolbar extends StatefulWidget {
     required this.selectedColor,
     required this.selectedStrokeWidth,
     required this.selectedBucketPower,
+    this.stabilizerLevel = 0,
+    this.shapeFilled = false,
     required this.onToolChanged,
     required this.onColorChanged,
     required this.onStrokeWidthChanged,
     required this.onBucketPowerChanged,
+    this.onStabilizerLevelChanged,
+    this.onShapeFilledChanged,
+    this.onShapeSelected,
     required this.onUndo,
     required this.onClear,
     this.extraControls,
@@ -37,6 +47,8 @@ class CanvasToolbar extends StatefulWidget {
 
 class _CanvasToolbarState extends State<CanvasToolbar> {
   final List<Color> _palette = GarabuTheme.canvasPalette;
+  int _lastNonZeroStabilizer = 2;
+  bool _showStabilizerPicker = false;
 
   // Paleta de espectro extendida para el selector libre
   static const List<Color> _extendedSpectrum = [
@@ -54,6 +66,25 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
     Color(0xFF5D4037), Color(0xFF795548), Color(0xFFA1887F), Color(0xFFD7CCC8),
     Color(0xFFC19A6B), Color(0xFFEAD8C0), Color(0xFFFDFBF7), Color(0xFFFFF59D),
   ];
+
+  void _toggleStabilizer() {
+    if (widget.onStabilizerLevelChanged == null) return;
+    setState(() => _showStabilizerPicker = false);
+    if (widget.stabilizerLevel > 0) {
+      _lastNonZeroStabilizer = widget.stabilizerLevel;
+      widget.onStabilizerLevelChanged!(0);
+    } else {
+      widget.onStabilizerLevelChanged!(_lastNonZeroStabilizer);
+    }
+  }
+
+  void _selectStabilizerLevel(int level) {
+    if (level > 0) {
+      _lastNonZeroStabilizer = level;
+    }
+    setState(() => _showStabilizerPicker = false);
+    widget.onStabilizerLevelChanged?.call(level);
+  }
 
   void _openColorPicker(BuildContext context) {
     showDialog(
@@ -141,8 +172,10 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
 
   @override
   Widget build(BuildContext context) {
+    final stabilizerActive = widget.stabilizerLevel > 0;
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -157,47 +190,154 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // 1. Barra de Herramientas Principales
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              _buildToolButton(
-                icon: Icons.edit_rounded,
-                label: 'Lápiz',
-                isSelected: widget.selectedTool == CanvasTool.pencil,
-                onTap: () => widget.onToolChanged(CanvasTool.pencil),
-              ),
-              _buildToolButton(
-                icon: Icons.format_color_fill_rounded,
-                label: 'Balde',
-                isSelected: widget.selectedTool == CanvasTool.bucket,
-                onTap: () => widget.onToolChanged(CanvasTool.bucket),
-              ),
-              _buildToolButton(
-                icon: Icons.colorize_rounded,
-                label: 'Gotero',
-                isSelected: widget.selectedTool == CanvasTool.eyedropper,
-                onTap: () => widget.onToolChanged(CanvasTool.eyedropper),
-              ),
-              _buildToolButton(
-                icon: Icons.undo_rounded,
-                label: 'Deshacer',
-                isSelected: false,
-                onTap: widget.onUndo,
-              ),
-              _buildToolButton(
-                icon: Icons.delete_outline_rounded,
-                label: 'Limpiar',
-                isSelected: false,
-                onTap: widget.onClear,
-              ),
-            ],
+          // 1. Barra de Herramientas Principales (scrollable si el teléfono es muy angosto)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                _buildToolButton(
+                  icon: Icons.edit_rounded,
+                  label: 'Lápiz',
+                  isSelected: widget.selectedTool == CanvasTool.pencil,
+                  onTap: () {
+                    setState(() => _showStabilizerPicker = false);
+                    widget.onToolChanged(CanvasTool.pencil);
+                  },
+                ),
+                const SizedBox(width: 4),
+                _buildToolButton(
+                  icon: Icons.format_color_fill_rounded,
+                  label: 'Balde',
+                  isSelected: widget.selectedTool == CanvasTool.bucket,
+                  onTap: () {
+                    setState(() => _showStabilizerPicker = false);
+                    widget.onToolChanged(CanvasTool.bucket);
+                  },
+                ),
+                const SizedBox(width: 4),
+                if (widget.onShapeSelected != null) ...[
+                  _buildToolButton(
+                    icon: Icons.category_rounded,
+                    label: 'Figuras',
+                    isSelected: widget.selectedTool == CanvasTool.shape,
+                    onTap: () {
+                      setState(() => _showStabilizerPicker = false);
+                      widget.onToolChanged(CanvasTool.shape);
+                    },
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                if (widget.onStabilizerLevelChanged != null) ...[
+                  _buildToolButton(
+                    icon: Icons.auto_fix_high_rounded,
+                    label: stabilizerActive ? 'Asist. ${widget.stabilizerLevel}' : 'Asistente',
+                    isSelected: stabilizerActive || _showStabilizerPicker,
+                    badge: stabilizerActive ? '${widget.stabilizerLevel}' : null,
+                    onTap: _toggleStabilizer,
+                    onLongPress: () => setState(() {
+                      _showStabilizerPicker = !_showStabilizerPicker;
+                    }),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                _buildToolButton(
+                  icon: Icons.colorize_rounded,
+                  label: 'Gotero',
+                  isSelected: widget.selectedTool == CanvasTool.eyedropper,
+                  onTap: () {
+                    setState(() => _showStabilizerPicker = false);
+                    widget.onToolChanged(CanvasTool.eyedropper);
+                  },
+                ),
+                const SizedBox(width: 4),
+                _buildToolButton(
+                  icon: Icons.undo_rounded,
+                  label: 'Deshacer',
+                  isSelected: false,
+                  onTap: widget.onUndo,
+                ),
+                const SizedBox(width: 4),
+                _buildToolButton(
+                  icon: Icons.delete_outline_rounded,
+                  label: 'Limpiar',
+                  isSelected: false,
+                  onTap: widget.onClear,
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
 
-          // 2. Subpanel contextual según herramienta activa
+          // 2. Selector fluido de nivel de Asistente (0..3) cuando se mantiene presionado
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            child: _showStabilizerPicker
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: GarabuTheme.paperWhite,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: GarabuTheme.warmSand),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'Asistente:',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: GarabuTheme.deepEspresso,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          for (final level in [0, 1, 2, 3]) ...[
+                            GestureDetector(
+                              onTap: () => _selectStabilizerLevel(level),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 140),
+                                width: 32,
+                                height: 28,
+                                margin: const EdgeInsets.symmetric(horizontal: 3),
+                                decoration: BoxDecoration(
+                                  color: widget.stabilizerLevel == level
+                                      ? GarabuTheme.primaryBrown
+                                      : Colors.white,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: widget.stabilizerLevel == level
+                                        ? GarabuTheme.primaryBrown
+                                        : GarabuTheme.warmSand,
+                                  ),
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    '$level',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.bold,
+                                      color: widget.stabilizerLevel == level
+                                          ? Colors.white
+                                          : GarabuTheme.deepEspresso,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+
+          // 3. Subpanel contextual según herramienta activa
           if (widget.selectedTool == CanvasTool.pencil) ...[
-            // 5 Tamaños de Puntas de Lápiz
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -209,13 +349,13 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
                     color: GarabuTheme.deepEspresso,
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 ...kPencilStrokeWidths.map((width) {
                   final isSelected = widget.selectedStrokeWidth == width;
                   return GestureDetector(
                     onTap: () => widget.onStrokeWidthChanged(width),
                     child: Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 5),
+                      margin: const EdgeInsets.symmetric(horizontal: 4),
                       padding: const EdgeInsets.all(5),
                       decoration: BoxDecoration(
                         color: isSelected
@@ -242,9 +382,8 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
                 }),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
           ] else if (widget.selectedTool == CanvasTool.bucket) ...[
-            // 3 Niveles del Balde (Débil, Medio, Fuerte)
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -264,7 +403,84 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
                 _buildPowerChip('Fuerte', BucketPower.strong),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
+          ] else if (widget.selectedTool == CanvasTool.shape) ...[
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  _buildShapeChip(
+                    icon: Icons.crop_square_rounded,
+                    label: 'Cuadrado',
+                    type: CanvasShapeType.square,
+                  ),
+                  const SizedBox(width: 5),
+                  _buildShapeChip(
+                    icon: Icons.change_history_rounded,
+                    label: 'Triángulo',
+                    type: CanvasShapeType.triangle,
+                  ),
+                  const SizedBox(width: 5),
+                  _buildShapeChip(
+                    icon: Icons.hexagon_outlined,
+                    label: 'Hexágono',
+                    type: CanvasShapeType.hexagon,
+                  ),
+                  const SizedBox(width: 5),
+                  _buildShapeChip(
+                    icon: Icons.circle_outlined,
+                    label: 'Círculo',
+                    type: CanvasShapeType.circle,
+                  ),
+                  const SizedBox(width: 8),
+                  if (widget.onShapeFilledChanged != null)
+                    GestureDetector(
+                      onTap: () => widget.onShapeFilledChanged!(!widget.shapeFilled),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: widget.shapeFilled
+                              ? GarabuTheme.primaryBrown
+                              : GarabuTheme.paperWhite,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: widget.shapeFilled
+                                ? GarabuTheme.primaryBrown
+                                : GarabuTheme.warmSand,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              widget.shapeFilled
+                                  ? Icons.circle_rounded
+                                  : Icons.circle_outlined,
+                              size: 14,
+                              color: widget.shapeFilled
+                                  ? Colors.white
+                                  : GarabuTheme.deepEspresso,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              widget.shapeFilled ? 'Rellena' : 'Trazo',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: widget.shapeFilled
+                                    ? Colors.white
+                                    : GarabuTheme.deepEspresso,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 4),
           ] else if (widget.selectedTool == CanvasTool.eyedropper) ...[
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 4.0),
@@ -280,19 +496,18 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
             ),
           ],
 
-          const Divider(height: 12, color: GarabuTheme.warmSand),
+          const Divider(height: 10, color: GarabuTheme.warmSand),
 
-          // 3. Paleta de Colores de Trazo/Relleno + Botón de Selector Libre
+          // 4. Paleta de Colores de Trazo/Relleno + Botón de Selector Libre
           SizedBox(
-            height: 38,
+            height: 36,
             child: Row(
               children: [
-                // Botón de Selector de Color Libre (Espectro)
                 GestureDetector(
                   onTap: () => _openColorPicker(context),
                   child: Container(
-                    width: 34,
-                    height: 34,
+                    width: 32,
+                    height: 32,
                     margin: const EdgeInsets.only(right: 8),
                     decoration: BoxDecoration(
                       gradient: const SweepGradient(
@@ -318,11 +533,9 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
                         ),
                       ],
                     ),
-                    child: const Icon(Icons.add, size: 18, color: Colors.white),
+                    child: const Icon(Icons.add, size: 17, color: Colors.white),
                   ),
                 ),
-
-                // Lista horizontal de colores sugeridos
                 Expanded(
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
@@ -334,8 +547,8 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
                       return GestureDetector(
                         onTap: () => widget.onColorChanged(color),
                         child: Container(
-                          width: 32,
-                          height: 32,
+                          width: 30,
+                          height: 30,
                           decoration: BoxDecoration(
                             color: color,
                             shape: BoxShape.circle,
@@ -365,10 +578,43 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
 
           // Controles extras (como ojos/boca si los hay)
           if (widget.extraControls != null) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             widget.extraControls!,
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildShapeChip({
+    required IconData icon,
+    required String label,
+    required CanvasShapeType type,
+  }) {
+    return GestureDetector(
+      onTap: () => widget.onShapeSelected?.call(type),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: GarabuTheme.warmSand.withValues(alpha: 0.25),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: GarabuTheme.warmSand),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: GarabuTheme.deepEspresso),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: GarabuTheme.deepEspresso,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -402,12 +648,15 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
     required IconData icon,
     required String label,
     required bool isSelected,
+    String? badge,
     required VoidCallback onTap,
+    VoidCallback? onLongPress,
   }) {
     return GestureDetector(
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         decoration: BoxDecoration(
           color: isSelected
               ? GarabuTheme.warmSand.withValues(alpha: 0.4)
@@ -418,23 +667,51 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
             width: 1.4,
           ),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: Stack(
+          clipBehavior: Clip.none,
           children: [
-            Icon(
-              icon,
-              size: 20,
-              color: isSelected ? GarabuTheme.primaryBrown : GarabuTheme.textSecondary,
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 19,
+                  color: isSelected ? GarabuTheme.primaryBrown : GarabuTheme.textSecondary,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                    color: isSelected ? GarabuTheme.primaryBrown : GarabuTheme.textSecondary,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                color: isSelected ? GarabuTheme.primaryBrown : GarabuTheme.textSecondary,
+            if (badge != null)
+              Positioned(
+                top: -4,
+                right: -4,
+                child: Container(
+                  width: 14,
+                  height: 14,
+                  decoration: const BoxDecoration(
+                    color: GarabuTheme.primaryBrown,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Center(
+                    child: Text(
+                      badge,
+                      style: const TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
               ),
-            ),
           ],
         ),
       ),

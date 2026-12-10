@@ -110,6 +110,16 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
 
   Future<void> _onBuyClothing(CatalogItem item, PetModel pet) async {
     if (pet.coins < item.price) return;
+    if (pet.closet.length >= kMaxClosetSlots &&
+        !pet.closet.any((g) => g.id == item.id)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Tu clóset alcanzó el límite de $kMaxClosetSlots prendas.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
     setState(() => _animatingItemKey = item.id);
     final garment = await item.toGarmentItem();
     final petRepo = ref.read(petRepositoryProvider);

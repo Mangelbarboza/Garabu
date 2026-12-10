@@ -1,9 +1,7 @@
-import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/theme/garabu_theme.dart';
 import '../../../../core/widgets/garabu_image.dart';
-import '../../../../core/widgets/notebook_background.dart';
 import '../../../canvas/presentation/clothes_canvas_screen.dart';
 import '../../../lobby/domain/couple_model.dart';
 import '../../../pet/data/pet_repository.dart';
@@ -13,19 +11,30 @@ import 'shop_bottom_sheet.dart';
 class ClosetBottomSheet extends ConsumerStatefulWidget {
   final CoupleModel couple;
   final PetModel pet;
+  final void Function(GarmentItem garment)? onEditGarmentPosition;
 
   const ClosetBottomSheet({
     super.key,
     required this.couple,
     required this.pet,
+    this.onEditGarmentPosition,
   });
 
-  static void show(BuildContext context, CoupleModel couple, PetModel pet) {
+  static void show(
+    BuildContext context,
+    CoupleModel couple,
+    PetModel pet, {
+    void Function(GarmentItem garment)? onEditGarmentPosition,
+  }) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => ClosetBottomSheet(couple: couple, pet: pet),
+      builder: (_) => ClosetBottomSheet(
+        couple: couple,
+        pet: pet,
+        onEditGarmentPosition: onEditGarmentPosition,
+      ),
     );
   }
 
@@ -49,305 +58,24 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
     );
   }
 
-  void _showAdjustPositionDialog(
-    BuildContext context,
-    PetModel pet,
-    GarmentItem garment,
-  ) {
-    double offsetX = garment.offsetX;
-    double offsetY = garment.offsetY;
-    double scale = garment.scale;
-    double rotation = garment.rotation; // radianes
-
-    showDialog(
-      context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            final degrees = (rotation * 180 / pi).round();
-
-            return AlertDialog(
-              backgroundColor: GarabuTheme.cardSurface,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-              titlePadding: const EdgeInsets.fromLTRB(20, 18, 16, 8),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
-              title: Row(
-                children: [
-                  const Icon(Icons.tune_rounded, color: GarabuTheme.primaryBrown, size: 22),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Ajustar "${garment.name}"',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: GarabuTheme.deepEspresso,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-              content: SizedBox(
-                width: 320,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text(
-                        'Arrastra directamente sobre el personaje, cambia el tamaño y gíralo a tu gusto:',
-                        style: TextStyle(fontSize: 12, color: GarabuTheme.textSecondary),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 12),
-
-                      // Lienzo a escala 1:1 directa con el personaje
-                      Center(
-                        child: Container(
-                          width: 250,
-                          height: 250,
-                          decoration: BoxDecoration(
-                            color: GarabuTheme.paperWhite,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: GarabuTheme.primaryBrown.withValues(alpha: 0.3), width: 1.8),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.05),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onPanUpdate: (details) {
-                              setDialogState(() {
-                                offsetX = (offsetX + details.delta.dx).clamp(-180.0, 180.0);
-                                offsetY = (offsetY + details.delta.dy).clamp(-180.0, 180.0);
-                              });
-                            },
-                            child: Stack(
-                              children: [
-                                const NotebookBackground(),
-                                // 1. Personaje real de fondo para calzar perfectamente
-                                Opacity(
-                                  opacity: 0.65,
-                                  child: GarabuImage(
-                                    imageUrl: pet.bodyImageUrl,
-                                    width: 250,
-                                    height: 250,
-                                    fit: BoxFit.contain,
-                                  ),
-                                ),
-                                // 2. Prenda con sus transformaciones en tiempo real
-                                Transform.translate(
-                                  offset: Offset(offsetX, offsetY),
-                                  child: Transform.rotate(
-                                    angle: rotation,
-                                    child: Transform.scale(
-                                      scale: scale,
-                                      child: GarabuImage(
-                                        imageUrl: garment.imageUrl,
-                                        width: 250,
-                                        height: 250,
-                                        fit: BoxFit.contain,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                // Guía visual de arrastre
-                                Positioned(
-                                  top: 8,
-                                  right: 8,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.4),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: const Row(
-                                      children: [
-                                        Icon(Icons.touch_app_rounded, color: Colors.white, size: 14),
-                                        SizedBox(width: 4),
-                                        Text('Arrastra', style: TextStyle(color: Colors.white, fontSize: 10)),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      // Control 1: Tamaño / Escala
-                      Row(
-                        children: [
-                          const Icon(Icons.photo_size_select_small_rounded, size: 18, color: GarabuTheme.primaryBrown),
-                          const SizedBox(width: 6),
-                          const Text('Tamaño:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: GarabuTheme.deepEspresso)),
-                          const Spacer(),
-                          Text('${(scale * 100).round()}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: GarabuTheme.primaryBrown)),
-                        ],
-                      ),
-                      Row(
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
-                            onPressed: () => setDialogState(() => scale = (scale - 0.05).clamp(0.3, 3.0)),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                          ),
-                          Expanded(
-                            child: SliderTheme(
-                              data: SliderTheme.of(context).copyWith(
-                                trackHeight: 4,
-                                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-                              ),
-                              child: Slider(
-                                value: scale,
-                                min: 0.3,
-                                max: 2.5,
-                                activeColor: GarabuTheme.primaryBrown,
-                                onChanged: (v) => setDialogState(() => scale = v),
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
-                            onPressed: () => setDialogState(() => scale = (scale + 0.05).clamp(0.3, 3.0)),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                          ),
-                        ],
-                      ),
-
-                      // Control 2: Rotación
-                      Row(
-                        children: [
-                          const Icon(Icons.rotate_right_rounded, size: 18, color: GarabuTheme.primaryBrown),
-                          const SizedBox(width: 6),
-                          const Text('Rotación:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: GarabuTheme.deepEspresso)),
-                          const Spacer(),
-                          Text('$degrees°', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: GarabuTheme.primaryBrown)),
-                        ],
-                      ),
-                      Row(
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.rotate_left_rounded, size: 20),
-                            onPressed: () => setDialogState(() => rotation = (rotation - (10 * pi / 180))),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                          ),
-                          Expanded(
-                            child: SliderTheme(
-                              data: SliderTheme.of(context).copyWith(
-                                trackHeight: 4,
-                                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-                              ),
-                              child: Slider(
-                                value: (degrees).clamp(-180, 180).toDouble(),
-                                min: -180,
-                                max: 180,
-                                activeColor: const Color(0xFFE91E63),
-                                onChanged: (v) => setDialogState(() => rotation = v * pi / 180),
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.rotate_right_rounded, size: 20),
-                            onPressed: () => setDialogState(() => rotation = (rotation + (10 * pi / 180))),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                          ),
-                        ],
-                      ),
-
-                      // Control 3: Flechas de posición fina y botón de restablecer
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                            onPressed: () => setDialogState(() => offsetX = (offsetX - 2).clamp(-180.0, 180.0)),
-                            tooltip: 'Izquierda',
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.arrow_upward_rounded, size: 18),
-                            onPressed: () => setDialogState(() => offsetY = (offsetY - 2).clamp(-180.0, 180.0)),
-                            tooltip: 'Subir',
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.arrow_downward_rounded, size: 18),
-                            onPressed: () => setDialogState(() => offsetY = (offsetY + 2).clamp(-180.0, 180.0)),
-                            tooltip: 'Bajar',
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                            onPressed: () => setDialogState(() => offsetX = (offsetX + 2).clamp(-180.0, 180.0)),
-                            tooltip: 'Derecha',
-                          ),
-                          const SizedBox(width: 8),
-                          TextButton(
-                            onPressed: () {
-                              setDialogState(() {
-                                offsetX = 0.0;
-                                offsetY = 0.0;
-                                scale = 1.0;
-                                rotation = 0.0;
-                              });
-                            },
-                            child: const Text('Reset', style: TextStyle(fontSize: 11, color: GarabuTheme.textSecondary)),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text('Cancelar', style: TextStyle(color: GarabuTheme.textSecondary)),
-                ),
-                ElevatedButton(
-                  onPressed: () async {
-                    Navigator.of(ctx).pop();
-                    await ref.read(petRepositoryProvider).updateGarmentTransform(
-                          petId: pet.id,
-                          garmentId: garment.id,
-                          offsetX: offsetX,
-                          offsetY: offsetY,
-                          scale: scale,
-                          rotation: rotation,
-                        );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: GarabuTheme.primaryBrown,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('Guardar Ajuste'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
+  void _openDirectEditOnPet(GarmentItem garment) {
+    // Asegurar que la prenda quede visible al editarla directamente sobre la mascota
+    if (!_localEquippedIds.contains(garment.id) && _localEquippedIds.length < 5) {
+      _localEquippedIds.add(garment.id);
+      ref.read(petRepositoryProvider).updateEquippedGarments(
+            petId: widget.pet.id,
+            garmentIds: _localEquippedIds,
+          );
+    }
+    Navigator.of(context).pop();
+    widget.onEditGarmentPosition?.call(garment);
   }
 
   void _toggleGarmentEquip(String garmentId) {
     setState(() {
       if (_localEquippedIds.contains(garmentId)) {
-        // Quitar prenda
         _localEquippedIds.remove(garmentId);
       } else {
-        // Equipar hasta 5 prendas
         if (_localEquippedIds.length >= 5) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -361,19 +89,39 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
       }
     });
 
-    // Guardar en repositorio de inmediato en segundo plano
     ref.read(petRepositoryProvider).updateEquippedGarments(
           petId: widget.pet.id,
           garmentIds: _localEquippedIds,
         );
   }
 
+  void _openDrawNewGarment(PetModel livePet) {
+    if (livePet.closet.length >= kMaxClosetSlots) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Tu clóset alcanzó el límite de $kMaxClosetSlots prendas.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+    Navigator.of(context).pop();
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ClothesCanvasScreen(
+          couple: widget.couple,
+          pet: livePet,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Escuchar cambios de la mascota (si añade o edita prendas en tiempo real)
     final petAsync = ref.watch(currentPetProvider(widget.pet.id));
     final livePet = petAsync.value ?? widget.pet;
     final closet = livePet.closet;
+    final isFull = closet.length >= kMaxClosetSlots;
 
     return Container(
       decoration: const BoxDecoration(
@@ -390,7 +138,6 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Barra de agarre
           Center(
             child: Container(
               width: 40,
@@ -403,7 +150,7 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
           ),
           const SizedBox(height: 14),
 
-          // Título y Contador
+          // Título y Contadores (Equipadas + Límite de 20 slots)
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -434,7 +181,7 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
                         ),
                       ),
                       Text(
-                        'Equipadas: ${_localEquippedIds.length}/5 prendas',
+                        'Equipadas: ${_localEquippedIds.length}/5 · Espacio: ${closet.length}/$kMaxClosetSlots',
                         style: const TextStyle(
                           fontSize: 12,
                           color: GarabuTheme.textSecondary,
@@ -452,64 +199,22 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
           ),
           const SizedBox(height: 12),
 
-          // Cuadrícula estilo Alacena de 4 columnas
+          // Cuadrícula de prendas (hasta 20 slots)
           if (closet.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 24.0),
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24.0),
               child: Column(
                 children: [
-                  const Icon(Icons.dry_cleaning_rounded, size: 48, color: GarabuTheme.warmSand),
-                  const SizedBox(height: 8),
-                  const Text(
+                  Icon(Icons.dry_cleaning_rounded, size: 48, color: GarabuTheme.warmSand),
+                  SizedBox(height: 8),
+                  Text(
                     'Tu clóset está vacío.',
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: GarabuTheme.deepEspresso),
                   ),
-                  const SizedBox(height: 4),
-                  const Text(
+                  SizedBox(height: 4),
+                  Text(
                     '¡Dibuja una prenda o visita la tienda de ropa!',
                     style: TextStyle(fontSize: 12.5, color: GarabuTheme.textSecondary),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      ElevatedButton.icon(
-                        onPressed: () {
-                          Navigator.of(context).pop();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => ClothesCanvasScreen(
-                                couple: widget.couple,
-                                pet: livePet,
-                              ),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.brush_rounded, size: 18),
-                        label: const Text('Dibujar Prenda'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: GarabuTheme.primaryBrown,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          Navigator.of(context).pop();
-                          ShopBottomSheet.show(context: context, pet: livePet, initialTab: 1);
-                        },
-                        icon: const Icon(Icons.storefront_rounded, size: 18),
-                        label: const Text('Comprar Ropa'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: GarabuTheme.primaryBrown,
-                          side: const BorderSide(color: GarabuTheme.primaryBrown),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                        ),
-                      ),
-                    ],
                   ),
                 ],
               ),
@@ -535,7 +240,7 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
                   return InkWell(
                     borderRadius: BorderRadius.circular(16),
                     onTap: () => _toggleGarmentEquip(garment.id),
-                    onLongPress: () => _showAdjustPositionDialog(context, livePet, garment),
+                    onLongPress: () => _openDirectEditOnPet(garment),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 150),
                       decoration: BoxDecoration(
@@ -560,7 +265,6 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
                       child: Stack(
                         alignment: Alignment.center,
                         children: [
-                          // Miniatura de la prenda centrada
                           Positioned(
                             top: 8,
                             bottom: 24,
@@ -568,8 +272,6 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
                             right: 8,
                             child: _buildGarmentThumbnail(garment.imageUrl),
                           ),
-
-                          // Etiqueta del nombre de la prenda abajo
                           Positioned(
                             bottom: 5,
                             left: 4,
@@ -586,8 +288,6 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
                               ),
                             ),
                           ),
-
-                          // Insignia de Orden de Equipamiento (#1, #2, #3, #4, #5)
                           if (isEquipped)
                             Positioned(
                               top: 5,
@@ -608,8 +308,7 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
                                 ),
                               ),
                             ),
-
-                          // Botón sutil de ajuste de posición
+                          // Botón para editar directamente sobre la mascota real
                           Positioned(
                             top: 3,
                             left: 3,
@@ -617,11 +316,11 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
                               color: Colors.transparent,
                               child: InkWell(
                                 borderRadius: BorderRadius.circular(12),
-                                onTap: () => _showAdjustPositionDialog(context, livePet, garment),
+                                onTap: () => _openDirectEditOnPet(garment),
                                 child: Container(
                                   padding: const EdgeInsets.all(4),
                                   decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.85),
+                                    color: Colors.white.withValues(alpha: 0.9),
                                     shape: BoxShape.circle,
                                     boxShadow: [
                                       BoxShadow(
@@ -646,29 +345,22 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
                 },
               ),
             ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          // Botones inferiores: Diseñar nueva prenda y Comprar en tienda
+          // Botones: Dibujar Prenda y Comprar Ropa
           Row(
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => ClothesCanvasScreen(
-                          couple: widget.couple,
-                          pet: livePet,
-                        ),
-                      ),
-                    );
-                  },
+                  onPressed: isFull ? null : () => _openDrawNewGarment(livePet),
                   icon: const Icon(Icons.brush_rounded, size: 17),
                   label: const Text('Dibujar Prenda', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: GarabuTheme.primaryBrown,
-                    side: const BorderSide(color: GarabuTheme.primaryBrown, width: 1.5),
+                    side: BorderSide(
+                      color: isFull ? GarabuTheme.warmSand : GarabuTheme.primaryBrown,
+                      width: 1.5,
+                    ),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     padding: const EdgeInsets.symmetric(vertical: 12),
                   ),
@@ -692,6 +384,31 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+
+          // Botón al final para expandir capacidad del clóset (Próximamente)
+          OutlinedButton.icon(
+            onPressed: () {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Ampliar el espacio del clóset estará disponible próximamente.'),
+                  duration: Duration(seconds: 2),
+                ),
+              );
+            },
+            icon: const Icon(Icons.add_box_outlined, size: 17),
+            label: const Text(
+              'Comprar más espacio (Próximamente)',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: GarabuTheme.textSecondary,
+              backgroundColor: GarabuTheme.paperWhite,
+              side: const BorderSide(color: GarabuTheme.warmSand, width: 1.2),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              padding: const EdgeInsets.symmetric(vertical: 11),
+            ),
           ),
         ],
       ),

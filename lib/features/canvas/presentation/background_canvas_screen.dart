@@ -31,6 +31,8 @@ class _BackgroundCanvasScreenState extends ConsumerState<BackgroundCanvasScreen>
   Color _selectedDrawColor = const Color(0xFFC19A6B);
   double _selectedStrokeWidth = 4.0;
   BucketPower _selectedBucketPower = BucketPower.medium;
+  int _stabilizerLevel = 0;
+  bool _shapeFilled = false;
   int _selectedSlot = 0;
   Uint8List? _initialSlotBytes;
   bool _isExporting = false;
@@ -326,7 +328,10 @@ class _BackgroundCanvasScreenState extends ConsumerState<BackgroundCanvasScreen>
                           _canvasController?.setColor(_selectedDrawColor);
                         },
                         onColorPicked: (color) {
-                          setState(() => _selectedDrawColor = color);
+                          setState(() {
+                            _selectedDrawColor = color;
+                            _selectedTool = CanvasTool.pencil;
+                          });
                         },
                         backgroundWidget: const NotebookBackground(),
                       ),
@@ -342,6 +347,8 @@ class _BackgroundCanvasScreenState extends ConsumerState<BackgroundCanvasScreen>
               selectedColor: _selectedDrawColor,
               selectedStrokeWidth: _selectedStrokeWidth,
               selectedBucketPower: _selectedBucketPower,
+              stabilizerLevel: _stabilizerLevel,
+              shapeFilled: _shapeFilled,
               onToolChanged: (tool) {
                 setState(() => _selectedTool = tool);
                 _canvasController?.setTool(tool);
@@ -357,6 +364,18 @@ class _BackgroundCanvasScreenState extends ConsumerState<BackgroundCanvasScreen>
               onBucketPowerChanged: (power) {
                 setState(() => _selectedBucketPower = power);
                 _canvasController?.setBucketPower(power);
+              },
+              onStabilizerLevelChanged: (level) {
+                setState(() => _stabilizerLevel = level);
+                _canvasController?.setStabilizerLevel(level);
+              },
+              onShapeFilledChanged: (filled) {
+                setState(() => _shapeFilled = filled);
+                _canvasController?.setShapeFilled(filled);
+              },
+              onShapeSelected: (shape) {
+                setState(() => _selectedTool = CanvasTool.shape);
+                _canvasController?.spawnShape(shape, isFilled: _shapeFilled);
               },
               onUndo: () => _canvasController?.undo(),
               onClear: () => _canvasController?.clear(),

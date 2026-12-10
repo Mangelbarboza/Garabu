@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../auth/data/auth_repository.dart';
+import '../canvas/presentation/widgets/drawing_canvas.dart';
 import '../../core/theme/garabu_theme.dart';
 import '../../core/widgets/notebook_background.dart';
 import '../lobby/data/lobby_repository.dart';
@@ -82,6 +83,16 @@ class _DibujaAdivinaScreenState extends ConsumerState<DibujaAdivinaScreen> {
   final double _strokeWidth = 4.0;
   final List<DrawnStroke> _strokes = [];
   DrawnStroke? _activeStroke;
+  Offset? _smoothedPoint;
+  int _stabilizerLevel = 0;
+  double _zoomScale = 1.0;
+  Offset _panOffset = Offset.zero;
+  final Map<int, Offset> _activePointers = {};
+  bool _isPinching = false;
+  double _pinchStartDistance = 1.0;
+  Offset _pinchStartFocal = Offset.zero;
+  double _pinchStartScale = 1.0;
+  Offset _pinchStartPan = Offset.zero;
   int _drawTimeLeft = 60;
   Timer? _drawTimer;
 
@@ -385,32 +396,173 @@ class _DibujaAdivinaScreenState extends ConsumerState<DibujaAdivinaScreen> {
                 ],
               ),
               clipBehavior: Clip.antiAlias,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onPanStart: (details) {
-                  final renderBox = context.findRenderObject() as RenderBox?;
-                  if (renderBox == null) return;
-                  final localPos = details.localPosition;
-                  setState(() {
-                    _activeStroke = DrawnStroke(
-                      points: [localPos],
-                      color: _selectedColor,
-                      strokeWidth: _strokeWidth,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final canvasW = constraints.maxWidth;
+                  final canvasH = constraints.maxHeight;
+                  final matrix = Matrix4.identity()
+                    ..translateByDouble(_panOffset.dx, _panOffset.dy, 0.0, 1.0)
+                    ..scaleByDouble(_zoomScale, _zoomScale, 1.0, 1.0);
+                  Offset toCanvas(Offset screen) =>
+                      MatrixUtils.transformPoint(Matrix4.inverted(matrix), screen);
+                  Offset clampPan(Offset pan, double scale) {
+                    if (scale <= 1.001) return Offset.zero;
+                    return Offset(
+                      pan.dx.clamp(canvasW * (1 - scale), 0.0),
+                      pan.dy.clamp(canvasH * (1 - scale), 0.0),
                     );
-                    _strokes.add(_activeStroke!);
-                  });
+                  }
+
+                  return Stack(
+                    children: [
+                      Positioned.fill(
+                        child: Listener(
+                          behavior: HitTestBehavior.opaque,
+                          onPointerDown: (event) {
+                            _activePointers[event.pointer] = event.localPosition;
+                            if (_activePointers.length == 2) {
+                              if (_activeStroke != null && _activeStroke!.points.length < 5) {
+                                _strokes.remove(_activeStroke);
+                              }
+                              _activeStroke = null;
+                              _smoothedPoint = null;
+                              _isPinching = true;
+                              final pts = _activePointers.values.toList();
+                              _pinchStartFocal = (pts[0] + pts[1]) / 2;
+                              _pinchStartDistance = max((pts[0] - pts[1]).distance, 1.0);
+                              _pinchStartScale = _zoomScale;
+                              _pinchStartPan = _panOffset;
+                              return;
+                            }
+                            if (_activePointers.length > 1) return;
+                            final canvasPos = toCanvas(event.localPosition);
+                            setState(() {
+                              _smoothedPoint = canvasPos;
+                              _activeStroke = DrawnStroke(
+                                points: [canvasPos],
+                                color: _selectedColor,
+                                strokeWidth: _strokeWidth,
+                              );
+                              _strokes.add(_activeStroke!);
+                            });
+                          },
+                          onPointerMove: (event) {
+                            if (!_activePointers.containsKey(event.pointer)) return;
+                            _activePointers[event.pointer] = event.localPosition;
+                            if (_isPinching && _activePointers.length >= 2) {
+                              final pts = _activePointers.values.toList();
+                              final currFocal = (pts[0] + pts[1]) / 2;
+                              final currDist = max((pts[0] - pts[1]).distance, 1.0);
+                              final newScale =
+                                  (_pinchStartScale * (currDist / _pinchStartDistance))
+                                      .clamp(1.0, 4.0);
+                              final focalCanvas =
+                                  (_pinchStartFocal - _pinchStartPan) / _pinchStartScale;
+                              setState(() {
+                                _zoomScale = newScale;
+                                _panOffset =
+                                    clampPan(currFocal - focalCanvas * newScale, newScale);
+                              });
+                              return;
+                            }
+                            if (_isPinching || _activeStroke == null) return;
+                            final rawPos = toCanvas(event.localPosition);
+                            final next = stabilizeStrokePoint(
+                              previous: _smoothedPoint ?? _activeStroke!.points.last,
+                              target: rawPos,
+                              level: _stabilizerLevel,
+                            );
+                            _smoothedPoint = next;
+                            if ((next - _activeStroke!.points.last).distance >= 1.2) {
+                              setState(() => _activeStroke!.points.add(next));
+                            }
+                          },
+                          onPointerUp: (event) {
+                            _activePointers.remove(event.pointer);
+                            if (_activePointers.isEmpty) {
+                              _activeStroke = null;
+                              _smoothedPoint = null;
+                              _isPinching = false;
+                            }
+                          },
+                          onPointerCancel: (event) {
+                            _activePointers.remove(event.pointer);
+                            if (_activePointers.isEmpty) {
+                              _activeStroke = null;
+                              _smoothedPoint = null;
+                              _isPinching = false;
+                            }
+                          },
+                          child: Transform(
+                            transform: matrix,
+                            child: CustomPaint(
+                              painter: _PinturilloPainter(strokes: _strokes),
+                              size: Size(canvasW, canvasH),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 8,
+                        right: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.9),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: GarabuTheme.warmSand),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              InkWell(
+                                onTap: _zoomScale > 1.0
+                                    ? () => setState(() {
+                                          _zoomScale = (_zoomScale / 1.35).clamp(1.0, 4.0);
+                                          _panOffset = clampPan(_panOffset, _zoomScale);
+                                        })
+                                    : null,
+                                child: const Padding(
+                                  padding: EdgeInsets.all(3),
+                                  child: Icon(Icons.remove_rounded, size: 15),
+                                ),
+                              ),
+                              GestureDetector(
+                                onTap: () => setState(() {
+                                  _zoomScale = 1.0;
+                                  _panOffset = Offset.zero;
+                                }),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                                  child: Text(
+                                    '${_zoomScale.toStringAsFixed(1)}x',
+                                    style: const TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.bold,
+                                      color: GarabuTheme.deepEspresso,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              InkWell(
+                                onTap: _zoomScale < 4.0
+                                    ? () => setState(() {
+                                          _zoomScale = (_zoomScale * 1.35).clamp(1.0, 4.0);
+                                          _panOffset = clampPan(_panOffset, _zoomScale);
+                                        })
+                                    : null,
+                                child: const Padding(
+                                  padding: EdgeInsets.all(3),
+                                  child: Icon(Icons.add_rounded, size: 15),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
                 },
-                onPanUpdate: (details) {
-                  if (_activeStroke == null) return;
-                  setState(() {
-                    _activeStroke!.points.add(details.localPosition);
-                  });
-                },
-                onPanEnd: (_) => _activeStroke = null,
-                child: CustomPaint(
-                  painter: _PinturilloPainter(strokes: _strokes),
-                  size: Size.infinite,
-                ),
               ),
             ),
           ),
@@ -455,9 +607,54 @@ class _DibujaAdivinaScreenState extends ConsumerState<DibujaAdivinaScreen> {
                 }).toList(),
               ),
 
-              // Botones de deshacer y limpiar
+              // Botones de asistente, deshacer y limpiar
               Row(
                 children: [
+                  GestureDetector(
+                    onTap: () => setState(() {
+                      _stabilizerLevel = _stabilizerLevel > 0 ? 0 : 2;
+                    }),
+                    onLongPress: () => setState(() {
+                      _stabilizerLevel = (_stabilizerLevel + 1) % 4;
+                    }),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: _stabilizerLevel > 0
+                            ? GarabuTheme.primaryBrown.withValues(alpha: 0.15)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: _stabilizerLevel > 0
+                              ? GarabuTheme.primaryBrown
+                              : GarabuTheme.warmSand,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.auto_fix_high_rounded,
+                            size: 16,
+                            color: _stabilizerLevel > 0
+                                ? GarabuTheme.primaryBrown
+                                : GarabuTheme.textSecondary,
+                          ),
+                          if (_stabilizerLevel > 0) ...[
+                            const SizedBox(width: 2),
+                            Text(
+                              '$_stabilizerLevel',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: GarabuTheme.primaryBrown,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
                   IconButton(
                     icon: const Icon(Icons.undo_rounded, size: 20),
                     onPressed: _strokes.isEmpty

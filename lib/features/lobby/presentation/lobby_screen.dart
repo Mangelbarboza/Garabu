@@ -7,7 +7,6 @@ import '../../canvas/presentation/clothes_canvas_screen.dart';
 import '../../canvas/presentation/pet_naming_dialog.dart';
 import '../data/lobby_repository.dart';
 import '../domain/couple_model.dart';
-import '../../settings/presentation/settings_bottom_sheet.dart';
 
 class LobbyScreen extends ConsumerStatefulWidget {
   const LobbyScreen({super.key});
@@ -17,6 +16,7 @@ class LobbyScreen extends ConsumerStatefulWidget {
 }
 
 class _LobbyScreenState extends ConsumerState<LobbyScreen> {
+  bool _hasSelectedCoupleMode = false;
   int _selectedOption = 0; // 0 = Invitar persona, 1 = Ingresar código
   final _codeController = TextEditingController();
   bool _isLoading = false;
@@ -137,17 +137,17 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     return Scaffold(
       backgroundColor: GarabuTheme.background,
       appBar: AppBar(
-        title: const Text('Comenzar en Pareja'),
-        actions: [
-          IconButton(
-            tooltip: 'Ajustes',
-            icon: const Icon(Icons.settings_rounded, color: GarabuTheme.primaryBrown),
-            onPressed: () => SettingsBottomSheet.show(
-              context: context,
-              couple: _createdCouple,
-            ),
-          ),
-        ],
+        leading: _hasSelectedCoupleMode && _createdCouple == null
+            ? IconButton(
+                tooltip: 'Cambiar modalidad',
+                icon: const Icon(Icons.arrow_back_ios_new_rounded, color: GarabuTheme.deepEspresso, size: 20),
+                onPressed: () => setState(() {
+                  _hasSelectedCoupleMode = false;
+                  _errorMessage = null;
+                }),
+              )
+            : null,
+        title: Text(_hasSelectedCoupleMode ? 'Comenzar en Pareja' : 'Elige tu modalidad'),
       ),
       body: SafeArea(
         child: Center(
@@ -155,7 +155,9 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 20.0),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
-              child: Column(
+              child: !_hasSelectedCoupleMode
+                  ? _buildModeSelectorView()
+                  : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   // Selector de Pestañas / Opciones
@@ -424,6 +426,173 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
                   ),
                 ],
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildModeSelectorView() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          '¿Cómo quieres cuidar a tu Garabu?',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.bold,
+            color: GarabuTheme.deepEspresso,
+          ),
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'Selecciona cómo vivirás esta aventura antes de crear a tu mascota.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 14,
+            color: GarabuTheme.textSecondary,
+            height: 1.4,
+          ),
+        ),
+        const SizedBox(height: 28),
+        _buildModeCard(
+          icon: Icons.favorite_rounded,
+          title: 'En pareja',
+          subtitle: 'Crea y cuida una mascota compartida junto a tu persona favorita.',
+          isAvailable: true,
+          onTap: () => setState(() => _hasSelectedCoupleMode = true),
+        ),
+        const SizedBox(height: 14),
+        _buildModeCard(
+          icon: Icons.person_rounded,
+          title: 'Solo (Mascota personal)',
+          subtitle: 'Cuida tu propia mascota personal a tu ritmo sin vincular a nadie.',
+          isAvailable: false,
+          badgeLabel: 'Pronto',
+        ),
+        const SizedBox(height: 14),
+        _buildModeCard(
+          icon: Icons.groups_rounded,
+          title: 'Relación poliamorosa',
+          subtitle: 'Comparte una mascota entre varias personas en una misma sala.',
+          isAvailable: false,
+          badgeLabel: 'Pronto',
+        ),
+      ],
+    );
+  }
+
+  Widget _buildModeCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool isAvailable,
+    String? badgeLabel,
+    VoidCallback? onTap,
+  }) {
+    return Material(
+      color: isAvailable ? Colors.white : GarabuTheme.paperWhite,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        onTap: isAvailable ? onTap : null,
+        borderRadius: BorderRadius.circular(20),
+        child: Opacity(
+          opacity: isAvailable ? 1.0 : 0.72,
+          child: Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: isAvailable
+                    ? GarabuTheme.primaryBrown.withValues(alpha: 0.65)
+                    : GarabuTheme.warmSand,
+                width: isAvailable ? 1.8 : 1.2,
+              ),
+              boxShadow: isAvailable
+                  ? [
+                      BoxShadow(
+                        color: GarabuTheme.primaryBrown.withValues(alpha: 0.08),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 50,
+                  height: 50,
+                  decoration: BoxDecoration(
+                    color: isAvailable
+                        ? GarabuTheme.primaryBrown.withValues(alpha: 0.14)
+                        : GarabuTheme.warmSand.withValues(alpha: 0.3),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(
+                    icon,
+                    color: isAvailable ? GarabuTheme.primaryBrown : GarabuTheme.textSecondary,
+                    size: 26,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              title,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: GarabuTheme.deepEspresso,
+                              ),
+                            ),
+                          ),
+                          if (badgeLabel != null) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: GarabuTheme.warmSand.withValues(alpha: 0.55),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                badgeLabel,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: GarabuTheme.deepEspresso,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        subtitle,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: GarabuTheme.textSecondary,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (isAvailable)
+                  const Icon(
+                    Icons.arrow_forward_ios_rounded,
+                    size: 16,
+                    color: GarabuTheme.primaryBrown,
+                  ),
+              ],
             ),
           ),
         ),

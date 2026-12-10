@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:garabu/features/canvas/presentation/fruit_canvas_screen.dart';
 import 'package:garabu/features/canvas/presentation/widgets/drawing_canvas.dart';
+import 'package:garabu/features/pet/data/pet_repository.dart';
 import 'package:garabu/features/pet/domain/pet_model.dart';
 
 void main() {
@@ -83,6 +84,74 @@ void main() {
       await tester.drag(find.byType(DrawingCanvas), const Offset(40, 40));
       await tester.pump();
       expect(drawingStarted, true);
+    });
+
+    test('stabilizeStrokePoint suaviza progresivamente según nivel 0..3', () {
+      const prev = Offset(0, 0);
+      const target = Offset(100, 0);
+
+      final lvl0 = stabilizeStrokePoint(previous: prev, target: target, level: 0);
+      final lvl1 = stabilizeStrokePoint(previous: prev, target: target, level: 1);
+      final lvl2 = stabilizeStrokePoint(previous: prev, target: target, level: 2);
+      final lvl3 = stabilizeStrokePoint(previous: prev, target: target, level: 3);
+
+      expect(lvl0.dx, 100.0);
+      expect(lvl1.dx, lessThan(lvl0.dx));
+      expect(lvl2.dx, lessThan(lvl1.dx));
+      expect(lvl3.dx, lessThan(lvl2.dx));
+      expect(lvl3.dx, greaterThan(0.0));
+    });
+
+    test('buildVectorShapePath genera geometria valida para cuadrado, triangulo, hexagono y circulo', () {
+      for (final type in CanvasShapeType.values) {
+        final path = buildVectorShapePath(type, const Offset(100, 100), 40, 0);
+        final bounds = path.getBounds();
+        expect(bounds.width, greaterThan(50));
+        expect(bounds.height, greaterThan(50));
+      }
+    });
+
+    testWidgets('DrawingCanvas soporta puntitos con tap, figuras vectoriales y zoom', (tester) async {
+      DrawingCanvasController? controller;
+      bool tapped = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DrawingCanvas(
+              canvasSize: const Size(240, 240),
+              onDrawingStarted: () => tapped = true,
+              onControllerReady: (c) => controller = c,
+            ),
+          ),
+        ),
+      );
+
+      // Tap sencillo genera un punto y dispara onDrawingStarted
+      await tester.tapAt(const Offset(100, 100));
+      await tester.pump();
+      expect(tapped, true);
+
+      // Zoom funciona y se resetea
+      expect(controller!.zoomScale, 1.0);
+      controller!.zoomIn();
+      await tester.pump();
+      expect(controller!.zoomScale, greaterThan(1.0));
+      controller!.resetZoom();
+      await tester.pump();
+      expect(controller!.zoomScale, 1.0);
+
+      // Figuras interactivas aparecen en el centro y se fijan sin avisos
+      controller!.spawnShape(CanvasShapeType.hexagon, isFilled: true);
+      await tester.pump();
+      expect(controller!.hasPendingShape, true);
+      controller!.commitPendingShape();
+      await tester.pump();
+      expect(controller!.hasPendingShape, false);
+    });
+
+    test('kMaxClosetSlots es 20', () {
+      expect(kMaxClosetSlots, 20);
     });
   });
 }
