@@ -18,6 +18,7 @@ class CoupleModel {
   final Map<String, dynamic>? activeTrivia;
   final Map<String, dynamic>? activePinturillo;
   final Map<String, dynamic>? activeTicTacToe;
+  final Map<String, dynamic>? activeP2PGame;
   final String? user1LastInteractionDate;
   final String? user2LastInteractionDate;
   final DateTime? user1LastSeen;
@@ -44,6 +45,7 @@ class CoupleModel {
     this.activeTrivia,
     this.activePinturillo,
     this.activeTicTacToe,
+    this.activeP2PGame,
     this.user1LastInteractionDate,
     this.user2LastInteractionDate,
     this.user1LastSeen,
@@ -115,6 +117,7 @@ class CoupleModel {
       'activeTrivia': activeTrivia,
       'activePinturillo': activePinturillo,
       'activeTicTacToe': activeTicTacToe,
+      'activeP2PGame': activeP2PGame,
       'user1LastInteractionDate': user1LastInteractionDate,
       'user2LastInteractionDate': user2LastInteractionDate,
       'user1LastSeen': user1LastSeen?.toIso8601String(),
@@ -161,6 +164,9 @@ class CoupleModel {
       activeTicTacToe: map['activeTicTacToe'] is Map<String, dynamic>
           ? map['activeTicTacToe'] as Map<String, dynamic>
           : null,
+      activeP2PGame: map['activeP2PGame'] is Map<String, dynamic>
+          ? map['activeP2PGame'] as Map<String, dynamic>
+          : null,
       user1LastInteractionDate: map['user1LastInteractionDate'] as String?,
       user2LastInteractionDate: map['user2LastInteractionDate'] as String?,
       user1LastSeen: map['user1LastSeen'] != null
@@ -195,6 +201,7 @@ class CoupleModel {
     Map<String, dynamic>? activeTrivia,
     Map<String, dynamic>? activePinturillo,
     Map<String, dynamic>? activeTicTacToe,
+    Map<String, dynamic>? activeP2PGame,
     String? user1LastInteractionDate,
     String? user2LastInteractionDate,
     DateTime? user1LastSeen,
@@ -221,6 +228,7 @@ class CoupleModel {
       activeTrivia: activeTrivia ?? this.activeTrivia,
       activePinturillo: activePinturillo ?? this.activePinturillo,
       activeTicTacToe: activeTicTacToe ?? this.activeTicTacToe,
+      activeP2PGame: activeP2PGame ?? this.activeP2PGame,
       user1LastInteractionDate:
           user1LastInteractionDate ?? this.user1LastInteractionDate,
       user2LastInteractionDate:

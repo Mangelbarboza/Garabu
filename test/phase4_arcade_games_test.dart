@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:garabu/core/services/offline_sync_service.dart';
+import 'package:garabu/core/services/p2p_game_service.dart';
 import 'package:garabu/features/canvas/presentation/widgets/eye_widget.dart';
 import 'package:garabu/features/dashboard/presentation/widgets/game_center_bottom_sheet.dart';
 import 'package:garabu/features/lobby/domain/couple_model.dart';
 import 'package:garabu/features/minigames/frutas_match_screen.dart';
 import 'package:garabu/features/minigames/fusion_frutas_screen.dart';
+import 'package:garabu/features/minigames/garabu_hockey_screen.dart';
 import 'package:garabu/features/minigames/widgets/game_custom_icon.dart';
 import 'package:garabu/features/pet/data/pet_repository.dart';
 import 'package:garabu/features/pet/domain/pet_model.dart';
@@ -51,6 +53,7 @@ void main() {
         'corta_frutas',
         'memoria_frutal',
         'simon_garabu',
+        'garabu_hockey',
         'tic_tac_toe',
         'trivia_pareja',
         'dibuja_adivina',
@@ -68,7 +71,7 @@ void main() {
         ),
       );
 
-      expect(find.byType(GameCustomIcon), findsNWidgets(16));
+      expect(find.byType(GameCustomIcon), findsNWidgets(17));
       expect(tester.takeException(), isNull);
     });
 
@@ -178,6 +181,68 @@ void main() {
       expect(bodies.length, 1);
       expect(bodies.first.tier, 7);
       expect(kSuikaTiers[bodies.first.tier].label, 'Vaso Dorado');
+    });
+
+    test('Garabu Hockey P2P: física detecta golpe de mazo y gol, y señalización valida frescura', () {
+      final hockey = AirHockeyState()..resetMatch('manzana');
+      hockey.puckX = 0.5;
+      hockey.puckY = 0.74;
+      hockey.hostX = 0.5;
+      hockey.hostY = 0.80;
+      hockey.hostVy = -0.025;
+
+      final hitEv = stepAirHockeyPhysics(hockey);
+      expect(hitEv.malletHit, true);
+      expect(hockey.puckVy, lessThan(0));
+
+      // Gol del Host en portería superior
+      hockey.puckX = 0.5;
+      hockey.puckY = -0.01;
+      hockey.puckVy = -0.03;
+      final goalEv = stepAirHockeyPhysics(hockey);
+      expect(goalEv.goalScoredBy, 1);
+      expect(hockey.hostScore, 1);
+
+      // Validación de señalización P2P (fresca vs vencida vs propia)
+      final now = DateTime(2026, 12, 10, 14, 0);
+      final freshOffer = {
+        'gameKey': 'garabu_hockey',
+        'status': 'waiting_peer',
+        'hostId': 'u1',
+        'offerSdp': 'v=0...',
+        'updatedAt': now.subtract(const Duration(seconds: 15)).toIso8601String(),
+      };
+      expect(
+        P2PGameSession.canJoinExistingOffer(
+          activeP2P: freshOffer,
+          gameKey: 'garabu_hockey',
+          myUserId: 'u2',
+          now: now,
+        ),
+        true,
+      );
+      expect(
+        P2PGameSession.canJoinExistingOffer(
+          activeP2P: freshOffer,
+          gameKey: 'garabu_hockey',
+          myUserId: 'u1',
+          now: now,
+        ),
+        false,
+      );
+      final staleOffer = {
+        ...freshOffer,
+        'updatedAt': now.subtract(const Duration(minutes: 5)).toIso8601String(),
+      };
+      expect(
+        P2PGameSession.canJoinExistingOffer(
+          activeP2P: staleOffer,
+          gameKey: 'garabu_hockey',
+          myUserId: 'u2',
+          now: now,
+        ),
+        false,
+      );
     });
   });
 }

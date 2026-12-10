@@ -558,4 +558,28 @@ class LobbyRepository {
       }
     }
   }
+
+  /// Señalización mínima WebRTC P2P (solo 1 escritura de oferta + 1 de respuesta;
+  /// durante la partida en vivo se consumen 0 lecturas/escrituras de Firestore).
+  Future<void> updateActiveP2PGame({
+    required String coupleId,
+    required Map<String, dynamic>? p2pData,
+  }) async {
+    final now = DateTime.now();
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set({
+        'activeP2PGame': p2pData,
+        'lastInteraction': now.toIso8601String(),
+      }, SetOptions(merge: true));
+    } else {
+      if (_mockCouples.containsKey(coupleId)) {
+        final updated = _mockCouples[coupleId]!.copyWith(
+          activeP2PGame: p2pData,
+          lastInteraction: now,
+        );
+        _mockCouples[coupleId] = updated;
+        _mockControllers[coupleId]?.add(updated);
+      }
+    }
+  }
 }

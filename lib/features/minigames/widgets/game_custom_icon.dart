@@ -65,6 +65,8 @@ class GameCustomIcon extends StatelessWidget {
         return const Color(0xFF00897B);
       case 'tic_tac_toe':
         return const Color(0xFFEF6C00);
+      case 'garabu_hockey':
+        return const Color(0xFF00897B);
       case 'trivia_pareja':
         return const Color(0xFFD81B60);
       case 'dibuja_adivina':
@@ -293,6 +295,16 @@ class _GameIconPainter extends CustomPainter {
         canvas.drawArc(rect, pi * 0.1, pi * 0.35, false, p..color = const Color(0xFF43A047));
         canvas.drawArc(rect, pi * 0.6, pi * 0.35, false, p..color = const Color(0xFFFB8C00));
         canvas.drawCircle(Offset(w * 0.5, h * 0.5), w * 0.10, fill);
+        break;
+
+      case 'garabu_hockey':
+        // Mesa de Air Hockey: línea media, dos mazos y disco central
+        canvas.drawLine(Offset(w * 0.16, h * 0.50), Offset(w * 0.84, h * 0.50), stroke);
+        canvas.drawCircle(Offset(w * 0.50, h * 0.28), w * 0.13, softFill);
+        canvas.drawCircle(Offset(w * 0.50, h * 0.28), w * 0.13, stroke);
+        canvas.drawCircle(Offset(w * 0.50, h * 0.72), w * 0.13, softFill);
+        canvas.drawCircle(Offset(w * 0.50, h * 0.72), w * 0.13, stroke);
+        canvas.drawCircle(Offset(w * 0.66, h * 0.48), w * 0.08, fill);
         break;
 
       case 'tic_tac_toe':

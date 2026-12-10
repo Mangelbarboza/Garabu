@@ -15,6 +15,7 @@ import '../../../minigames/dibuja_adivina_screen.dart';
 import '../../../minigames/esquiva_lluvia_screen.dart';
 import '../../../minigames/frutas_match_screen.dart';
 import '../../../minigames/fusion_frutas_screen.dart';
+import '../../../minigames/garabu_hockey_screen.dart';
 import '../../../minigames/garabu_run_screen.dart';
 import '../../../minigames/memoria_frutal_screen.dart';
 import '../../../minigames/salto_garabu_screen.dart';
@@ -475,7 +476,14 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
     final tttData = widget.couple?.activeTicTacToe;
     final isMyTttTurn =
         tttData != null && tttData['status'] == 'playing' && tttData['turnUserId'] == myUid;
+    final p2pData = widget.couple?.activeP2PGame;
+    final isPartnerWaitingHockey = p2pData != null &&
+        p2pData['gameKey'] == 'garabu_hockey' &&
+        p2pData['status'] == 'waiting_peer' &&
+        p2pData['hostId'] != myUid;
 
+    final winsHockey1 = widget.couple?.gameRecords['garabu_hockey_${widget.couple?.user1Id}'] ?? 0;
+    final winsHockey2 = widget.couple?.gameRecords['garabu_hockey_${widget.couple?.user2Id}'] ?? 0;
     final winsTtt1 = widget.couple?.gameRecords['tic_tac_toe_${widget.couple?.user1Id}'] ?? 0;
     final winsTtt2 = widget.couple?.gameRecords['tic_tac_toe_${widget.couple?.user2Id}'] ?? 0;
     final recTrivia1 = widget.couple?.gameRecords['trivia_pareja_${widget.couple?.user1Id}'] ?? 0;
@@ -508,6 +516,25 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
               ],
             ),
           ),
+        _buildMinimalGameTile(
+          gameId: 'garabu_hockey',
+          title: 'Garabu Hockey',
+          recordText: widget.couple != null ? '$u1 $winsHockey1 · $u2 $winsHockey2' : null,
+          howToPlay: 'Air Hockey en vivo P2P (0 Firebase en partida). Primero en llegar a 7 goles gana.',
+          showDotAlert: isPartnerWaitingHockey,
+          onPlay: (isOnline && widget.couple != null)
+              ? () {
+                  ref.read(audioServiceProvider).playTap();
+                  Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => GarabuHockeyScreen(pet: livePet, couple: widget.couple!),
+                    ),
+                  );
+                }
+              : null,
+        ),
+        const SizedBox(height: 10),
         _buildMinimalGameTile(
           gameId: 'tic_tac_toe',
           title: 'Tic-Tac-Toe',

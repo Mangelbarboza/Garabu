@@ -307,6 +307,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           petImageUrl: petImg,
         );
       }
+
+      final prevP2P = prev.activeP2PGame;
+      final nextP2P = next.activeP2PGame;
+      if (nextP2P != null &&
+          nextP2P['status'] == 'waiting_peer' &&
+          nextP2P['hostId'] != myUid &&
+          nextP2P['sessionId'] != prevP2P?['sessionId']) {
+        notif.showImmediateNotification(
+          title: petName,
+          body: '$partnerName te invita a jugar Garabu Hockey en vivo',
+          petImageUrl: petImg,
+        );
+      }
     }
 
     if (settings.partnerActivityEnabled) {
