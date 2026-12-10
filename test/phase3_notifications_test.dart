@@ -54,9 +54,11 @@ void main() {
       expect(awakeTimes['sleep']!.isAfter(now), true);
       expect(awakeTimes['boredom']!.isAfter(now), true);
 
-      final sleepingPet = awakePet.copyWith(isSleeping: true);
+      final sleepingPet = awakePet.copyWith(isSleeping: true, energyValue: 0.40, sleepStartedAt: now);
       final sleepingTimes = computeVitalReminderTimes(sleepingPet, now: now);
       expect(sleepingTimes['sleep'], isNull);
+      expect(sleepingTimes['wakeUp'], isNotNull);
+      expect(sleepingTimes['wakeUp']!.isAfter(now), true);
     });
 
     test('AudioSettingsState serializa volumenes, mute y vibracion sutil', () {

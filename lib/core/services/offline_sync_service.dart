@@ -207,13 +207,12 @@ class OfflineSyncService {
     required LobbyRepository lobbyRepo,
     required PendingSoloReward reward,
   }) async {
-    if (reward.coins > 0) {
-      await petRepo.addCoins(petId: reward.petId, amount: reward.coins);
-    }
-    if (reward.exp > 0) {
-      await petRepo.addExperience(petId: reward.petId, expDelta: reward.exp);
-    }
-    await petRepo.petAnimal(petId: reward.petId);
+    // Una sola escritura optimizada: monedas + EXP + desgaste realista (-15% comida/agua/sueño) + bienestar (+25%)
+    await petRepo.applyMinigameOutcome(
+      petId: reward.petId,
+      coinsDelta: reward.coins,
+      expDelta: reward.exp,
+    );
 
     if (reward.coupleId != null && reward.userId != null) {
       await lobbyRepo.recordGameScore(

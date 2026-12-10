@@ -1,4 +1,6 @@
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:garabu/features/pet/data/pet_repository.dart';
 import 'package:garabu/features/pet/domain/pet_model.dart';
 import 'package:garabu/features/lobby/domain/couple_model.dart';
 
@@ -254,7 +256,7 @@ void main() {
       expect(recreated.offsetY, -8.0);
     });
 
-    test('PetModel calcula energia continua usando energyValue', () {
+    test('PetModel calcula vitales continuos realistas (hambre, sed, sueño y bienestar)', () {
       final now = DateTime.now();
       final petAwake = PetModel(
         id: 'pet_energy',
@@ -266,28 +268,70 @@ void main() {
           rightEye: RelativePoint(x: 0.6, y: 0.4),
         ),
         isSleeping: false,
+        hungerValue: 1.0,
+        thirstValue: 1.0,
         energyValue: 0.85,
-        lastSleptAt: now.subtract(const Duration(hours: 2)), // 2 horas despierto
+        lastFedAt: now.subtract(const Duration(hours: 2)), // 2h sin comer -> 1.0 - 2/5 = 0.60
+        lastWateredAt: now.subtract(const Duration(hours: 2)), // 2h sin agua -> 1.0 - 2/4 = 0.50
+        lastSleptAt: now.subtract(const Duration(hours: 2)), // 2h despierto -> 0.85 - 2/16 = 0.725
         createdAt: now,
         updatedAt: now,
       );
 
-      // Decae 5% por hora despierto: 0.85 - (2 * 0.05) = 0.75
-      expect(petAwake.energy, closeTo(0.75, 0.01));
+      expect(petAwake.hunger, closeTo(0.60, 0.02));
+      expect(petAwake.thirst, closeTo(0.50, 0.02));
+      expect(petAwake.energy, closeTo(0.725, 0.015));
 
+      // Al dormir 1 hora recarga ~13.3% (1 / 7.5)
       final petSleeping = petAwake.copyWith(
         isSleeping: true,
         energyValue: 0.75,
-        sleepStartedAt: now.subtract(const Duration(hours: 1)), // 1 hora dormido
+        sleepStartedAt: now.subtract(const Duration(hours: 1)),
       );
+      expect(petSleeping.energy, closeTo(0.883, 0.015));
+      expect(petSleeping.isFullyRested, false);
 
-      // Sube 12.5% por hora dormido: 0.75 + (1 * 0.125) = 0.875
-      expect(petSleeping.energy, closeTo(0.875, 0.01));
+      // Si duerme 8 horas queda 100% descansado
+      final petRested = petAwake.copyWith(
+        isSleeping: true,
+        energyValue: 0.20,
+        sleepStartedAt: now.subtract(const Duration(hours: 8)),
+      );
+      expect(petRested.energy, closeTo(1.0, 0.01));
+      expect(petRested.isFullyRested, true);
 
       final map = petSleeping.toMap();
       final fromMap = PetModel.fromMap(map, 'pet_energy');
       expect(fromMap.energyValue, 0.75);
       expect(fromMap.isSleeping, true);
+    });
+
+    test('PetRepository.applyMinigameOutcome gasta 15% comida/agua/sueño y sube bienestar', () async {
+      final repo = PetRepository();
+      final pet = await repo.createPet(
+        coupleId: 'cpl_game_vitals',
+        name: 'Jugueton',
+        bodyBytes: Uint8List.fromList([1, 2, 3]),
+        eyesConfig: const EyesConfig(
+          leftEye: RelativePoint(x: 0.4, y: 0.4),
+          rightEye: RelativePoint(x: 0.6, y: 0.4),
+        ),
+      );
+
+      await repo.applyMinigameOutcome(
+        petId: pet.id,
+        coinsDelta: 30,
+        expDelta: 40,
+      );
+
+      final updated = await repo.getPet(pet.id);
+      expect(updated, isNotNull);
+      expect(updated!.coins, pet.coins + 30);
+      expect(updated.experience, 40);
+      expect(updated.hunger, closeTo(0.85, 0.02));
+      expect(updated.thirst, closeTo(0.85, 0.02));
+      expect(updated.energy, closeTo(0.85, 0.02));
+      expect(updated.happiness, closeTo(1.0, 0.02));
     });
 
     test('CoupleModel serializa y deserializa activeTrivia y activePinturillo', () {

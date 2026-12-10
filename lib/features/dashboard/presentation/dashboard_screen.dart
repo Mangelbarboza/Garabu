@@ -99,7 +99,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   StreamSubscription<InAppPetNotification>? _inAppNotifSub;
   InAppPetNotification? _activeBannerNotif;
   Timer? _bannerDismissTimer;
+  Timer? _vitalRefreshTimer;
   String? _lastVitalScheduleSig;
+  bool _hasNotifiedSleepyInSession = false;
+  bool _hasNotifiedRestedInSession = false;
   bool _hasLoadedInitialLetters = false;
   Set<String> _knownLetterIds = {};
   CoupleModel? _previousCoupleSnapshot;
@@ -164,6 +167,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     );
     _scheduleSimultaneousBlink();
 
+    // Refresco local periódico (0 lecturas/escrituras a Firestore) para ver bajar/subir vitales en vivo
+    _vitalRefreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) setState(() {});
+    });
+
     // 5. Verificar racha diaria, notificaciones, señal única de sesión y recompensas offline
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -195,13 +203,44 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   void _maybeSyncVitalNotifications(PetModel pet) {
     final settings = ref.read(notificationSettingsProvider);
     final sig =
-        '${pet.lastFedAt?.toIso8601String()}|${pet.lastWateredAt?.toIso8601String()}|${pet.lastSleptAt?.toIso8601String()}|${pet.lastPettedAt?.toIso8601String()}|${pet.isSleeping}|${settings.hungerEnabled}|${settings.thirstEnabled}|${settings.sleepEnabled}|${settings.boredomEnabled}';
-    if (sig == _lastVitalScheduleSig) return;
-    _lastVitalScheduleSig = sig;
-    ref.read(notificationServiceProvider).syncPetVitalNotifications(
-          pet: pet,
-          settings: settings,
-        );
+        '${pet.lastFedAt?.toIso8601String()}|${pet.lastWateredAt?.toIso8601String()}|${pet.lastSleptAt?.toIso8601String()}|${pet.sleepStartedAt?.toIso8601String()}|${pet.lastPettedAt?.toIso8601String()}|${pet.hungerValue.toStringAsFixed(2)}|${pet.thirstValue.toStringAsFixed(2)}|${pet.energyValue.toStringAsFixed(2)}|${pet.happinessValue.toStringAsFixed(2)}|${pet.isSleeping}|${settings.hungerEnabled}|${settings.thirstEnabled}|${settings.sleepEnabled}|${settings.boredomEnabled}';
+    if (sig != _lastVitalScheduleSig) {
+      _lastVitalScheduleSig = sig;
+      ref.read(notificationServiceProvider).syncPetVitalNotifications(
+            pet: pet,
+            settings: settings,
+          );
+    }
+
+    // Avisos in-app sutiles cuando ya durmió suficiente o se está cayendo de sueño
+    if (settings.sleepEnabled) {
+      if (pet.isFullyRested && !_hasNotifiedRestedInSession) {
+        _hasNotifiedRestedInSession = true;
+        _hasNotifiedSleepyInSession = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ref.read(notificationServiceProvider).showImmediateNotification(
+                title: pet.name,
+                body: '¡Ya dormí suficiente! Enciende la luz',
+                petImageUrl: pet.bodyImageUrl,
+              );
+        });
+      } else if (pet.isFallingAsleep && !_hasNotifiedSleepyInSession) {
+        _hasNotifiedSleepyInSession = true;
+        _hasNotifiedRestedInSession = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ref.read(notificationServiceProvider).showImmediateNotification(
+                title: pet.name,
+                body: 'Me estoy cayendo de sueño... apágale la luz',
+                petImageUrl: pet.bodyImageUrl,
+              );
+        });
+      } else if (!pet.isSleeping && pet.energy > 0.30) {
+        _hasNotifiedSleepyInSession = false;
+        _hasNotifiedRestedInSession = false;
+      }
+    }
   }
 
   void _handleCoupleUpdatesForNotifications(CoupleModel? prev, CoupleModel? next, PetModel? pet) {
@@ -340,6 +379,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     _happyStopTimer?.cancel();
     _inAppNotifSub?.cancel();
     _bannerDismissTimer?.cancel();
+    _vitalRefreshTimer?.cancel();
     super.dispose();
   }
 
@@ -1496,8 +1536,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                               },
                             ),
 
-                            // 5. Globo de diálogo o Zzz si duerme
-                            if (_speechBubbleText != null || pet.isSleeping)
+                            // 5. Globo de diálogo, aviso de sueño/descanso completo o Zzz si duerme
+                            if (_speechBubbleText != null || pet.isSleeping || pet.isFallingAsleep)
                               Positioned(
                                 top: 12,
                                 left: 16,
@@ -1506,14 +1546,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                                     decoration: BoxDecoration(
-                                      color: pet.isSleeping
-                                          ? const Color(0xFF1E2638)
-                                          : Colors.white.withValues(alpha: 0.95),
+                                      color: pet.isFullyRested
+                                          ? const Color(0xFFFFF8E1)
+                                          : (pet.isSleeping
+                                              ? const Color(0xFF1E2638)
+                                              : Colors.white.withValues(alpha: 0.95)),
                                       borderRadius: BorderRadius.circular(16),
                                       border: Border.all(
-                                        color: pet.isSleeping
-                                            ? const Color(0xFF5C6BC0)
-                                            : GarabuTheme.primaryBrown,
+                                        color: pet.isFullyRested
+                                            ? const Color(0xFFFFA000)
+                                            : (pet.isSleeping
+                                                ? const Color(0xFF5C6BC0)
+                                                : GarabuTheme.primaryBrown),
                                         width: 1.5,
                                       ),
                                       boxShadow: [
@@ -1525,14 +1569,20 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                       ],
                                     ),
                                     child: Text(
-                                      pet.isSleeping ? 'Zzz...' : _speechBubbleText!,
+                                      pet.isFullyRested
+                                          ? '¡Ya dormí suficiente! Enciende la luz'
+                                          : (pet.isSleeping
+                                              ? 'Zzz... ${pet.energyPercent}%'
+                                              : (_speechBubbleText ?? 'Me estoy cayendo de sueño...')),
                                       textAlign: TextAlign.center,
                                       style: TextStyle(
                                         fontSize: 12.5,
                                         fontWeight: FontWeight.bold,
-                                        color: pet.isSleeping
-                                            ? const Color(0xFFC5CAE9)
-                                            : GarabuTheme.deepEspresso,
+                                        color: pet.isFullyRested
+                                            ? const Color(0xFFE65100)
+                                            : (pet.isSleeping
+                                                ? const Color(0xFFC5CAE9)
+                                                : GarabuTheme.deepEspresso),
                                       ),
                                     ),
                                   ),

@@ -190,9 +190,28 @@ class PetModel {
   final bool isSleeping;
   final int level;
   final int experience;
+  final double hungerValue;
+  final double thirstValue;
+  final double happinessValue;
   final double energyValue;
   final DateTime createdAt;
   final DateTime updatedAt;
+
+  // Ritmos realistas de decaimiento y recarga
+  static const double kHungerFullDecayHours = 5.0; // ~20%/hora (3-4 comidas al día)
+  static const double kThirstFullDecayHours = 4.0; // ~25%/hora (hidratación constante)
+  static const double kAwakeFullDecayHours = 16.0; // ~6.25%/hora (1 día real despierto, cansado en la noche)
+  static const double kSleepFullRechargeHours = 7.5; // ~13.3%/hora (noche completa de sueño)
+  static const double kHappinessFullDecayHours = 6.0; // ~16.7%/hora
+
+  // Impacto de acciones y minijuegos
+  static const double kFruitHungerBoost = 0.30;
+  static const double kWaterThirstBoost = 0.35;
+  static const double kPetHappinessBoost = 0.25;
+  static const double kGameHungerDrain = 0.15;
+  static const double kGameThirstDrain = 0.15;
+  static const double kGameEnergyDrain = 0.15;
+  static const double kGameHappinessBoost = 0.25;
 
   static const List<String> defaultPhrases = [
     '¡Te quiero un montón!',
@@ -226,6 +245,9 @@ class PetModel {
     this.sleepStartedAt,
     this.lastSleptAt,
     this.isSleeping = false,
+    this.hungerValue = 1.0,
+    this.thirstValue = 1.0,
+    this.happinessValue = 1.0,
     this.energyValue = 1.0,
     required this.createdAt,
     required this.updatedAt,
@@ -252,48 +274,62 @@ class PetModel {
     return backgroundUrl;
   }
 
-  // Getters de salud y vitalidad normalizados (0.0 a 1.0)
-  double get hunger {
-    if (lastFedAt == null) return 0.85;
-    final diffHours = DateTime.now().difference(lastFedAt!).inMinutes / 60.0;
-    return (1.0 - (diffHours / 8.0)).clamp(0.05, 1.0);
+  // Getters de salud y vitalidad normalizados (0.05 a 1.0) con cálculo continuo realista
+  double hungerAt(DateTime now) {
+    final anchor = lastFedAt ?? createdAt;
+    final diffHours = now.difference(anchor).inSeconds / 3600.0;
+    final lost = (diffHours > 0 ? diffHours : 0.0) / kHungerFullDecayHours;
+    return (hungerValue - lost).clamp(0.05, 1.0);
   }
 
-  double get thirst {
-    if (lastWateredAt == null) return 0.85;
-    final diffHours = DateTime.now().difference(lastWateredAt!).inMinutes / 60.0;
-    return (1.0 - (diffHours / 6.0)).clamp(0.05, 1.0);
+  double thirstAt(DateTime now) {
+    final anchor = lastWateredAt ?? createdAt;
+    final diffHours = now.difference(anchor).inSeconds / 3600.0;
+    final lost = (diffHours > 0 ? diffHours : 0.0) / kThirstFullDecayHours;
+    return (thirstValue - lost).clamp(0.05, 1.0);
   }
 
-  /// La energía continua:
-  /// - Despierto: decae suavemente (~1 día completo para agotarse, ~4.5% por hora)
-  /// - Dormido: se recarga continuamente desde el nivel en que se durmió (+12.5% por hora, ~8h para 100%)
-  double get energy {
+  /// Energía continua realista:
+  /// - Despierto: aguanta ~1 día real (16h de 100% a 0%, ~6.25%/hora) para llegar cansado a la noche.
+  /// - Dormido: recarga continuamente (+13.3%/hora, ~7.5h de 0% a 100%).
+  double energyAt(DateTime now) {
     if (isSleeping) {
       final sleepTime = sleepStartedAt ?? createdAt;
-      final sleptHours = DateTime.now().difference(sleepTime).inMinutes / 60.0;
-      final gained = (sleptHours / 8.0).clamp(0.0, 1.0);
+      final sleptHours = (now.difference(sleepTime).inSeconds / 3600.0).clamp(0.0, 48.0);
+      final gained = sleptHours / kSleepFullRechargeHours;
       return (energyValue + gained).clamp(0.05, 1.0);
     } else {
       final wakeTime = lastSleptAt ?? createdAt;
-      final awakeHours = DateTime.now().difference(wakeTime).inMinutes / 60.0;
-      final lost = awakeHours / 22.0;
+      final awakeHours = (now.difference(wakeTime).inSeconds / 3600.0).clamp(0.0, 72.0);
+      final lost = awakeHours / kAwakeFullDecayHours;
       return (energyValue - lost).clamp(0.05, 1.0);
     }
   }
 
-  /// El personaje enferma si pasa más de 24h continuas despierto y energía crítica
+  double happinessAt(DateTime now) {
+    final anchor = lastPettedAt ?? createdAt;
+    final diffHours = now.difference(anchor).inSeconds / 3600.0;
+    final lost = (diffHours > 0 ? diffHours : 0.0) / kHappinessFullDecayHours;
+    return (happinessValue - lost).clamp(0.05, 1.0);
+  }
+
+  double get hunger => hungerAt(DateTime.now());
+  double get thirst => thirstAt(DateTime.now());
+  double get energy => energyAt(DateTime.now());
+  double get happiness => happinessAt(DateTime.now());
+
+  /// True cuando está durmiendo y ya recuperó el 100% de su energía.
+  bool get isFullyRested => isSleeping && energy >= 0.99;
+
+  /// True cuando está despierto y se está cayendo de sueño (<= 20% energía).
+  bool get isFallingAsleep => !isSleeping && energy <= 0.20;
+
+  /// El personaje enferma si pasa más de 22h continuas despierto y energía crítica.
   bool get isSick {
     if (isSleeping) return false;
     final wakeTime = lastSleptAt ?? createdAt;
     final awakeHours = DateTime.now().difference(wakeTime).inMinutes / 60.0;
-    return awakeHours >= 24.0 && energy <= 0.05;
-  }
-
-  double get happiness {
-    if (lastPettedAt == null) return 0.85;
-    final diffMinutes = DateTime.now().difference(lastPettedAt!).inSeconds / 60.0;
-    return (1.0 - (diffMinutes / 45.0)).clamp(0.15, 1.0);
+    return awakeHours >= 22.0 && energy <= 0.05;
   }
 
   int get hungerPercent => (hunger * 100).round();
@@ -327,6 +363,9 @@ class PetModel {
       'sleepStartedAt': sleepStartedAt?.toIso8601String(),
       'lastSleptAt': lastSleptAt?.toIso8601String(),
       'isSleeping': isSleeping,
+      'hungerValue': hungerValue,
+      'thirstValue': thirstValue,
+      'happinessValue': happinessValue,
       'energyValue': energyValue,
       'createdAt': createdAt.toIso8601String(),
       'updatedAt': updatedAt.toIso8601String(),
@@ -388,6 +427,9 @@ class PetModel {
         PetModel.defaultPhrases;
 
     final rawCoins = (map['coins'] as num?)?.toInt() ?? 999;
+    final rawHungerValue = (map['hungerValue'] as num?)?.toDouble() ?? 1.0;
+    final rawThirstValue = (map['thirstValue'] as num?)?.toDouble() ?? 1.0;
+    final rawHappinessValue = (map['happinessValue'] as num?)?.toDouble() ?? 1.0;
     final rawEnergyValue = (map['energyValue'] as num?)?.toDouble() ?? 1.0;
 
     return PetModel(
@@ -427,6 +469,9 @@ class PetModel {
           ? DateTime.tryParse(map['lastSleptAt'])
           : null,
       isSleeping: map['isSleeping'] as bool? ?? false,
+      hungerValue: rawHungerValue,
+      thirstValue: rawThirstValue,
+      happinessValue: rawHappinessValue,
       energyValue: rawEnergyValue,
       createdAt: map['createdAt'] != null
           ? DateTime.tryParse(map['createdAt']) ?? DateTime.now()
@@ -462,6 +507,9 @@ class PetModel {
     DateTime? sleepStartedAt,
     DateTime? lastSleptAt,
     bool? isSleeping,
+    double? hungerValue,
+    double? thirstValue,
+    double? happinessValue,
     double? energyValue,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -491,6 +539,9 @@ class PetModel {
       sleepStartedAt: sleepStartedAt ?? this.sleepStartedAt,
       lastSleptAt: lastSleptAt ?? this.lastSleptAt,
       isSleeping: isSleeping ?? this.isSleeping,
+      hungerValue: hungerValue ?? this.hungerValue,
+      thirstValue: thirstValue ?? this.thirstValue,
+      happinessValue: happinessValue ?? this.happinessValue,
       energyValue: energyValue ?? this.energyValue,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,

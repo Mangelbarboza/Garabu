@@ -22,37 +22,75 @@ class InAppPetNotification {
   });
 }
 
-/// Calcula los momentos estimados en los que cada necesidad vital llegará a umbral bajo.
+/// Calcula los momentos estimados en los que cada necesidad vital llegará a umbral bajo
+/// (o cuando el Garabu ya habrá dormido suficiente al 100%).
 Map<String, DateTime?> computeVitalReminderTimes(PetModel pet, {DateTime? now}) {
   final refNow = now ?? DateTime.now();
 
-  // Hambre decae de 1.0 a 0.0 en 8h -> umbral 25% a las 6h desde lastFedAt
-  final hungerBase = pet.lastFedAt ?? pet.createdAt;
-  final hungerAt = hungerBase.add(const Duration(hours: 6));
-
-  // Sed decae de 1.0 a 0.0 en 6h -> umbral 25% a las 4h 30m desde lastWateredAt
-  final thirstBase = pet.lastWateredAt ?? pet.createdAt;
-  final thirstAt = thirstBase.add(const Duration(hours: 4, minutes: 30));
-
-  // Energía: si está dormido no se programa aviso de sueño; si está despierto decae en 22h
-  DateTime? sleepAt;
-  if (!pet.isSleeping) {
-    final wakeTime = pet.lastSleptAt ?? pet.createdAt;
-    final hoursUntilTired = ((pet.energyValue - 0.20) * 22.0).clamp(0.5, 22.0);
-    sleepAt = wakeTime.add(Duration(minutes: (hoursUntilTired * 60).round()));
+  DateTime computeDropTime({
+    required double currentLevel,
+    required double threshold,
+    required double fullDecayHours,
+    required Duration fallbackMin,
+  }) {
+    if (currentLevel <= threshold) {
+      return refNow.add(fallbackMin);
+    }
+    final hoursLeft = (currentLevel - threshold) * fullDecayHours;
+    final mins = (hoursLeft * 60).round().clamp(5, 24 * 60);
+    return refNow.add(Duration(minutes: mins));
   }
 
-  // Aburrimiento / cariño: mínimo 60 minutos desde la última caricia para no ser invasivo
-  final petBase = pet.lastPettedAt ?? pet.createdAt;
-  final boredomAt = petBase.add(const Duration(hours: 2));
+  final currentHunger = pet.hungerAt(refNow);
+  final currentThirst = pet.thirstAt(refNow);
+  final currentEnergy = pet.energyAt(refNow);
+  final currentHappiness = pet.happinessAt(refNow);
+
+  final hungerAt = computeDropTime(
+    currentLevel: currentHunger,
+    threshold: 0.25,
+    fullDecayHours: PetModel.kHungerFullDecayHours,
+    fallbackMin: const Duration(minutes: 15),
+  );
+
+  final thirstAt = computeDropTime(
+    currentLevel: currentThirst,
+    threshold: 0.25,
+    fullDecayHours: PetModel.kThirstFullDecayHours,
+    fallbackMin: const Duration(minutes: 18),
+  );
+
+  // Energía:
+  // - Despierto -> avisa cuando cae al 20% ("se está cayendo de sueño")
+  // - Dormido -> 'sleep' es null y 'wakeUp' programa el aviso justo al llegar a 100% ("ya durmió suficiente")
+  DateTime? sleepAt;
+  DateTime? wakeUpAt;
+  if (!pet.isSleeping) {
+    sleepAt = computeDropTime(
+      currentLevel: currentEnergy,
+      threshold: 0.20,
+      fullDecayHours: PetModel.kAwakeFullDecayHours,
+      fallbackMin: const Duration(minutes: 20),
+    );
+  } else if (currentEnergy < 0.99) {
+    final hoursToFull = (1.0 - currentEnergy) * PetModel.kSleepFullRechargeHours;
+    final minsToFull = (hoursToFull * 60).round().clamp(1, 12 * 60);
+    wakeUpAt = refNow.add(Duration(minutes: minsToFull));
+  }
+
+  final boredomAt = computeDropTime(
+    currentLevel: currentHappiness,
+    threshold: 0.25,
+    fullDecayHours: PetModel.kHappinessFullDecayHours,
+    fallbackMin: const Duration(minutes: 25),
+  );
 
   return {
-    'hunger': hungerAt.isAfter(refNow) ? hungerAt : refNow.add(const Duration(minutes: 20)),
-    'thirst': thirstAt.isAfter(refNow) ? thirstAt : refNow.add(const Duration(minutes: 25)),
-    'sleep': sleepAt == null
-        ? null
-        : (sleepAt.isAfter(refNow) ? sleepAt : refNow.add(const Duration(minutes: 30))),
-    'boredom': boredomAt.isAfter(refNow) ? boredomAt : refNow.add(const Duration(minutes: 45)),
+    'hunger': hungerAt,
+    'thirst': thirstAt,
+    'sleep': sleepAt,
+    'wakeUp': wakeUpAt,
+    'boredom': boredomAt,
   };
 }
 
@@ -65,6 +103,7 @@ class NotificationService {
   static const int _idThirst = 102;
   static const int _idSleep = 103;
   static const int _idBoredom = 104;
+  static const int _idWakeUp = 105;
   static const int _idPartnerBase = 200;
 
   static const String _channelId = 'garabu_care_chime_v1';
@@ -169,7 +208,16 @@ class NotificationService {
       enabled: settings.sleepEnabled && !pet.isSleeping,
       when: times['sleep'],
       title: pet.name,
-      body: 'Tiene sueño, apágale la luz para descansar',
+      body: 'Se está cayendo de sueño, apágale la luz para descansar',
+      petBytes: petBytes,
+    );
+
+    await _scheduleOrCancel(
+      id: _idWakeUp,
+      enabled: settings.sleepEnabled && pet.isSleeping,
+      when: times['wakeUp'],
+      title: pet.name,
+      body: '¡Ya durmió suficiente! Enciéndele la luz para empezar el día',
       petBytes: petBytes,
     );
 

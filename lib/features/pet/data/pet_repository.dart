@@ -740,7 +740,9 @@ class PetRepository {
     }
   }
 
-  /// Alimentación: Dar fruta/agua a la mascota (consume 1 del inventario)
+  /// Alimentación: Dar fruta o agua a la mascota (consume 1 del inventario).
+  /// - Fruta: suma +30% de hambre (sin tocar el agua).
+  /// - Agua: suma +35% de sed (sin tocar la comida).
   Future<void> feedPet({
     required String petId,
     required String fruitKey,
@@ -754,21 +756,33 @@ class PetRepository {
     final now = DateTime.now();
     final isWater = fruitKey == 'agua';
 
+    final nextHunger = isWater
+        ? (current?.hungerValue ?? 1.0)
+        : ((current?.hungerAt(now) ?? 0.7) + PetModel.kFruitHungerBoost).clamp(0.05, 1.0);
+    final nextThirst = isWater
+        ? ((current?.thirstAt(now) ?? 0.65) + PetModel.kWaterThirstBoost).clamp(0.05, 1.0)
+        : (current?.thirstValue ?? 1.0);
+
     if (_firestore != null) {
       final updateData = <String, dynamic>{
         'foodInventory': inventory,
-        'lastFedAt': now.toIso8601String(),
         'updatedAt': now.toIso8601String(),
       };
       if (isWater) {
+        updateData['thirstValue'] = nextThirst;
         updateData['lastWateredAt'] = now.toIso8601String();
+      } else {
+        updateData['hungerValue'] = nextHunger;
+        updateData['lastFedAt'] = now.toIso8601String();
       }
       await _firestore!.collection('pets').doc(petId).set(updateData, SetOptions(merge: true));
     } else {
       if (_mockPets.containsKey(petId)) {
         final updated = _mockPets[petId]!.copyWith(
           foodInventory: inventory,
-          lastFedAt: now,
+          hungerValue: isWater ? current?.hungerValue : nextHunger,
+          lastFedAt: isWater ? current?.lastFedAt : now,
+          thirstValue: isWater ? nextThirst : current?.thirstValue,
           lastWateredAt: isWater ? now : current?.lastWateredAt,
           updatedAt: now,
         );
@@ -778,19 +792,25 @@ class PetRepository {
     }
   }
 
-  /// Acariciar mascota: sube el ánimo
+  /// Acariciar mascota: sube el ánimo (+25% bienestar)
   Future<void> petAnimal({
     required String petId,
   }) async {
+    final current = await getPet(petId);
     final now = DateTime.now();
+    final nextHappiness =
+        ((current?.happinessAt(now) ?? 0.75) + PetModel.kPetHappinessBoost).clamp(0.05, 1.0);
+
     if (_firestore != null) {
       await _firestore!.collection('pets').doc(petId).set({
+        'happinessValue': nextHappiness,
         'lastPettedAt': now.toIso8601String(),
         'updatedAt': now.toIso8601String(),
       }, SetOptions(merge: true));
     } else {
       if (_mockPets.containsKey(petId)) {
         final updated = _mockPets[petId]!.copyWith(
+          happinessValue: nextHappiness,
           lastPettedAt: now,
           updatedAt: now,
         );
@@ -800,25 +820,102 @@ class PetRepository {
     }
   }
 
-  /// Sed: Dar agua a la mascota
+  /// Sed: Dar agua a la mascota (+35% sed)
   Future<void> waterPet({
     required String petId,
   }) async {
+    final current = await getPet(petId);
     final now = DateTime.now();
+    final nextThirst =
+        ((current?.thirstAt(now) ?? 0.65) + PetModel.kWaterThirstBoost).clamp(0.05, 1.0);
+
     if (_firestore != null) {
       await _firestore!.collection('pets').doc(petId).set({
+        'thirstValue': nextThirst,
         'lastWateredAt': now.toIso8601String(),
         'updatedAt': now.toIso8601String(),
       }, SetOptions(merge: true));
     } else {
       if (_mockPets.containsKey(petId)) {
         final updated = _mockPets[petId]!.copyWith(
+          thirstValue: nextThirst,
           lastWateredAt: now,
           updatedAt: now,
         );
         _mockPets[petId] = updated;
         _mockControllers[petId]?.add(updated);
       }
+    }
+  }
+
+  /// Resultado consolidado de un minijuego en UNA sola escritura a Firestore:
+  /// - Suma monedas y EXP (subiendo de nivel si aplica)
+  /// - Gasta 15% de comida, 15% de agua y 15% de sueño/energía por el esfuerzo de jugar
+  /// - Aumenta +25% el bienestar/felicidad
+  Future<void> applyMinigameOutcome({
+    required String petId,
+    required int coinsDelta,
+    required int expDelta,
+    double hungerDrain = PetModel.kGameHungerDrain,
+    double thirstDrain = PetModel.kGameThirstDrain,
+    double energyDrain = PetModel.kGameEnergyDrain,
+    double happinessBoost = PetModel.kGameHappinessBoost,
+  }) async {
+    final current = await getPet(petId);
+    if (current == null) return;
+    final now = DateTime.now();
+
+    final newCoins = (current.coins + coinsDelta).clamp(0, 999999);
+    int newLevel = current.level;
+    int newExp = current.experience + expDelta;
+    while (newExp >= (newLevel * 100)) {
+      newExp -= (newLevel * 100);
+      newLevel += 1;
+    }
+
+    final nextHunger = (current.hungerAt(now) - hungerDrain).clamp(0.05, 1.0);
+    final nextThirst = (current.thirstAt(now) - thirstDrain).clamp(0.05, 1.0);
+    final nextEnergy = current.isSleeping
+        ? current.energyAt(now)
+        : (current.energyAt(now) - energyDrain).clamp(0.05, 1.0);
+    final nextHappiness = (current.happinessAt(now) + happinessBoost).clamp(0.05, 1.0);
+
+    final updateData = <String, dynamic>{
+      'coins': newCoins,
+      'level': newLevel,
+      'experience': newExp,
+      'hungerValue': nextHunger,
+      'lastFedAt': now.toIso8601String(),
+      'thirstValue': nextThirst,
+      'lastWateredAt': now.toIso8601String(),
+      'happinessValue': nextHappiness,
+      'lastPettedAt': now.toIso8601String(),
+      'updatedAt': now.toIso8601String(),
+    };
+    if (!current.isSleeping) {
+      updateData['energyValue'] = nextEnergy;
+      updateData['lastSleptAt'] = now.toIso8601String();
+    }
+
+    if (_firestore != null) {
+      await _firestore!.collection('pets').doc(petId).set(updateData, SetOptions(merge: true));
+    } else if (_mockPets.containsKey(petId)) {
+      final updated = _mockPets[petId]!.copyWith(
+        coins: newCoins,
+        level: newLevel,
+        experience: newExp,
+        hungerValue: nextHunger,
+        lastFedAt: now,
+        thirstValue: nextThirst,
+        lastWateredAt: now,
+        happinessValue: nextHappiness,
+        lastPettedAt: now,
+        energyValue: current.isSleeping ? current.energyValue : nextEnergy,
+        lastSleptAt: current.isSleeping ? current.lastSleptAt : now,
+        updatedAt: now,
+      );
+      _mockPets[petId] = updated;
+      _mockControllers[petId]?.add(updated);
     }
   }
 
