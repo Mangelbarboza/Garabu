@@ -1,0 +1,61 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:garabu/core/services/notification_service.dart';
+import 'package:garabu/features/pet/domain/pet_model.dart';
+import 'package:garabu/features/settings/data/notification_settings_provider.dart';
+
+void main() {
+  group('Fase 3 — Notificaciones y Preferencias', () {
+    test('NotificationSettings serializa y deserializa todos los toggles', () {
+      const settings = NotificationSettings(
+        hungerEnabled: true,
+        thirstEnabled: false,
+        sleepEnabled: true,
+        boredomEnabled: false,
+        lettersEnabled: true,
+        coupleGamesEnabled: false,
+        partnerActivityEnabled: true,
+      );
+
+      final decoded = NotificationSettings.fromMap(settings.toMap());
+      expect(decoded.hungerEnabled, true);
+      expect(decoded.thirstEnabled, false);
+      expect(decoded.sleepEnabled, true);
+      expect(decoded.boredomEnabled, false);
+      expect(decoded.lettersEnabled, true);
+      expect(decoded.coupleGamesEnabled, false);
+      expect(decoded.partnerActivityEnabled, true);
+    });
+
+    test('computeVitalReminderTimes calcula tiempos futuros y omite sueño si ya duerme', () {
+      final now = DateTime(2026, 12, 10, 10, 0);
+      final awakePet = PetModel(
+        id: 'p1',
+        coupleId: 'c1',
+        name: 'Garabu',
+        bodyImageUrl: '',
+        eyesConfig: const EyesConfig(
+          leftEye: RelativePoint(x: 0.4, y: 0.4),
+          rightEye: RelativePoint(x: 0.6, y: 0.4),
+        ),
+        isSleeping: false,
+        energyValue: 1.0,
+        lastFedAt: now,
+        lastWateredAt: now,
+        lastSleptAt: now,
+        lastPettedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      );
+
+      final awakeTimes = computeVitalReminderTimes(awakePet, now: now);
+      expect(awakeTimes['hunger']!.isAfter(now), true);
+      expect(awakeTimes['thirst']!.isAfter(now), true);
+      expect(awakeTimes['sleep']!.isAfter(now), true);
+      expect(awakeTimes['boredom']!.isAfter(now), true);
+
+      final sleepingPet = awakePet.copyWith(isSleeping: true);
+      final sleepingTimes = computeVitalReminderTimes(sleepingPet, now: now);
+      expect(sleepingTimes['sleep'], isNull);
+    });
+  });
+}

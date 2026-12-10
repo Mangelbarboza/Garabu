@@ -504,6 +504,38 @@ class LobbyRepository {
     }
   }
 
+  /// Registra una única señal de entrada al abrir sesión (máximo 1 escritura cada 30 min,
+  /// sin heartbeat periódico para proteger la cuota gratuita de Firestore).
+  Future<void> markSessionOpened({
+    required String coupleId,
+    required String userId,
+  }) async {
+    final now = DateTime.now();
+    final current = await getCouple(coupleId);
+    if (current == null) return;
+
+    final isUser1 = userId == current.user1Id;
+    final lastSeen = isUser1 ? current.user1LastSeen : current.user2LastSeen;
+    if (lastSeen != null && now.difference(lastSeen).inMinutes < 30) {
+      return;
+    }
+
+    final field = isUser1 ? 'user1LastSeen' : 'user2LastSeen';
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set(
+        {field: now.toIso8601String()},
+        SetOptions(merge: true),
+      );
+    } else if (_mockCouples.containsKey(coupleId)) {
+      final updated = current.copyWith(
+        user1LastSeen: isUser1 ? now : current.user1LastSeen,
+        user2LastSeen: !isUser1 ? now : current.user2LastSeen,
+      );
+      _mockCouples[coupleId] = updated;
+      _mockControllers[coupleId]?.add(updated);
+    }
+  }
+
   /// Guarda o actualiza el estado de la partida por turnos de Gato (Tic-Tac-Toe)
   Future<void> updateActiveTicTacToe({
     required String coupleId,

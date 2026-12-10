@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
-import '../../../core/widgets/privacy_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/services/notification_service.dart';
 import '../../../core/theme/garabu_theme.dart';
+import '../../../core/widgets/privacy_screen.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../lobby/domain/couple_model.dart';
 import '../../pet/domain/pet_model.dart';
 import '../data/audio_settings_provider.dart';
+import '../data/notification_settings_provider.dart';
 
 class SettingsBottomSheet extends ConsumerWidget {
   final CoupleModel? couple;
@@ -34,7 +36,18 @@ class SettingsBottomSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final audioSettings = ref.watch(audioSettingsProvider);
     final audioNotifier = ref.read(audioSettingsProvider.notifier);
+    final notifSettings = ref.watch(notificationSettingsProvider);
+    final notifNotifier = ref.read(notificationSettingsProvider.notifier);
     final currentUser = ref.watch(currentUserProvider);
+
+    void resyncVitalNotifications(NotificationSettings updated) {
+      if (pet != null) {
+        ref.read(notificationServiceProvider).syncPetVitalNotifications(
+              pet: pet!,
+              settings: updated,
+            );
+      }
+    }
 
     // Calcular el nombre de la pareja para el botón de custodia
     final partnerName = _resolvePartnerName(currentUser?.id, couple);
@@ -167,6 +180,96 @@ class SettingsBottomSheet extends ConsumerWidget {
                     isMuted: audioSettings.isSoundMuted,
                     onToggleMute: () => audioNotifier.toggleSoundMute(),
                     onChanged: (val) => audioNotifier.setSoundVolume(val),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+
+            // ==========================================
+            // SECCIÓN 1B: NOTIFICACIONES
+            // ==========================================
+            _buildSectionHeader(
+              icon: Icons.notifications_active_outlined,
+              title: 'Notificaciones',
+            ),
+            const SizedBox(height: 8),
+
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: GarabuTheme.paperWhite,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: GarabuTheme.warmSand),
+              ),
+              child: Column(
+                children: [
+                  _buildNotificationToggleRow(
+                    icon: Icons.restaurant_rounded,
+                    label: 'Hambre',
+                    subtitle: 'Avisar cuando necesite comida',
+                    value: notifSettings.hungerEnabled,
+                    onChanged: (v) {
+                      notifNotifier.setHunger(v);
+                      resyncVitalNotifications(notifSettings.copyWith(hungerEnabled: v));
+                    },
+                  ),
+                  const Divider(color: GarabuTheme.warmSand, height: 1),
+                  _buildNotificationToggleRow(
+                    icon: Icons.water_drop_rounded,
+                    label: 'Sed',
+                    subtitle: 'Avisar cuando necesite agua',
+                    value: notifSettings.thirstEnabled,
+                    onChanged: (v) {
+                      notifNotifier.setThirst(v);
+                      resyncVitalNotifications(notifSettings.copyWith(thirstEnabled: v));
+                    },
+                  ),
+                  const Divider(color: GarabuTheme.warmSand, height: 1),
+                  _buildNotificationToggleRow(
+                    icon: Icons.bedtime_rounded,
+                    label: 'Sueño',
+                    subtitle: 'Avisar cuando necesite dormir',
+                    value: notifSettings.sleepEnabled,
+                    onChanged: (v) {
+                      notifNotifier.setSleep(v);
+                      resyncVitalNotifications(notifSettings.copyWith(sleepEnabled: v));
+                    },
+                  ),
+                  const Divider(color: GarabuTheme.warmSand, height: 1),
+                  _buildNotificationToggleRow(
+                    icon: Icons.favorite_outline_rounded,
+                    label: 'Aburrimiento / Cariño',
+                    subtitle: 'Avisar cuando busque caricias',
+                    value: notifSettings.boredomEnabled,
+                    onChanged: (v) {
+                      notifNotifier.setBoredom(v);
+                      resyncVitalNotifications(notifSettings.copyWith(boredomEnabled: v));
+                    },
+                  ),
+                  const Divider(color: GarabuTheme.warmSand, height: 1),
+                  _buildNotificationToggleRow(
+                    icon: Icons.mail_outline_rounded,
+                    label: 'Cartas del buzón',
+                    subtitle: 'Avisar cuando tu pareja envíe una carta',
+                    value: notifSettings.lettersEnabled,
+                    onChanged: notifNotifier.setLetters,
+                  ),
+                  const Divider(color: GarabuTheme.warmSand, height: 1),
+                  _buildNotificationToggleRow(
+                    icon: Icons.sports_esports_outlined,
+                    label: 'Juegos en pareja',
+                    subtitle: 'Turnos de Dibuja y Adivina, Trivia y Tic-Tac-Toe',
+                    value: notifSettings.coupleGamesEnabled,
+                    onChanged: notifNotifier.setCoupleGames,
+                  ),
+                  const Divider(color: GarabuTheme.warmSand, height: 1),
+                  _buildNotificationToggleRow(
+                    icon: Icons.people_outline_rounded,
+                    label: 'Actividad de tu pareja',
+                    subtitle: 'Avisar cuando entre o interactúe con la mascota',
+                    value: notifSettings.partnerActivityEnabled,
+                    onChanged: notifNotifier.setPartnerActivity,
                   ),
                 ],
               ),
@@ -651,6 +754,51 @@ class SettingsBottomSheet extends ConsumerWidget {
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             ),
             child: const Text('Eliminar Mi Cuenta', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNotificationToggleRow({
+    required IconData icon,
+    required String label,
+    required String subtitle,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Icon(icon, size: 19, color: GarabuTheme.primaryBrown),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: GarabuTheme.deepEspresso,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: GarabuTheme.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            value: value,
+            activeThumbColor: GarabuTheme.primaryBrown,
+            onChanged: onChanged,
           ),
         ],
       ),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/services/notification_service.dart';
 import '../../../core/services/offline_sync_service.dart';
 import '../../../core/theme/garabu_theme.dart';
 import '../../../core/widgets/notebook_background.dart';
@@ -15,8 +16,10 @@ import '../../canvas/presentation/widgets/eye_widget.dart';
 import '../../lobby/data/lobby_repository.dart';
 import '../../lobby/domain/couple_model.dart';
 import '../../mailbox/data/mailbox_repository.dart';
+import '../../mailbox/domain/letter_model.dart';
 import '../../pet/data/pet_repository.dart';
 import '../../pet/domain/pet_model.dart';
+import '../../settings/data/notification_settings_provider.dart';
 import 'widgets/closet_bottom_sheet.dart';
 import 'widgets/feed_bottom_sheet.dart';
 import 'widgets/game_center_bottom_sheet.dart';
@@ -91,6 +94,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   double _editStartRotation = 0.0;
   bool _isSavingGarmentEdit = false;
 
+  // Notificaciones minimalistas in-app y seguimiento de eventos de pareja
+  StreamSubscription<InAppPetNotification>? _inAppNotifSub;
+  InAppPetNotification? _activeBannerNotif;
+  Timer? _bannerDismissTimer;
+  String? _lastVitalScheduleSig;
+  bool _hasLoadedInitialLetters = false;
+  Set<String> _knownLetterIds = {};
+  CoupleModel? _previousCoupleSnapshot;
+
   final List<String> _cutePurrMessages = [
     '¡Ronroneos de felicidad!',
     '¡Qué ricas caricias!',
@@ -151,13 +163,125 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     );
     _scheduleSimultaneousBlink();
 
-    // 5. Verificar racha diaria y sincronizar recompensas offline pendientes
+    // 5. Verificar racha diaria, notificaciones, señal única de sesión y recompensas offline
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         ref.read(lobbyRepositoryProvider).verifyAndUpdateDailyStreak(widget.couple.id);
         _syncOfflineRewardsIfNeeded();
+        final notifService = ref.read(notificationServiceProvider);
+        notifService.initialize();
+        _inAppNotifSub?.cancel();
+        _inAppNotifSub = notifService.inAppNotifications.listen((n) {
+          if (!mounted) return;
+          setState(() => _activeBannerNotif = n);
+          _bannerDismissTimer?.cancel();
+          _bannerDismissTimer = Timer(const Duration(seconds: 4), () {
+            if (mounted) setState(() => _activeBannerNotif = null);
+          });
+        });
+
+        final user = ref.read(currentUserProvider);
+        if (user != null) {
+          ref.read(lobbyRepositoryProvider).markSessionOpened(
+                coupleId: widget.couple.id,
+                userId: user.id,
+              );
+        }
       }
     });
+  }
+
+  void _maybeSyncVitalNotifications(PetModel pet) {
+    final settings = ref.read(notificationSettingsProvider);
+    final sig =
+        '${pet.lastFedAt?.toIso8601String()}|${pet.lastWateredAt?.toIso8601String()}|${pet.lastSleptAt?.toIso8601String()}|${pet.lastPettedAt?.toIso8601String()}|${pet.isSleeping}|${settings.hungerEnabled}|${settings.thirstEnabled}|${settings.sleepEnabled}|${settings.boredomEnabled}';
+    if (sig == _lastVitalScheduleSig) return;
+    _lastVitalScheduleSig = sig;
+    ref.read(notificationServiceProvider).syncPetVitalNotifications(
+          pet: pet,
+          settings: settings,
+        );
+  }
+
+  void _handleCoupleUpdatesForNotifications(CoupleModel? prev, CoupleModel? next, PetModel? pet) {
+    if (next == null) return;
+    if (prev == null) {
+      _previousCoupleSnapshot = next;
+      return;
+    }
+
+    final myUid = ref.read(currentUserProvider)?.id;
+    if (myUid == null) {
+      _previousCoupleSnapshot = next;
+      return;
+    }
+
+    final settings = ref.read(notificationSettingsProvider);
+    final notif = ref.read(notificationServiceProvider);
+    final isUser1 = myUid == next.user1Id;
+    final partnerName = isUser1 ? (next.user2Name ?? 'Tu pareja') : next.user1Name;
+    final petName = pet?.name ?? 'Garabu';
+    final petImg = pet?.bodyImageUrl;
+
+    if (settings.coupleGamesEnabled) {
+      final prevP = prev.activePinturillo;
+      final nextP = next.activePinturillo;
+      if (nextP != null &&
+          nextP['status'] == 'waiting_guess' &&
+          nextP['artistId'] != myUid &&
+          nextP['timestamp'] != prevP?['timestamp']) {
+        notif.showImmediateNotification(
+          title: petName,
+          body: '$partnerName te envió un dibujo en Dibuja y Adivina',
+          petImageUrl: petImg,
+        );
+      }
+
+      final prevT = prev.activeTrivia;
+      final nextT = next.activeTrivia;
+      if (nextT != null && nextT != prevT) {
+        final nextRound = nextT['roundId'];
+        final prevRound = prevT?['roundId'];
+        final initiator = nextT['initiatorId'];
+        if (nextRound != prevRound && initiator != myUid) {
+          notif.showImmediateNotification(
+            title: petName,
+            body: '$partnerName te retó en Trivia de Pareja',
+            petImageUrl: petImg,
+          );
+        }
+      }
+
+      final prevTtt = prev.activeTicTacToe;
+      final nextTtt = next.activeTicTacToe;
+      if (nextTtt != null &&
+          nextTtt['updatedAt'] != prevTtt?['updatedAt'] &&
+          nextTtt['lastMovedBy'] != myUid &&
+          nextTtt['lastMovedBy'] != null) {
+        final msg = nextTtt['status'] == 'playing'
+            ? '$partnerName jugó — es tu turno en Tic-Tac-Toe'
+            : '$partnerName terminó la ronda de Tic-Tac-Toe';
+        notif.showImmediateNotification(
+          title: petName,
+          body: msg,
+          petImageUrl: petImg,
+        );
+      }
+    }
+
+    if (settings.partnerActivityEnabled) {
+      final prevSeen = isUser1 ? prev.user2LastSeen : prev.user1LastSeen;
+      final nextSeen = isUser1 ? next.user2LastSeen : next.user1LastSeen;
+      if (nextSeen != null && (prevSeen == null || nextSeen.isAfter(prevSeen))) {
+        notif.showImmediateNotification(
+          title: petName,
+          body: '$partnerName está en línea cuidando a $petName',
+          petImageUrl: petImg,
+        );
+      }
+    }
+
+    _previousCoupleSnapshot = next;
   }
 
   Future<void> _syncOfflineRewardsIfNeeded() async {
@@ -213,6 +337,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     _blinkTimer?.cancel();
     _happyResetTimer?.cancel();
     _happyStopTimer?.cancel();
+    _inAppNotifSub?.cancel();
+    _bannerDismissTimer?.cancel();
     super.dispose();
   }
 
@@ -1094,6 +1220,45 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
     final petAsync = ref.watch(currentPetProvider(activePetId));
     final lettersAsync = ref.watch(lettersProvider(currentCouple.id));
+
+    // Escuchar eventos de pareja (juegos y actividad) para disparar notificaciones
+    ref.listen<AsyncValue<CoupleModel?>>(currentCoupleProvider(widget.couple.id), (prev, next) {
+      _handleCoupleUpdatesForNotifications(
+        _previousCoupleSnapshot ?? prev?.value,
+        next.value,
+        petAsync.value,
+      );
+    });
+
+    // Escuchar nuevas cartas enviadas por la pareja
+    ref.listen<AsyncValue<List<LetterModel>>>(lettersProvider(currentCouple.id), (prev, next) {
+      final list = next.value;
+      if (list == null) return;
+      final myUid = ref.read(currentUserProvider)?.id;
+      if (!_hasLoadedInitialLetters) {
+        _hasLoadedInitialLetters = true;
+        _knownLetterIds = list.map((l) => l.id).toSet();
+        return;
+      }
+      final settings = ref.read(notificationSettingsProvider);
+      for (final letter in list) {
+        if (!_knownLetterIds.contains(letter.id)) {
+          _knownLetterIds.add(letter.id);
+          if (settings.lettersEnabled && letter.senderId != myUid) {
+            ref.read(notificationServiceProvider).showImmediateNotification(
+                  title: petAsync.value?.name ?? 'Garabu',
+                  body: '${letter.senderName} te envió una carta nueva',
+                  petImageUrl: petAsync.value?.bodyImageUrl,
+                );
+          }
+        }
+      }
+    });
+
+    if (petAsync.value != null) {
+      _maybeSyncVitalNotifications(petAsync.value!);
+    }
+
     final unreadLettersCount = lettersAsync.value
             ?.where((l) => !l.isRead && l.senderId != ref.read(currentUserProvider)?.id)
             .length ??
@@ -1711,6 +1876,68 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                 elevation: 8,
                                 borderRadius: BorderRadius.circular(20),
                                 child: PetVitalBars(pet: pet),
+                              ),
+                            ),
+                          ),
+
+                        // Notificación minimalista flotante con la imagen del personaje
+                        if (_activeBannerNotif != null && _heldFruit == null)
+                          Positioned(
+                            top: 10,
+                            left: 16,
+                            right: 16,
+                            child: SafeArea(
+                              child: GestureDetector(
+                                onTap: () => setState(() => _activeBannerNotif = null),
+                                child: Material(
+                                  elevation: 6,
+                                  borderRadius: BorderRadius.circular(20),
+                                  color: Colors.white.withValues(alpha: 0.96),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(
+                                        color: GarabuTheme.primaryBrown.withValues(alpha: 0.4),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Container(
+                                          width: 34,
+                                          height: 34,
+                                          padding: const EdgeInsets.all(2),
+                                          decoration: BoxDecoration(
+                                            color: GarabuTheme.paperWhite,
+                                            shape: BoxShape.circle,
+                                            border: Border.all(color: GarabuTheme.warmSand),
+                                          ),
+                                          child: _activeBannerNotif!.petImageUrl != null
+                                              ? GarabuImage(
+                                                  imageUrl: _activeBannerNotif!.petImageUrl,
+                                                  fit: BoxFit.contain,
+                                                )
+                                              : const Icon(
+                                                  Icons.notifications_rounded,
+                                                  size: 18,
+                                                  color: GarabuTheme.primaryBrown,
+                                                ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            _activeBannerNotif!.body,
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: GarabuTheme.deepEspresso,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
