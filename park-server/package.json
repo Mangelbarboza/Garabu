@@ -1,0 +1,16 @@
+{
+  "name": "garabu-park-server",
+  "version": "1.0.0",
+  "description": "Servidor WebSocket ligero en tiempo real para el Parquecito Comunal de Garabu (0 base de datos, max 25 mascotas por sala).",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test_server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

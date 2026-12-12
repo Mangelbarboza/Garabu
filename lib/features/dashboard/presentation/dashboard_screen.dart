@@ -22,6 +22,7 @@ import '../../mailbox/data/mailbox_repository.dart';
 import '../../mailbox/domain/letter_model.dart';
 import '../../minigames/widgets/garabu_minigame_widgets.dart';
 import '../../minigames/widgets/p2p_game_shell.dart';
+import '../../park/presentation/park_screen.dart';
 import '../../pet/data/pet_repository.dart';
 import '../../pet/domain/pet_model.dart';
 import '../../settings/data/notification_settings_provider.dart';
@@ -935,6 +936,50 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         setState(() => _editingGarment = null);
       }
     }
+  }
+
+  Widget _buildParkChip(PetModel pet, CoupleModel couple) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () {
+        ref.read(audioServiceProvider).playTap();
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ParkScreen(pet: pet, couple: couple),
+          ),
+        );
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFFE8F5E9),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFF81C784), width: 1.2),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF2E7D32).withValues(alpha: 0.10),
+              blurRadius: 4,
+              offset: const Offset(0, 1),
+            ),
+          ],
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.park_rounded, color: Color(0xFF2E7D32), size: 15),
+            SizedBox(width: 4),
+            Text(
+              'Parque',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF1B5E20),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildCoinsChip(PetModel pet) {
@@ -2201,6 +2246,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                   runSpacing: 4,
                                   children: [
                                     _buildCoinsChip(pet),
+                                    _buildParkChip(pet, currentCouple),
                                     PetVitalBars(pet: pet, isCompact: true),
                                     InkWell(
                                       onTap: () => setState(() => _showStatsDrawer = !_showStatsDrawer),
@@ -2234,7 +2280,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                             Column(
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
-                                                _buildCoinsChip(pet),
+                                                Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    _buildCoinsChip(pet),
+                                                    const SizedBox(width: 8),
+                                                    _buildParkChip(pet, currentCouple),
+                                                  ],
+                                                ),
                                                 const SizedBox(height: 10),
                                                 PetVitalBars(pet: pet),
                                               ],

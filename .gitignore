@@ -35,6 +35,9 @@ migrate_working_dir/
 # Symbol processing related
 undecorated_symbol_table
 
+# Node (park-server)
+node_modules/
+
 # Obsolete build artifacts
 bin/cache/
 _flutter/

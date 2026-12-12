@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: garabu-park
+    runtime: node
+    plan: free
+    rootDir: park-server
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /health

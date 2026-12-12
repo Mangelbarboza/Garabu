@@ -1,0 +1,1269 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+import 'dart:ui' as ui;
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/services/audio_service.dart';
+import '../../../core/theme/garabu_theme.dart';
+import '../../canvas/presentation/widgets/eye_widget.dart';
+import '../../lobby/domain/couple_model.dart';
+import '../../minigames/widgets/garabu_minigame_widgets.dart';
+import '../../pet/domain/pet_model.dart';
+import '../data/park_socket_service.dart';
+import '../domain/park_pet.dart';
+
+class ParkScreen extends ConsumerStatefulWidget {
+  final PetModel pet;
+  final CoupleModel couple;
+
+  const ParkScreen({
+    super.key,
+    required this.pet,
+    required this.couple,
+  });
+
+  @override
+  ConsumerState<ParkScreen> createState() => _ParkScreenState();
+}
+
+class _ParkScreenState extends ConsumerState<ParkScreen> {
+  final GlobalKey _spriteCaptureKey = GlobalKey();
+  final TextEditingController _chatController = TextEditingController();
+  final FocusNode _chatFocusNode = FocusNode();
+
+  ParkSocketService? _socket;
+  ParkConnectionState _connState = ParkConnectionState.connecting;
+  int _wakeupSecondsLeft = 45;
+  String? _offlineHint;
+  bool _localPreviewMode = false;
+
+  int _roomNumber = 1;
+  int _maxPlayers = 25;
+  final Map<String, ParkPet> _pets = {};
+  final List<_TapDestinationRipple> _ripples = [];
+
+  Timer? _tickTimer;
+  double _parkClock = 0.0;
+  DateTime _lastTickAt = DateTime.now();
+  String _capturedSpriteBase64 = '';
+
+  static const List<String> _quickPhrases = [
+    '¡Hola!',
+    '♥',
+    'Jaja',
+    '¡Qué lindo!',
+    '★',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    // Creamos inmediatamente a nuestra mascota en el centro-sur del parquecito
+    final spawnX = 0.35 + Random().nextDouble() * 0.30;
+    final spawnY = 0.64 + Random().nextDouble() * 0.16;
+    _pets[widget.pet.id] = ParkPet(
+      id: widget.pet.id,
+      name: widget.pet.name,
+      owners: _ownersLabel(),
+      level: widget.pet.level,
+      streak: widget.couple.streak,
+      isMe: true,
+      x: spawnX,
+      y: spawnY,
+    );
+
+    _lastTickAt = DateTime.now();
+    _tickTimer = Timer.periodic(const Duration(milliseconds: 16), (_) => _onTick());
+
+    // Capturar sprite aplanado (cuerpo + ojos + ropa en 1 sola imagen ~112px) y conectar
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future.delayed(const Duration(milliseconds: 220), () async {
+        if (!mounted) return;
+        _capturedSpriteBase64 = await _captureOwnPetSprite();
+        if (mounted) {
+          _startParkConnection();
+        }
+      });
+    });
+  }
+
+  String _ownersLabel() {
+    if (widget.couple.isSoloMode) {
+      return widget.couple.user1Name;
+    }
+    return '${widget.couple.user1Name} y ${widget.couple.user2Name ?? "Pareja"}';
+  }
+
+  Future<String> _captureOwnPetSprite() async {
+    try {
+      final boundary =
+          _spriteCaptureKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary == null) return '';
+      final image = await boundary.toImage(pixelRatio: 1.0);
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) return '';
+      return base64Encode(byteData.buffer.asUint8List());
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> _startParkConnection() async {
+    await _socket?.dispose();
+    final me = _pets[widget.pet.id]!;
+    setState(() {
+      _localPreviewMode = false;
+      _offlineHint = null;
+      _connState = ParkConnectionState.connecting;
+    });
+
+    _socket = ParkSocketService(
+      onStateChanged: (nextState, {wakeupSecondsLeft, errorHint}) {
+        if (!mounted) return;
+        setState(() {
+          _connState = nextState;
+          if (wakeupSecondsLeft != null) {
+            _wakeupSecondsLeft = wakeupSecondsLeft;
+          }
+          if (errorHint != null) {
+            _offlineHint = errorHint;
+          }
+        });
+      },
+      onMessage: _handleServerMessage,
+    );
+
+    await _socket!.connect({
+      't': 'join',
+      'id': me.id,
+      'name': me.name,
+      'owners': me.owners,
+      'level': me.level,
+      'streak': me.streak,
+      'sprite': _capturedSpriteBase64,
+      'x': me.x,
+      'y': me.y,
+    });
+  }
+
+  void _handleServerMessage(Map<String, dynamic> msg) {
+    if (!mounted) return;
+    final type = msg['t'] as String?;
+    switch (type) {
+      case 'welcome':
+        setState(() {
+          _roomNumber = (msg['roomNumber'] as num?)?.toInt() ?? 1;
+          _maxPlayers = (msg['maxPlayers'] as num?)?.toInt() ?? 25;
+          final me = _pets[widget.pet.id]!;
+          final sx = (msg['x'] as num?)?.toDouble();
+          final sy = (msg['y'] as num?)?.toDouble();
+          if (sx != null && sy != null) {
+            me.x = sx;
+            me.y = sy;
+            me.targetX = sx;
+            me.targetY = sy;
+          }
+          _pets.removeWhere((key, _) => key != widget.pet.id);
+          final peers = (msg['peers'] as List<dynamic>?) ?? const [];
+          for (final raw in peers) {
+            if (raw is Map<String, dynamic>) {
+              final peer = ParkPet.fromServerMap(raw);
+              if (peer.id.isNotEmpty && peer.id != widget.pet.id) {
+                _pets[peer.id] = peer;
+              }
+            }
+          }
+        });
+        ref.read(audioServiceProvider).playWin();
+        break;
+
+      case 'peer_join':
+        final rawPeer = msg['peer'];
+        if (rawPeer is Map<String, dynamic>) {
+          final peer = ParkPet.fromServerMap(rawPeer);
+          if (peer.id.isNotEmpty && peer.id != widget.pet.id) {
+            setState(() => _pets[peer.id] = peer);
+          }
+        }
+        break;
+
+      case 'peer_leave':
+        final id = msg['id'] as String?;
+        if (id != null && id != widget.pet.id) {
+          setState(() => _pets.remove(id));
+        }
+        break;
+
+      case 'move':
+        final id = msg['id'] as String?;
+        final nx = (msg['x'] as num?)?.toDouble();
+        final ny = (msg['y'] as num?)?.toDouble();
+        if (id != null && nx != null && ny != null && _pets.containsKey(id)) {
+          _pets[id]!.setDestination(nx, ny);
+        }
+        break;
+
+      case 'chat':
+        final id = msg['id'] as String?;
+        final text = msg['text'] as String?;
+        if (id != null && text != null && _pets.containsKey(id)) {
+          setState(() {
+            _pets[id]!.showChat(text);
+          });
+          if (id != widget.pet.id) {
+            ref.read(audioServiceProvider).playTap();
+          }
+        }
+        break;
+    }
+  }
+
+  void _onTick() {
+    if (!mounted) return;
+    final now = DateTime.now();
+    final dt = (now.difference(_lastTickAt).inMilliseconds / 1000.0).clamp(0.004, 0.05);
+    _lastTickAt = now;
+    _parkClock += dt;
+
+    for (final pet in _pets.values) {
+      pet.step(dt, now);
+    }
+
+    for (final r in _ripples) {
+      r.progress += dt * 2.2;
+    }
+    _ripples.removeWhere((r) => r.progress >= 1.0);
+
+    setState(() {});
+  }
+
+  void _onTapPark(Offset localPos, Size mapSize) {
+    if (_chatFocusNode.hasFocus) {
+      _chatFocusNode.unfocus();
+    }
+    final nx = (localPos.dx / mapSize.width).clamp(0.07, 0.93);
+    final ny = (localPos.dy / mapSize.height).clamp(0.11, 0.91);
+
+    final me = _pets[widget.pet.id];
+    if (me == null) return;
+    me.setDestination(nx, ny);
+    _ripples.add(_TapDestinationRipple(x: nx, y: ny));
+    ref.read(audioServiceProvider).hapticSelection();
+
+    if (_connState == ParkConnectionState.connected) {
+      _socket?.sendMove(nx, ny);
+    }
+  }
+
+  void _sendChatMessage([String? preset]) {
+    final text = (preset ?? _chatController.text).trim();
+    if (text.isEmpty) return;
+    final clipped = text.length > 65 ? text.substring(0, 65) : text;
+
+    if (preset == null) {
+      _chatController.clear();
+    }
+
+    final me = _pets[widget.pet.id];
+    if (me != null) {
+      setState(() => me.showChat(clipped));
+    }
+    ref.read(audioServiceProvider).playTap();
+
+    if (_connState == ParkConnectionState.connected) {
+      _socket?.sendChat(clipped);
+    }
+  }
+
+  void _showPetInspectDialog(ParkPet target) {
+    ref.read(audioServiceProvider).hapticSelection();
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFDF8EE),
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: GarabuTheme.primaryBrown, width: 2.0),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.park_rounded, size: 18, color: Color(0xFF2E7D32)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      target.isMe ? 'Tu Garabu en el Parque' : 'Vecino del Parque',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: GarabuTheme.textSecondary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.close_rounded, color: GarabuTheme.textSecondary),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Container(
+                width: 148,
+                height: 148,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: GarabuTheme.warmSand, width: 1.5),
+                ),
+                child: target.isMe
+                    ? GarabuPetAvatar(
+                        pet: widget.pet,
+                        size: 126,
+                        emotion: PetEmotion.happy,
+                      )
+                    : (target.spriteBytes != null
+                        ? Image.memory(
+                            target.spriteBytes!,
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                          )
+                        : const Icon(Icons.pets_rounded, size: 64, color: GarabuTheme.primaryBrown)),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                target.name,
+                style: const TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w900,
+                  color: GarabuTheme.deepEspresso,
+                ),
+              ),
+              if (target.owners.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  'De ${target.owners}',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: GarabuTheme.textSecondary,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  _buildInspectChip(
+                    Icons.star_rounded,
+                    'Nivel ${target.level}',
+                    const Color(0xFFFFA000),
+                  ),
+                  const SizedBox(width: 8),
+                  _buildInspectChip(
+                    Icons.local_fire_department_rounded,
+                    '${target.streak} días',
+                    const Color(0xFFFF7043),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInspectChip(IconData icon, String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: GarabuTheme.warmSand),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: color),
+          const SizedBox(width: 4),
+          Text(
+            text,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: GarabuTheme.deepEspresso,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _tickTimer?.cancel();
+    _socket?.dispose();
+    _chatController.dispose();
+    _chatFocusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isParkInteractive =
+        _connState == ParkConnectionState.connected || _localPreviewMode;
+
+    // Ordenar mascotas por coordenada Y para profundidad vista cenital natural
+    final sortedPets = _pets.values.toList()..sort((a, b) => a.y.compareTo(b.y));
+
+    return Scaffold(
+      backgroundColor: GarabuTheme.background,
+      resizeToAvoidBottomInset: true,
+      body: SafeArea(
+        child: Stack(
+          children: [
+            // Capturador invisible del sprite aplanado (cuerpo + ojos + ropa) de 112x112
+            Positioned(
+              left: -300,
+              top: -300,
+              child: RepaintBoundary(
+                key: _spriteCaptureKey,
+                child: SizedBox(
+                  width: 112,
+                  height: 112,
+                  child: GarabuPetAvatar(
+                    pet: widget.pet,
+                    size: 112,
+                    emotion: PetEmotion.neutral,
+                  ),
+                ),
+              ),
+            ),
+
+            Column(
+              children: [
+                // 1. Barra superior minimalista del Parquecito
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Volver a casa',
+                        icon: const Icon(Icons.arrow_back_ios_new_rounded,
+                            size: 19, color: GarabuTheme.deepEspresso),
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          side: const BorderSide(color: GarabuTheme.warmSand),
+                        ),
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _localPreviewMode
+                                  ? 'Parquecito (Paseo solo)'
+                                  : 'Parquecito #$_roomNumber',
+                              style: const TextStyle(
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w900,
+                                color: GarabuTheme.deepEspresso,
+                              ),
+                            ),
+                            Text(
+                              isParkInteractive
+                                  ? 'Toca el pasto para caminar · Toca una mascota para verla'
+                                  : 'Preparando tu paseo...',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: GarabuTheme.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: _connState == ParkConnectionState.connected
+                              ? const Color(0xFFE8F5E9)
+                              : Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: _connState == ParkConnectionState.connected
+                                ? const Color(0xFF66BB6A)
+                                : GarabuTheme.warmSand,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: _connState == ParkConnectionState.connected
+                                    ? const Color(0xFF2E7D32)
+                                    : const Color(0xFFFFA000),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '${_pets.length}/$_maxPlayers',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.bold,
+                                color: GarabuTheme.deepEspresso,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // 2. Área del Parquecito Cenital (o pantalla amigable de despertar)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(26),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(26),
+                          border: Border.all(color: GarabuTheme.warmSand, width: 1.8),
+                        ),
+                        child: Stack(
+                          children: [
+                            // Mapa cenital estilo garabato dibujado a mano
+                            LayoutBuilder(
+                              builder: (context, constraints) {
+                                final mapSize = Size(constraints.maxWidth, constraints.maxHeight);
+                                return GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTapUp: isParkInteractive
+                                      ? (d) => _onTapPark(d.localPosition, mapSize)
+                                      : null,
+                                  child: Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      Positioned.fill(
+                                        child: CustomPaint(
+                                          painter: _DoodleParkMapPainter(
+                                            clock: _parkClock,
+                                            ripples: _ripples,
+                                          ),
+                                        ),
+                                      ),
+
+                                      // Mascotas caminando / saltando con globo tipo Club Penguin
+                                      if (isParkInteractive)
+                                        for (final p in sortedPets)
+                                          _buildParkPetWidget(p, mapSize),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+
+                            // Pantalla de espera amigable con temporizador si el servidor despierta
+                            if (!isParkInteractive) _buildWakeupOrOfflineOverlay(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
+                // 3. Barra de chat inferior estilo Club Penguin (adaptada a móvil)
+                if (isParkInteractive) _buildClubPenguinChatBar(),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildParkPetWidget(ParkPet pet, Size mapSize) {
+    final petSize = (min(mapSize.width, mapSize.height) * 0.19).clamp(56.0, 78.0);
+    final cx = pet.x * mapSize.width;
+    final cy = pet.y * mapSize.height;
+    final idleBob = pet.isMoving ? 0.0 : sin(_parkClock * 2.8 + pet.id.hashCode) * 1.6;
+
+    // Calcular posición del globo de chat arriba de la cabeza sin salirse de los bordes
+    final bubbleMaxWidth = min(176.0, mapSize.width * 0.48);
+    final bubbleLeft = (cx - bubbleMaxWidth / 2).clamp(8.0, mapSize.width - bubbleMaxWidth - 8.0);
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        // Globo de chat estilo Club Penguin ("arriba de la jupa")
+        if (pet.chatText != null && pet.chatText!.isNotEmpty)
+          Positioned(
+            left: bubbleLeft,
+            top: max(6.0, cy - petSize * 0.85 - 48.0 + pet.hopOffsetY),
+            width: bubbleMaxWidth,
+            child: IgnorePointer(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.96),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: pet.isMe ? GarabuTheme.primaryBrown : const Color(0xFF5D4037),
+                        width: 1.5,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.10),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Text(
+                      pet.chatText!,
+                      textAlign: TextAlign.center,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: GarabuTheme.deepEspresso,
+                        height: 1.2,
+                      ),
+                    ),
+                  ),
+                  CustomPaint(
+                    size: const Size(12, 6),
+                    painter: _SpeechPointerPainter(
+                      borderColor: pet.isMe ? GarabuTheme.primaryBrown : const Color(0xFF5D4037),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+        // Sombra en el pasto + Mascota saltarina + Etiqueta de nombre
+        Positioned(
+          left: cx - petSize / 2,
+          top: cy - petSize * 0.72,
+          width: petSize,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _showPetInspectDialog(pet),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: petSize,
+                  height: petSize,
+                  child: Stack(
+                    alignment: Alignment.bottomCenter,
+                    clipBehavior: Clip.none,
+                    children: [
+                      // Sombra ovalada suave en el pasto
+                      Positioned(
+                        bottom: 2,
+                        child: Transform.scale(
+                          scale: pet.shadowScale,
+                          child: Container(
+                            width: petSize * 0.62,
+                            height: petSize * 0.18,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF3E2F26).withValues(alpha: 0.20),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      // Cuerpo saltando e inclinándose alegremente
+                      Transform.translate(
+                        offset: Offset(0, pet.hopOffsetY + idleBob),
+                        child: Transform.rotate(
+                          angle: pet.hopTiltRad,
+                          child: Transform(
+                            alignment: Alignment.center,
+                            transform: Matrix4.diagonal3Values(
+                              pet.facingLeft ? -1.0 : 1.0,
+                              1.0,
+                              1.0,
+                            ),
+                            child: pet.isMe
+                                ? GarabuPetAvatar(
+                                    pet: widget.pet,
+                                    size: petSize * 0.94,
+                                    emotion: pet.isMoving ? PetEmotion.happy : PetEmotion.neutral,
+                                  )
+                                : (pet.spriteBytes != null
+                                    ? Image.memory(
+                                        pet.spriteBytes!,
+                                        width: petSize * 0.94,
+                                        height: petSize * 0.94,
+                                        fit: BoxFit.contain,
+                                        gaplessPlayback: true,
+                                      )
+                                    : Container(
+                                        width: petSize * 0.78,
+                                        height: petSize * 0.78,
+                                        decoration: BoxDecoration(
+                                          color: GarabuTheme.paperWhite,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: GarabuTheme.primaryBrown,
+                                            width: 2,
+                                          ),
+                                        ),
+                                        child: const Icon(
+                                          Icons.pets_rounded,
+                                          color: GarabuTheme.primaryBrown,
+                                        ),
+                                      )),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: pet.isMe
+                        ? GarabuTheme.primaryBrown.withValues(alpha: 0.92)
+                        : Colors.white.withValues(alpha: 0.9),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: pet.isMe ? GarabuTheme.primaryBrown : GarabuTheme.warmSand,
+                      width: 1.0,
+                    ),
+                  ),
+                  child: Text(
+                    pet.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                      color: pet.isMe ? Colors.white : GarabuTheme.deepEspresso,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildWakeupOrOfflineOverlay() {
+    final isWaking = _connState == ParkConnectionState.wakingServer;
+    final isOffline = _connState == ParkConnectionState.offline;
+    final bounceY = -sin(_parkClock * 6.5).abs() * 10.0;
+    final progress = isWaking ? (1.0 - (_wakeupSecondsLeft / 45.0)).clamp(0.05, 0.96) : null;
+
+    return Positioned.fill(
+      child: Container(
+        color: const Color(0xE8F8F4EC),
+        padding: const EdgeInsets.all(24),
+        child: Center(
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 330),
+            padding: const EdgeInsets.all(22),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(26),
+              border: Border.all(color: GarabuTheme.warmSand, width: 1.8),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.07),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Transform.translate(
+                  offset: Offset(0, isOffline ? 0 : bounceY),
+                  child: GarabuPetAvatar(
+                    pet: widget.pet,
+                    size: 92,
+                    emotion: isOffline ? PetEmotion.sad : PetEmotion.happy,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  isOffline
+                      ? 'El parquecito está descansando'
+                      : (isWaking
+                          ? buildParkWakeupMessage(_wakeupSecondsLeft)
+                          : 'Entrando al parquecito...'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w800,
+                    color: GarabuTheme.deepEspresso,
+                    height: 1.25,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (isWaking) ...[
+                  Text(
+                    _wakeupSecondsLeft > 0
+                        ? 'Tiempo aproximado: ${_wakeupSecondsLeft}s'
+                        : 'Casi listo...',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w900,
+                      color: GarabuTheme.primaryBrown,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: LinearProgressIndicator(
+                      value: progress,
+                      minHeight: 8,
+                      backgroundColor: GarabuTheme.warmSand.withValues(alpha: 0.4),
+                      valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF43A047)),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Eres la primera mascota en llegar hoy, estamos abriendo el parque para todos.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary, height: 1.35),
+                  ),
+                ] else if (!isOffline) ...[
+                  const SizedBox(height: 8),
+                  const SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      color: Color(0xFF43A047),
+                    ),
+                  ),
+                ] else ...[
+                  Text(
+                    _offlineHint ?? 'Revisa tu conexión e inténtalo de nuevo.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 12.5, color: GarabuTheme.textSecondary, height: 1.35),
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _startParkConnection,
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('Reintentar', style: TextStyle(fontWeight: FontWeight.bold)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: GarabuTheme.primaryBrown,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () => setState(() => _localPreviewMode = true),
+                      icon: const Icon(Icons.directions_walk_rounded, size: 18),
+                      label: const Text('Pasear solo mientras tanto', style: TextStyle(fontWeight: FontWeight.bold)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: GarabuTheme.deepEspresso,
+                        side: const BorderSide(color: GarabuTheme.warmSand),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildClubPenguinChatBar() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+      decoration: BoxDecoration(
+        color: GarabuTheme.background,
+        border: Border(top: BorderSide(color: GarabuTheme.warmSand.withValues(alpha: 0.7))),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Frases rápidas en 1 toque
+          SizedBox(
+            height: 30,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _quickPhrases.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              itemBuilder: (_, i) {
+                final phrase = _quickPhrases[i];
+                return InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => _sendChatMessage(phrase),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: GarabuTheme.warmSand),
+                    ),
+                    child: Text(
+                      phrase,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: GarabuTheme.deepEspresso,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 7),
+          // Caja de texto estilo Club Penguin
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _chatController,
+                  focusNode: _chatFocusNode,
+                  maxLength: 65,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _sendChatMessage(),
+                  style: const TextStyle(fontSize: 13.5, color: GarabuTheme.deepEspresso),
+                  decoration: InputDecoration(
+                    counterText: '',
+                    hintText: 'Di algo en el parque...',
+                    hintStyle: const TextStyle(fontSize: 13, color: GarabuTheme.textSecondary),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    filled: true,
+                    fillColor: Colors.white,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(20),
+                      borderSide: const BorderSide(color: GarabuTheme.warmSand),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(20),
+                      borderSide: const BorderSide(color: GarabuTheme.warmSand),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(20),
+                      borderSide: const BorderSide(color: GarabuTheme.primaryBrown, width: 1.5),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Material(
+                color: GarabuTheme.primaryBrown,
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () => _sendChatMessage(),
+                  child: const SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: Icon(Icons.send_rounded, color: Colors.white, size: 19),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TapDestinationRipple {
+  final double x;
+  final double y;
+  double progress = 0.0;
+
+  _TapDestinationRipple({required this.x, required this.y});
+}
+
+class _SpeechPointerPainter extends CustomPainter {
+  final Color borderColor;
+  const _SpeechPointerPainter({required this.borderColor});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fill = Paint()..color = Colors.white;
+    final stroke = Paint()
+      ..color = borderColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width / 2, size.height)
+      ..lineTo(size.width, 0);
+    canvas.drawPath(path, fill);
+    canvas.drawPath(path, stroke);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SpeechPointerPainter oldDelegate) => false;
+}
+
+/// Painter artesanal del Parquecito Comunal con vista cenital estilo cuaderno de garabatos.
+class _DoodleParkMapPainter extends CustomPainter {
+  final double clock;
+  final List<_TapDestinationRipple> ripples;
+
+  const _DoodleParkMapPainter({
+    required this.clock,
+    required this.ripples,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final center = Offset(w * 0.5, h * 0.46);
+
+    final ink = Paint()
+      ..color = const Color(0xFF4A3B31)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    // 1. Pradera pastel cálida estilo lápiz de color
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = const Color(0xFFE3EFD3),
+    );
+
+    // Cuadrícula sutil de cuaderno Garabu sobre el pasto
+    final gridPaint = Paint()
+      ..color = const Color(0xFF8CA67B).withValues(alpha: 0.14)
+      ..strokeWidth = 1.0;
+    const step = 28.0;
+    for (double x = 0; x < w; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, h), gridPaint);
+    }
+    for (double y = 0; y < h; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(w, y), gridPaint);
+    }
+
+    // 2. Caminitos de tierra dibujados a mano en cruz suave + glorieta central
+    final pathFill = Paint()
+      ..color = const Color(0xFFF3E6D0)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = min(w, h) * 0.14
+      ..strokeCap = StrokeCap.round;
+
+    final pathBorder = Paint()
+      ..color = const Color(0xFF8D7257).withValues(alpha: 0.55)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = min(w, h) * 0.14 + 3.2
+      ..strokeCap = StrokeCap.round;
+
+    final verticalWalk = Path()
+      ..moveTo(w * 0.50, -10)
+      ..quadraticBezierTo(w * 0.46, h * 0.25, center.dx, center.dy)
+      ..quadraticBezierTo(w * 0.54, h * 0.72, w * 0.50, h + 10);
+
+    final horizontalWalk = Path()
+      ..moveTo(-10, h * 0.48)
+      ..quadraticBezierTo(w * 0.25, h * 0.43, center.dx, center.dy)
+      ..quadraticBezierTo(w * 0.76, h * 0.50, w + 10, h * 0.45);
+
+    canvas.drawPath(verticalWalk, pathBorder);
+    canvas.drawPath(horizontalWalk, pathBorder);
+    canvas.drawPath(verticalWalk, pathFill);
+    canvas.drawPath(horizontalWalk, pathFill);
+
+    // Glorieta central
+    final plazaR = min(w, h) * 0.17;
+    canvas.drawCircle(center, plazaR + 1.5, Paint()..color = const Color(0xFF8D7257).withValues(alpha: 0.45));
+    canvas.drawCircle(center, plazaR, Paint()..color = const Color(0xFFF5E9D6));
+
+    // 3. Mantita de picnic a cuadros (esquina inferior izquierda)
+    _drawPicnicBlanket(canvas, Offset(w * 0.20, h * 0.76), min(w, h) * 0.16, ink);
+
+    // 4. Bancas de madera dibujadas (arriba-derecha y abajo-derecha)
+    _drawWoodenBench(canvas, Offset(w * 0.79, h * 0.24), min(w, h) * 0.13, ink);
+    _drawWoodenBench(canvas, Offset(w * 0.79, h * 0.77), min(w, h) * 0.13, ink);
+
+    // 5. Fuente central con ondas de agua animadas
+    _drawAnimatedFountain(canvas, center, min(w, h) * 0.088, ink);
+
+    // 6. Árboles garabateados en las esquinas y bordes (vista cenital)
+    final treeR = min(w, h) * 0.085;
+    _drawDoodleTree(canvas, Offset(w * 0.11, h * 0.13), treeR * 1.15, const Color(0xFFA9D18E), ink);
+    _drawDoodleTree(canvas, Offset(w * 0.22, h * 0.08), treeR * 0.85, const Color(0xFF93C47D), ink);
+    _drawDoodleTree(canvas, Offset(w * 0.89, h * 0.10), treeR * 1.10, const Color(0xFFA9D18E), ink);
+    _drawDoodleTree(canvas, Offset(w * 0.09, h * 0.56), treeR * 0.85, const Color(0xFFB6D7A8), ink);
+    _drawDoodleTree(canvas, Offset(w * 0.91, h * 0.62), treeR * 0.92, const Color(0xFF93C47D), ink);
+    _drawDoodleTree(canvas, Offset(w * 0.12, h * 0.92), treeR * 0.90, const Color(0xFFA9D18E), ink);
+    _drawDoodleTree(canvas, Offset(w * 0.88, h * 0.92), treeR * 0.95, const Color(0xFFB6D7A8), ink);
+
+    // 7. Florecitas y mechones de pasto dibujados
+    const flowerSpots = [
+      (0.28, 0.28, Color(0xFFFFD54F)),
+      (0.72, 0.34, Color(0xFFF48FB1)),
+      (0.24, 0.60, Color(0xFFFFFFFF)),
+      (0.68, 0.64, Color(0xFFFFD54F)),
+      (0.36, 0.84, Color(0xFFF48FB1)),
+      (0.65, 0.18, Color(0xFFFFFFFF)),
+    ];
+    for (final f in flowerSpots) {
+      _drawTinyFlower(canvas, Offset(w * f.$1, h * f.$2), f.$3, ink);
+    }
+
+    // 8. Ondas donde el usuario tocó para caminar
+    for (final r in ripples) {
+      final alpha = (1.0 - r.progress).clamp(0.0, 1.0);
+      final radius = 8.0 + r.progress * 26.0;
+      canvas.drawCircle(
+        Offset(r.x * w, r.y * h),
+        radius,
+        Paint()
+          ..color = GarabuTheme.primaryBrown.withValues(alpha: alpha * 0.65)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0,
+      );
+    }
+  }
+
+  void _drawAnimatedFountain(Canvas canvas, Offset c, double r, Paint ink) {
+    // Borde de piedra
+    canvas.drawCircle(c, r, Paint()..color = const Color(0xFFE6DDD0));
+    canvas.drawCircle(c, r, ink);
+    // Agua azul pastel
+    canvas.drawCircle(c, r * 0.78, Paint()..color = const Color(0xFF9AD9F5));
+    canvas.drawCircle(c, r * 0.78, ink..strokeWidth = 1.3);
+
+    // Ondas animadas suaves
+    final wave1 = ((clock * 0.75) % 1.0);
+    final wave2 = ((clock * 0.75 + 0.5) % 1.0);
+    for (final wp in [wave1, wave2]) {
+      canvas.drawCircle(
+        c,
+        r * (0.22 + wp * 0.50),
+        Paint()
+          ..color = Colors.white.withValues(alpha: (1.0 - wp) * 0.75)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6,
+      );
+    }
+    // Centro de piedra de la fuente
+    canvas.drawCircle(c, r * 0.22, Paint()..color = const Color(0xFFD7CCC8));
+    canvas.drawCircle(c, r * 0.22, ink..strokeWidth = 1.4);
+  }
+
+  void _drawWoodenBench(Canvas canvas, Offset c, double width, Paint ink) {
+    final rect = Rect.fromCenter(center: c, width: width, height: width * 0.42);
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(6));
+    canvas.drawRRect(rrect.shift(const Offset(2, 3)), Paint()..color = Colors.black.withValues(alpha: 0.1));
+    canvas.drawRRect(rrect, Paint()..color = const Color(0xFFD2A679));
+    canvas.drawRRect(rrect, ink..strokeWidth = 1.5);
+    canvas.drawLine(
+      Offset(rect.left + 4, c.dy),
+      Offset(rect.right - 4, c.dy),
+      ink..strokeWidth = 1.1,
+    );
+  }
+
+  void _drawPicnicBlanket(Canvas canvas, Offset c, double s, Paint ink) {
+    final rect = Rect.fromCenter(center: c, width: s, height: s * 0.82);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(6)),
+      Paint()..color = const Color(0xFFFFF8E1),
+    );
+    final stripePaint = Paint()..color = const Color(0xFFEF9A9A).withValues(alpha: 0.55);
+    for (int i = 0; i < 3; i++) {
+      final rx = rect.left + (rect.width / 3) * i;
+      canvas.drawRect(Rect.fromLTWH(rx, rect.top, rect.width / 6, rect.height), stripePaint);
+    }
+    for (int j = 0; j < 2; j++) {
+      final ry = rect.top + (rect.height / 2) * j;
+      canvas.drawRect(Rect.fromLTWH(rect.left, ry, rect.width, rect.height / 4), stripePaint);
+    }
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(6)),
+      ink..strokeWidth = 1.5,
+    );
+  }
+
+  void _drawDoodleTree(Canvas canvas, Offset c, double r, Color leafColor, Paint ink) {
+    // Sombra suave
+    canvas.drawCircle(
+      c + Offset(r * 0.15, r * 0.18),
+      r * 0.95,
+      Paint()..color = const Color(0xFF3E2F26).withValues(alpha: 0.11),
+    );
+    // Copa estilo nube garabateada
+    final puffs = [
+      c + Offset(-r * 0.38, -r * 0.12),
+      c + Offset(r * 0.36, -r * 0.16),
+      c + Offset(-r * 0.22, r * 0.32),
+      c + Offset(r * 0.28, r * 0.28),
+      c,
+    ];
+    final fill = Paint()..color = leafColor;
+    for (final p in puffs) {
+      canvas.drawCircle(p, r * 0.58, fill);
+    }
+    canvas.drawCircle(c, r * 0.92, ink..strokeWidth = 1.6);
+    // Garabato espiral suave en el centro de la copa
+    final swirl = Path()
+      ..moveTo(c.dx - r * 0.25, c.dy)
+      ..quadraticBezierTo(c.dx, c.dy - r * 0.28, c.dx + r * 0.25, c.dy + r * 0.05);
+    canvas.drawPath(swirl, ink..strokeWidth = 1.2);
+  }
+
+  void _drawTinyFlower(Canvas canvas, Offset c, Color petalColor, Paint ink) {
+    final petal = Paint()..color = petalColor;
+    for (int i = 0; i < 4; i++) {
+      final angle = i * (pi / 2);
+      canvas.drawCircle(c + Offset(cos(angle) * 3.8, sin(angle) * 3.8), 3.0, petal);
+    }
+    canvas.drawCircle(c, 2.2, Paint()..color = const Color(0xFFFFA000));
+  }
+
+  @override
+  bool shouldRepaint(covariant _DoodleParkMapPainter oldDelegate) => true;
+}
