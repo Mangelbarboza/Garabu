@@ -68,6 +68,8 @@ class LobbyRepository {
         streak: 1,
         lastInteraction: now,
         status: 'waiting_partner',
+        originMode: 'couple',
+        creatorUserId: user1Id,
         createdAt: now,
       );
       await docRef.set(couple.toMap());
@@ -82,11 +84,125 @@ class LobbyRepository {
         streak: 1,
         lastInteraction: now,
         status: 'waiting_partner',
+        originMode: 'couple',
+        creatorUserId: user1Id,
         createdAt: now,
       );
       _mockCouples[coupleId] = couple;
       _mockControllers.putIfAbsent(coupleId, () => StreamController.broadcast()).add(couple);
       return couple;
+    }
+  }
+
+  /// Crea una sala en Modo Solitario (mascota personal) lista para dibujar cuerpo y prenda sin esperar pareja.
+  Future<CoupleModel> createSoloProfile({
+    required String user1Id,
+    required String user1Name,
+  }) async {
+    final code = _generate6DigitCode();
+    final now = DateTime.now();
+
+    if (_firestore != null) {
+      final docRef = _firestore!.collection('couples').doc();
+      final couple = CoupleModel(
+        id: docRef.id,
+        user1Id: user1Id,
+        user1Name: user1Name,
+        inviteCode: code,
+        streak: 1,
+        lastInteraction: now,
+        status: 'drawing_body',
+        originMode: 'solo',
+        creatorUserId: user1Id,
+        createdAt: now,
+      );
+      await docRef.set(couple.toMap());
+      return couple;
+    } else {
+      final coupleId = 'solo_${DateTime.now().millisecondsSinceEpoch}';
+      final couple = CoupleModel(
+        id: coupleId,
+        user1Id: user1Id,
+        user1Name: user1Name,
+        inviteCode: code,
+        streak: 1,
+        lastInteraction: now,
+        status: 'drawing_body',
+        originMode: 'solo',
+        creatorUserId: user1Id,
+        createdAt: now,
+      );
+      _mockCouples[coupleId] = couple;
+      _mockControllers.putIfAbsent(coupleId, () => StreamController.broadcast()).add(couple);
+      return couple;
+    }
+  }
+
+  /// Genera o renueva el código permanente de 6 dígitos para que una persona soltera enlace a su pareja.
+  Future<String> generatePartnerLinkCode(String coupleId) async {
+    final code = _generate6DigitCode();
+    final now = DateTime.now();
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set({
+        'inviteCode': code,
+        'lastInteraction': now.toIso8601String(),
+      }, SetOptions(merge: true));
+    } else if (_mockCouples.containsKey(coupleId)) {
+      final updated = _mockCouples[coupleId]!.copyWith(
+        inviteCode: code,
+        lastInteraction: now,
+      );
+      _mockCouples[coupleId] = updated;
+      _mockControllers[coupleId]?.add(updated);
+    }
+    return code;
+  }
+
+  /// Genera un Pase de Visita temporal de 24 horas (código de 6 dígitos que expira automáticamente).
+  Future<({String code, DateTime expiresAt})> createGuestVisitPass(String coupleId) async {
+    final code = _generate6DigitCode();
+    final now = DateTime.now();
+    final expiresAt = now.add(const Duration(hours: 24));
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set({
+        'guestVisitCode': code,
+        'guestVisitUserId': null,
+        'guestVisitUserName': null,
+        'guestVisitExpiresAt': expiresAt.toIso8601String(),
+        'lastInteraction': now.toIso8601String(),
+      }, SetOptions(merge: true));
+    } else if (_mockCouples.containsKey(coupleId)) {
+      final updated = _mockCouples[coupleId]!.copyWith(
+        guestVisitCode: code,
+        guestVisitUserId: null,
+        guestVisitUserName: null,
+        guestVisitExpiresAt: expiresAt,
+        lastInteraction: now,
+      );
+      _mockCouples[coupleId] = updated;
+      _mockControllers[coupleId]?.add(updated);
+    }
+    return (code: code, expiresAt: expiresAt);
+  }
+
+  /// Revoca o finaliza una visita temporal de 24 horas.
+  Future<void> revokeGuestVisit(String coupleId) async {
+    final now = DateTime.now();
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set({
+        'guestVisitCode': null,
+        'guestVisitUserId': null,
+        'guestVisitUserName': null,
+        'guestVisitExpiresAt': null,
+        'lastInteraction': now.toIso8601String(),
+      }, SetOptions(merge: true));
+    } else if (_mockCouples.containsKey(coupleId)) {
+      final updated = _mockCouples[coupleId]!.copyWith(
+        clearGuestVisit: true,
+        lastInteraction: now,
+      );
+      _mockCouples[coupleId] = updated;
+      _mockControllers[coupleId]?.add(updated);
     }
   }
 
@@ -96,49 +212,111 @@ class LobbyRepository {
     required String user2Name,
   }) async {
     final cleanCode = code.trim().toUpperCase();
+    final now = DateTime.now();
 
     if (_firestore != null) {
-      final query = await _firestore!
+      // 1) Intentar código permanente (sala en espera O mascota soltera sin user2Id)
+      final permQuery = await _firestore!
           .collection('couples')
           .where('inviteCode', isEqualTo: cleanCode)
-          .where('status', isEqualTo: 'waiting_partner')
+          .where('user2Id', isNull: true)
           .limit(1)
           .get();
 
-      if (query.docs.isEmpty) {
-        throw Exception('Código no encontrado o la pareja ya fue vinculada.');
+      if (permQuery.docs.isNotEmpty) {
+        final doc = permQuery.docs.first;
+        final existing = CoupleModel.fromMap(doc.data(), doc.id);
+        if (existing.user1Id == user2Id) {
+          throw Exception('No puedes usar tu propio código.');
+        }
+        final nextStatus =
+            existing.status == 'waiting_partner' ? 'drawing_body' : existing.status;
+        final couple = existing.copyWith(
+          user2Id: user2Id,
+          user2Name: user2Name,
+          status: nextStatus,
+          clearGuestVisit: true,
+          lastInteraction: now,
+        );
+        await doc.reference.set({
+          'user2Id': user2Id,
+          'user2Name': user2Name,
+          'status': nextStatus,
+          'guestVisitCode': null,
+          'guestVisitUserId': null,
+          'guestVisitUserName': null,
+          'guestVisitExpiresAt': null,
+          'lastInteraction': now.toIso8601String(),
+        }, SetOptions(merge: true));
+        return couple;
       }
 
-      final doc = query.docs.first;
-      final couple = CoupleModel.fromMap(doc.data(), doc.id).copyWith(
-        user2Id: user2Id,
-        user2Name: user2Name,
-        status: 'drawing_body', // Una vez unidos, Usuario 1 dibuja el cuerpo
-      );
+      // 2) Intentar código de Pase de Visita temporal de 24 horas
+      final guestQuery = await _firestore!
+          .collection('couples')
+          .where('guestVisitCode', isEqualTo: cleanCode)
+          .limit(1)
+          .get();
 
-      await doc.reference.set(couple.toMap(), SetOptions(merge: true));
-      return couple;
+      if (guestQuery.docs.isNotEmpty) {
+        final doc = guestQuery.docs.first;
+        final existing = CoupleModel.fromMap(doc.data(), doc.id);
+        if (existing.user1Id == user2Id || existing.user2Id == user2Id) {
+          throw Exception('Ya eres parte de esta mascota.');
+        }
+        if (!existing.hasValidGuestPassCode(now)) {
+          throw Exception('Este pase de visita de 24 h ya expiró.');
+        }
+        final updated = existing.copyWith(
+          guestVisitUserId: user2Id,
+          guestVisitUserName: user2Name,
+          lastInteraction: now,
+        );
+        await doc.reference.set({
+          'guestVisitUserId': user2Id,
+          'guestVisitUserName': user2Name,
+          'lastInteraction': now.toIso8601String(),
+        }, SetOptions(merge: true));
+        return updated;
+      }
+
+      throw Exception('Código no encontrado, expirado o ya fue utilizado.');
     } else {
-      CoupleModel? found;
+      // Modo local / pruebas
       for (final c in _mockCouples.values) {
-        if (c.inviteCode == cleanCode && c.status == 'waiting_partner') {
-          found = c;
-          break;
+        if (c.inviteCode == cleanCode && c.isSoloMode) {
+          if (c.user1Id == user2Id) {
+            throw Exception('No puedes usar tu propio código.');
+          }
+          final nextStatus = c.status == 'waiting_partner' ? 'drawing_body' : c.status;
+          final updated = c.copyWith(
+            user2Id: user2Id,
+            user2Name: user2Name,
+            status: nextStatus,
+            clearGuestVisit: true,
+            lastInteraction: now,
+          );
+          _mockCouples[c.id] = updated;
+          _mockControllers[c.id]?.add(updated);
+          return updated;
         }
       }
-
-      if (found == null) {
-        throw Exception('Código no encontrado o la pareja ya fue vinculada.');
+      for (final c in _mockCouples.values) {
+        if (c.guestVisitCode == cleanCode && c.hasValidGuestPassCode(now)) {
+          if (c.user1Id == user2Id || c.user2Id == user2Id) {
+            throw Exception('Ya eres parte de esta mascota.');
+          }
+          final updated = c.copyWith(
+            guestVisitUserId: user2Id,
+            guestVisitUserName: user2Name,
+            lastInteraction: now,
+          );
+          _mockCouples[c.id] = updated;
+          _mockControllers[c.id]?.add(updated);
+          return updated;
+        }
       }
-
-      final updated = found.copyWith(
-        user2Id: user2Id,
-        user2Name: user2Name,
-        status: 'drawing_body',
-      );
-      _mockCouples[found.id] = updated;
-      _mockControllers[found.id]?.add(updated);
-      return updated;
+      throw Exception('Código no encontrado, expirado o ya fue utilizado.');
     }
   }
 
@@ -334,17 +512,24 @@ class LobbyRepository {
     if (current == null) return;
 
     final isUser1 = userId == current.user1Id;
+    final isUser2 = userId == current.user2Id;
+    if (!isUser1 && !isUser2) {
+      // Un invitado temporal de 24h puede interactuar con la mascota sin alterar la racha/cuidado de los titulares
+      return;
+    }
     final alreadyDone = isUser1
         ? (current.user1LastInteractionDate == todayStr)
         : (current.user2LastInteractionDate == todayStr);
 
     final newUser1Date = isUser1 ? todayStr : current.user1LastInteractionDate;
-    final newUser2Date = !isUser1 ? todayStr : current.user2LastInteractionDate;
-    final bothDone = (newUser1Date == todayStr) && (newUser2Date == todayStr);
+    final newUser2Date = isUser2 ? todayStr : current.user2LastInteractionDate;
+    final bothDone = current.isSoloMode
+        ? (newUser1Date == todayStr)
+        : ((newUser1Date == todayStr) && (newUser2Date == todayStr));
     final streakAlreadyRecordedForToday = (current.lastStreakDate == todayStr);
 
-    // Evitar escrituras redundantes si este usuario ya tiene su corazón encendido hoy
-    // y la racha ya fue consolidada o el otro aún no ha interactuado
+    // Sumar +1 punto de cuidado en esta misma escritura cuando aún no se consolida hoy
+    // (0 escrituras extra en Firestore: aprovechamos el registro diario + los récords/juegos).
     if (alreadyDone && (!bothDone || streakAlreadyRecordedForToday)) {
       return;
     }
@@ -381,12 +566,17 @@ class LobbyRepository {
       }
     }
 
+    final nextU1Care = current.user1CareScore + (isUser1 && !alreadyDone ? 1 : 0);
+    final nextU2Care = current.user2CareScore + (isUser2 && !alreadyDone ? 1 : 0);
+
     final updates = <String, dynamic>{
       isUser1 ? 'user1LastInteractionDate' : 'user2LastInteractionDate': todayStr,
       'lastInteraction': now.toIso8601String(),
       'streak': newStreak,
       'lastStreakDate': newStreakDate,
       'isStreakFrozen': isFrozen,
+      'user1CareScore': nextU1Care,
+      'user2CareScore': nextU2Care,
     };
 
     if (_firestore != null) {
@@ -400,6 +590,8 @@ class LobbyRepository {
           streak: newStreak,
           lastStreakDate: newStreakDate,
           isStreakFrozen: isFrozen,
+          user1CareScore: nextU1Care,
+          user2CareScore: nextU2Care,
         );
         _mockCouples[coupleId] = updated;
         _mockControllers[coupleId]?.add(updated);
@@ -439,17 +631,25 @@ class LobbyRepository {
 
     final newRecords = Map<String, int>.from(current.gameRecords);
     newRecords[recordKey] = score;
+    final isUser1 = userId == current.user1Id;
+    final isUser2 = userId == current.user2Id;
+    final nextU1Care = current.user1CareScore + (isUser1 ? 1 : 0);
+    final nextU2Care = current.user2CareScore + (isUser2 ? 1 : 0);
 
     final now = DateTime.now();
     if (_firestore != null) {
       await _firestore!.collection('couples').doc(coupleId).set({
         'gameRecords': newRecords,
+        'user1CareScore': nextU1Care,
+        'user2CareScore': nextU2Care,
         'lastInteraction': now.toIso8601String(),
       }, SetOptions(merge: true));
     } else {
       if (_mockCouples.containsKey(coupleId)) {
         final updated = current.copyWith(
           gameRecords: newRecords,
+          user1CareScore: nextU1Care,
+          user2CareScore: nextU2Care,
           lastInteraction: now,
         );
         _mockCouples[coupleId] = updated;
@@ -561,16 +761,20 @@ class LobbyRepository {
 
   /// Señalización mínima WebRTC P2P (solo 1 escritura de oferta + 1 de respuesta;
   /// durante la partida en vivo se consumen 0 lecturas/escrituras de Firestore).
+  ///
+  /// Usa `SetOptions(mergeFields: ...)` en vez de `merge: true` para REEMPLAZAR
+  /// por completo el mapa `activeP2PGame` y nunca arrastrar un `answerSdp` viejo
+  /// de una partida anterior dentro de una oferta nueva.
   Future<void> updateActiveP2PGame({
     required String coupleId,
     required Map<String, dynamic>? p2pData,
   }) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
     if (_firestore != null) {
       await _firestore!.collection('couples').doc(coupleId).set({
         'activeP2PGame': p2pData,
         'lastInteraction': now.toIso8601String(),
-      }, SetOptions(merge: true));
+      }, SetOptions(mergeFields: ['activeP2PGame', 'lastInteraction']));
     } else {
       if (_mockCouples.containsKey(coupleId)) {
         final updated = _mockCouples[coupleId]!.copyWith(
@@ -581,5 +785,231 @@ class LobbyRepository {
         _mockControllers[coupleId]?.add(updated);
       }
     }
+  }
+
+  // =========================================================================
+  // SISTEMA DE CUSTODIA Y SEPARACIÓN (MASCOTA ÚNICA, SIN CLONES)
+  // =========================================================================
+
+  /// Limpia las cartas antiguas del buzón al separarse para iniciar una etapa limpia.
+  Future<void> _clearCoupleLetters(String coupleId) async {
+    if (_firestore == null) return;
+    try {
+      final snap = await _firestore!
+          .collection('couples')
+          .doc(coupleId)
+          .collection('letters')
+          .get();
+      if (snap.docs.isEmpty) return;
+      final batch = _firestore!.batch();
+      for (final doc in snap.docs) {
+        batch.delete(doc.reference);
+      }
+      await batch.commit();
+    } catch (_) {}
+  }
+
+  /// Para mascotas creadas en modo solitario: el creador conserva siempre la mascota
+  /// y la pareja invitada vuelve limpia al Lobby (sin copia ni clon).
+  Future<void> unlinkSoloOriginPartner(String coupleId) async {
+    final current = await getCouple(coupleId);
+    if (current == null) return;
+    final now = DateTime.now();
+    final freshCode = _generate6DigitCode();
+
+    await _clearCoupleLetters(coupleId);
+
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set({
+        'user2Id': null,
+        'user2Name': null,
+        'user2LastInteractionDate': null,
+        'user2LastSeen': null,
+        'user2CareScore': 0,
+        'activeCustodyRequest': null,
+        'activeP2PGame': null,
+        'activeTrivia': null,
+        'activePinturillo': null,
+        'activeTicTacToe': null,
+        'inviteCode': freshCode,
+        'lastInteraction': now.toIso8601String(),
+      }, SetOptions(merge: true));
+    } else if (_mockCouples.containsKey(coupleId)) {
+      final updated = current.copyWith(
+        clearUser2: true,
+        clearCustodyRequest: true,
+        user2CareScore: 0,
+        inviteCode: freshCode,
+        lastInteraction: now,
+      );
+      _mockCouples[coupleId] = updated;
+      _mockControllers[coupleId]?.add(updated);
+    }
+  }
+
+  /// Abre una solicitud formal de custodia congelando los puntajes de cuidado actuales.
+  Future<void> requestCustody({
+    required String coupleId,
+    required String requesterId,
+    required String requesterName,
+  }) async {
+    final current = await getCouple(coupleId);
+    if (current == null || current.isSoloMode) return;
+    final now = DateTime.now().toUtc();
+    final requestMap = <String, dynamic>{
+      'requesterId': requesterId,
+      'requesterName': requesterName,
+      'status': 'pending',
+      'requestedAt': now.toIso8601String(),
+      'autoApproveAt': now.add(const Duration(hours: 72)).toIso8601String(),
+      'disputeEndsAt': null,
+      'frozenUser1Score': current.user1CareScore,
+      'frozenUser2Score': current.user2CareScore,
+    };
+
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set({
+        'activeCustodyRequest': requestMap,
+        'lastInteraction': now.toIso8601String(),
+      }, SetOptions(mergeFields: ['activeCustodyRequest', 'lastInteraction']));
+    } else if (_mockCouples.containsKey(coupleId)) {
+      final updated = current.copyWith(
+        activeCustodyRequest: requestMap,
+        lastInteraction: now,
+      );
+      _mockCouples[coupleId] = updated;
+      _mockControllers[coupleId]?.add(updated);
+    }
+  }
+
+  /// Cancela una solicitud pendiente (solo el solicitante puede retirarla antes de resolverse).
+  Future<void> cancelCustodyRequest(String coupleId) async {
+    final current = await getCouple(coupleId);
+    if (current == null) return;
+    final now = DateTime.now().toUtc();
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set({
+        'activeCustodyRequest': null,
+        'lastInteraction': now.toIso8601String(),
+      }, SetOptions(mergeFields: ['activeCustodyRequest', 'lastInteraction']));
+    } else if (_mockCouples.containsKey(coupleId)) {
+      final updated = current.copyWith(
+        clearCustodyRequest: true,
+        lastInteraction: now,
+      );
+      _mockCouples[coupleId] = updated;
+      _mockControllers[coupleId]?.add(updated);
+    }
+  }
+
+  /// Rechaza la solicitud ("Yo también quiero a Garabu") y abre ventana de 48h de acuerdo / decisión automática.
+  Future<void> rejectCustodyRequest({
+    required String coupleId,
+    required String rejecterId,
+  }) async {
+    final current = await getCouple(coupleId);
+    if (current == null || current.activeCustodyRequest == null) return;
+    final now = DateTime.now().toUtc();
+    final updatedReq = Map<String, dynamic>.from(current.activeCustodyRequest!);
+    updatedReq['status'] = 'disputed';
+    updatedReq['rejectedBy'] = rejecterId;
+    updatedReq['rejectedAt'] = now.toIso8601String();
+    updatedReq['disputeEndsAt'] = now.add(const Duration(hours: 48)).toIso8601String();
+
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set({
+        'activeCustodyRequest': updatedReq,
+        'lastInteraction': now.toIso8601String(),
+      }, SetOptions(mergeFields: ['activeCustodyRequest', 'lastInteraction']));
+    } else if (_mockCouples.containsKey(coupleId)) {
+      final updated = current.copyWith(
+        activeCustodyRequest: updatedReq,
+        lastInteraction: now,
+      );
+      _mockCouples[coupleId] = updated;
+      _mockControllers[coupleId]?.add(updated);
+    }
+  }
+
+  /// Transfiere la custodia exclusiva al ganador (pasa a modo solo como creador único, sin clones).
+  Future<String?> transferCustodyToWinner({
+    required String coupleId,
+    required String winnerUserId,
+  }) async {
+    final current = await getCouple(coupleId);
+    if (current == null) return null;
+    final now = DateTime.now().toUtc();
+
+    final winnerIsUser1 = winnerUserId == current.user1Id;
+    final winnerName = winnerIsUser1
+        ? current.user1Name
+        : (current.user2Name ?? 'Dueño');
+    final winnerCareScore = winnerIsUser1 ? current.user1CareScore : current.user2CareScore;
+    final winnerLastInt = winnerIsUser1
+        ? current.user1LastInteractionDate
+        : current.user2LastInteractionDate;
+    final freshCode = _generate6DigitCode();
+
+    await _clearCoupleLetters(coupleId);
+
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set({
+        'user1Id': winnerUserId,
+        'user1Name': winnerName,
+        'user2Id': null,
+        'user2Name': null,
+        'originMode': 'solo',
+        'creatorUserId': winnerUserId,
+        'user1CareScore': winnerCareScore,
+        'user2CareScore': 0,
+        'user1LastInteractionDate': winnerLastInt,
+        'user2LastInteractionDate': null,
+        'user2LastSeen': null,
+        'activeCustodyRequest': null,
+        'guestVisitCode': null,
+        'guestVisitUserId': null,
+        'guestVisitUserName': null,
+        'guestVisitExpiresAt': null,
+        'activeP2PGame': null,
+        'activeTrivia': null,
+        'activePinturillo': null,
+        'activeTicTacToe': null,
+        'inviteCode': freshCode,
+        'lastInteraction': now.toIso8601String(),
+      }, SetOptions(merge: true));
+    } else if (_mockCouples.containsKey(coupleId)) {
+      final updated = current.copyWith(
+        user1Id: winnerUserId,
+        user1Name: winnerName,
+        clearUser2: true,
+        originMode: 'solo',
+        creatorUserId: winnerUserId,
+        user1CareScore: winnerCareScore,
+        user2CareScore: 0,
+        user1LastInteractionDate: winnerLastInt,
+        clearCustodyRequest: true,
+        clearGuestVisit: true,
+        inviteCode: freshCode,
+        lastInteraction: now,
+      );
+      _mockCouples[coupleId] = updated;
+      _mockControllers[coupleId]?.add(updated);
+    }
+    return winnerUserId;
+  }
+
+  /// Resuelve automáticamente la custodia (por vencimiento o decisión inmediata) según el historial de cuidado.
+  Future<String?> resolveCustodyAutomatically(String coupleId) async {
+    final current = await getCouple(coupleId);
+    if (current == null || current.activeCustodyRequest == null) return null;
+    final req = current.activeCustodyRequest!;
+    final String winnerId;
+    if (req['status'] == 'pending' && current.isCustodyDeadlineExpired()) {
+      // Si pasaron 72h sin respuesta, se aprueba automáticamente al solicitante
+      winnerId = (req['requesterId'] as String?) ?? CoupleModel.resolveCustodyWinnerId(current);
+    } else {
+      winnerId = CoupleModel.resolveCustodyWinnerId(current);
+    }
+    return transferCustodyToWinner(coupleId: coupleId, winnerUserId: winnerId);
   }
 }

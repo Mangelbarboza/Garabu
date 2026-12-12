@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/theme/garabu_theme.dart';
 import '../../../core/widgets/privacy_screen.dart';
 import '../../auth/data/auth_repository.dart';
+import '../../lobby/data/lobby_repository.dart';
 import '../../lobby/domain/couple_model.dart';
+import '../../lobby/presentation/lobby_screen.dart';
 import '../../pet/domain/pet_model.dart';
 import '../data/audio_settings_provider.dart';
 import '../data/notification_settings_provider.dart';
@@ -39,6 +42,9 @@ class SettingsBottomSheet extends ConsumerWidget {
     final notifSettings = ref.watch(notificationSettingsProvider);
     final notifNotifier = ref.read(notificationSettingsProvider.notifier);
     final currentUser = ref.watch(currentUserProvider);
+    final liveCouple = couple != null
+        ? (ref.watch(currentCoupleProvider(couple!.id)).value ?? couple!)
+        : null;
 
     void resyncVitalNotifications(NotificationSettings updated) {
       if (pet != null) {
@@ -49,10 +55,13 @@ class SettingsBottomSheet extends ConsumerWidget {
       }
     }
 
-    // Calcular el nombre de la pareja para el botón de custodia
-    final partnerName = _resolvePartnerName(currentUser?.id, couple);
+    final myUid = currentUser?.id;
+    final isGuest = liveCouple != null && liveCouple.isGuestVisitor(myUid);
 
     return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.88,
+      ),
       decoration: const BoxDecoration(
         color: GarabuTheme.background,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -68,7 +77,6 @@ class SettingsBottomSheet extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Tirador superior (Drag handle)
             Center(
               child: Container(
                 width: 44,
@@ -111,7 +119,7 @@ class SettingsBottomSheet extends ConsumerWidget {
                         ),
                       ),
                       Text(
-                        'Música, sonido, pareja y cuenta',
+                        'Música, sonido, pareja, custodia y cuenta',
                         style: TextStyle(
                           fontSize: 12,
                           color: GarabuTheme.textSecondary,
@@ -153,7 +161,6 @@ class SettingsBottomSheet extends ConsumerWidget {
               ),
               child: Column(
                 children: [
-                  // Control de Música
                   _buildVolumeRow(
                     label: 'Música de fondo',
                     icon: audioSettings.isMusicMuted || audioSettings.effectiveMusicVolume == 0
@@ -164,13 +171,10 @@ class SettingsBottomSheet extends ConsumerWidget {
                     onToggleMute: () => audioNotifier.toggleMusicMute(),
                     onChanged: (val) => audioNotifier.setMusicVolume(val),
                   ),
-
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 8),
                     child: Divider(color: GarabuTheme.warmSand, height: 1),
                   ),
-
-                  // Control de Efectos de Sonido
                   _buildVolumeRow(
                     label: 'Efectos de sonido',
                     icon: audioSettings.isSoundMuted || audioSettings.effectiveSoundVolume == 0
@@ -181,13 +185,10 @@ class SettingsBottomSheet extends ConsumerWidget {
                     onToggleMute: () => audioNotifier.toggleSoundMute(),
                     onChanged: (val) => audioNotifier.setSoundVolume(val),
                   ),
-
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 8),
                     child: Divider(color: GarabuTheme.warmSand, height: 1),
                   ),
-
-                  // Control de Vibración Sutil
                   _buildNotificationToggleRow(
                     icon: Icons.vibration_rounded,
                     label: 'Vibración sutil',
@@ -291,98 +292,26 @@ class SettingsBottomSheet extends ConsumerWidget {
             const SizedBox(height: 20),
 
             // ==========================================
-            // SECCIÓN 2: PAREJA & CUSTODIA
+            // SECCIÓN 2: GESTIÓN DE PAREJA, VISITAS 24H Y CUSTODIA
             // ==========================================
-            _buildSectionHeader(
-              icon: Icons.favorite_border_rounded,
-              title: 'Gestión de Pareja',
-            ),
-            const SizedBox(height: 8),
-
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: GarabuTheme.paperWhite,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: const Color(0xFFFFB74D),
-                  width: 1.5,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFFFF9800).withValues(alpha: 0.05),
-                    blurRadius: 8,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
+            if (liveCouple != null) ...[
+              _buildSectionHeader(
+                icon: Icons.favorite_border_rounded,
+                title: isGuest
+                    ? 'Visita Temporal'
+                    : (liveCouple.isSoloMode ? 'Vínculo y Visitas' : 'Gestión de Pareja y Custodia'),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFFF3E0),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Icon(
-                          Icons.handshake_rounded,
-                          color: Color(0xFFF57C00),
-                          size: 22,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Custodia de $partnerName',
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.bold,
-                                color: GarabuTheme.deepEspresso,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            const Text(
-                              'Gestión de acuerdos o tenencia en caso de separación.',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: GarabuTheme.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: () => _showCustodyDialog(context, partnerName),
-                      icon: const Icon(Icons.info_outline_rounded, size: 18),
-                      label: Text(
-                        'Custodia de $partnerName',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFFE65100),
-                        side: const BorderSide(color: Color(0xFFFFB74D), width: 1.5),
-                        backgroundColor: const Color(0xFFFFF8E1).withValues(alpha: 0.5),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
+              const SizedBox(height: 8),
+              if (isGuest)
+                _buildGuestVisitorCard(context, ref, liveCouple, myUid!)
+              else if (liveCouple.isSoloMode)
+                _buildSoloLinkAndVisitCards(context, ref, liveCouple)
+              else if (liveCouple.isSoloOrigin)
+                _buildSoloOriginLinkedCard(context, ref, liveCouple, myUid)
+              else
+                _buildCoupleCustodyCard(context, ref, liveCouple, myUid),
+              const SizedBox(height: 20),
+            ],
 
             // ==========================================
             // SECCIÓN 3: CUENTA Y SEGURIDAD
@@ -409,7 +338,6 @@ class SettingsBottomSheet extends ConsumerWidget {
                     icon: const Icon(Icons.privacy_tip_outlined),
                     label: const Text('Privacidad y eliminación de datos'),
                   ),
-                  // Botón Cerrar Sesión
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
@@ -427,27 +355,27 @@ class SettingsBottomSheet extends ConsumerWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 10),
-
-                  // Botón Eliminar Cuenta
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      onPressed: () => _showDeleteAccountConfirmDialog(context, ref),
-                      icon: const Icon(Icons.delete_forever_rounded, size: 19),
-                      label: const Text(
-                        'Eliminar Cuenta',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFD32F2F),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        padding: const EdgeInsets.symmetric(vertical: 13),
+                  if (!isGuest) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: () => _showDeleteAccountConfirmDialog(context, ref),
+                        icon: const Icon(Icons.delete_forever_rounded, size: 19),
+                        label: const Text(
+                          'Eliminar Cuenta',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFFD32F2F),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -455,6 +383,932 @@ class SettingsBottomSheet extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  // =========================================================================
+  // TARJETAS DE PAREJA, MODO SOLTERO, PASE DE VISITA 24H Y CUSTODIA
+  // =========================================================================
+
+  String _formatRemainingDuration(Duration? d) {
+    if (d == null || d <= Duration.zero) return 'expirado';
+    final hours = d.inHours;
+    final mins = d.inMinutes % 60;
+    if (hours > 0) return '${hours}h ${mins}m';
+    return '${mins}m';
+  }
+
+  Widget _buildGuestVisitorCard(
+    BuildContext context,
+    WidgetRef ref,
+    CoupleModel couple,
+    String myUid,
+  ) {
+    final petName = pet?.name ?? 'Garabu';
+    final remaining = _formatRemainingDuration(couple.guestVisitRemaining());
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: GarabuTheme.paperWhite,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFF81D4FA), width: 1.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE1F5FE),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.card_membership_rounded, color: Color(0xFF0288D1), size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Estás de visita con $petName',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: GarabuTheme.deepEspresso,
+                      ),
+                    ),
+                    Text(
+                      'Anfitrión: ${couple.user1Name} · Tiempo restante: $remaining',
+                      style: const TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'Puedes alimentar, acariciar, enviar cartas y jugar en vivo durante 24 horas. Al finalizar volverás automáticamente al inicio.',
+            style: TextStyle(fontSize: 12, color: GarabuTheme.textSecondary, height: 1.35),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () async {
+                final confirmed = await _confirmDoubleAction(
+                  context,
+                  title: 'Salir de la visita',
+                  message: '¿Deseas terminar tu visita con $petName ahora y volver al inicio?',
+                  confirmLabel: 'Salir de la visita',
+                );
+                if (!confirmed) return;
+                await ref.read(lobbyRepositoryProvider).revokeGuestVisit(couple.id);
+                await ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
+                if (context.mounted) {
+                  Navigator.of(context).pushAndRemoveUntil(
+                    MaterialPageRoute(builder: (_) => const LobbyScreen()),
+                    (_) => false,
+                  );
+                }
+              },
+              icon: const Icon(Icons.exit_to_app_rounded, size: 18),
+              label: const Text('Salir de la visita', style: TextStyle(fontWeight: FontWeight.bold)),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF0277BD),
+                side: const BorderSide(color: Color(0xFF81D4FA), width: 1.4),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                padding: const EdgeInsets.symmetric(vertical: 11),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSoloLinkAndVisitCards(
+    BuildContext context,
+    WidgetRef ref,
+    CoupleModel couple,
+  ) {
+    final petName = pet?.name ?? 'Garabu';
+    final hasGuest = couple.hasActiveGuestVisit();
+    final hasPassCode = couple.hasValidGuestPassCode();
+    final remaining = _formatRemainingDuration(couple.guestVisitRemaining());
+
+    return Column(
+      children: [
+        // 1. Enlazar pareja permanente
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: GarabuTheme.paperWhite,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: GarabuTheme.primaryBrown.withValues(alpha: 0.45), width: 1.4),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: GarabuTheme.primaryBrown.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.person_add_alt_1_rounded, color: GarabuTheme.primaryBrown, size: 22),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Enlazar una pareja',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: GarabuTheme.deepEspresso,
+                          ),
+                        ),
+                        Text(
+                          'Comparte a $petName permanentemente. La titularidad siempre seguirá siendo tuya.',
+                          style: const TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: GarabuTheme.warmSand),
+                ),
+                child: Row(
+                  children: [
+                    const Text(
+                      'Código:',
+                      style: TextStyle(fontSize: 12.5, color: GarabuTheme.textSecondary),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        couple.inviteCode,
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 3,
+                          color: GarabuTheme.deepEspresso,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Copiar código',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.copy_rounded, size: 18, color: GarabuTheme.primaryBrown),
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: couple.inviteCode));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Código de pareja copiado')),
+                        );
+                      },
+                    ),
+                    IconButton(
+                      tooltip: 'Generar código nuevo',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.refresh_rounded, size: 19, color: GarabuTheme.textSecondary),
+                      onPressed: () async {
+                        await ref.read(lobbyRepositoryProvider).generatePartnerLinkCode(couple.id);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // 2. Pase de visita 24 horas
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: GarabuTheme.paperWhite,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0xFF81D4FA), width: 1.4),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE1F5FE),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.schedule_rounded, color: Color(0xFF0288D1), size: 22),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Pase de visita (24 horas)',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: GarabuTheme.deepEspresso,
+                          ),
+                        ),
+                        Text(
+                          'Invita a alguien a cuidar y jugar con $petName por 1 día automáticamente.',
+                          style: const TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (hasGuest) ...[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE1F5FE),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.person_pin_circle_rounded, color: Color(0xFF0277BD), size: 19),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${couple.guestVisitUserName ?? "Invitado"} está de visita · quedan $remaining',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF01579B),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      await ref.read(lobbyRepositoryProvider).revokeGuestVisit(couple.id);
+                    },
+                    icon: const Icon(Icons.close_rounded, size: 17),
+                    label: const Text('Finalizar visita ahora', style: TextStyle(fontWeight: FontWeight.bold)),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF0277BD),
+                      side: const BorderSide(color: Color(0xFF81D4FA)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                  ),
+                ),
+              ] else if (hasPassCode) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFF81D4FA)),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              couple.guestVisitCode!,
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 3,
+                                color: Color(0xFF0277BD),
+                              ),
+                            ),
+                            Text(
+                              'Expira en $remaining',
+                              style: const TextStyle(fontSize: 11, color: GarabuTheme.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Copiar pase',
+                        icon: const Icon(Icons.copy_rounded, size: 18, color: Color(0xFF0288D1)),
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: couple.guestVisitCode!));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Código de visita 24h copiado')),
+                          );
+                        },
+                      ),
+                      IconButton(
+                        tooltip: 'Cancelar pase',
+                        icon: const Icon(Icons.delete_outline_rounded, size: 19, color: GarabuTheme.textSecondary),
+                        onPressed: () async {
+                          await ref.read(lobbyRepositoryProvider).revokeGuestVisit(couple.id);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ] else ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () async {
+                      final pass = await ref.read(lobbyRepositoryProvider).createGuestVisitPass(couple.id);
+                      if (context.mounted) {
+                        Clipboard.setData(ClipboardData(text: pass.code));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Pase 24h creado y copiado: ${pass.code}')),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.confirmation_number_outlined, size: 18),
+                    label: const Text('Generar pase de visita (24 h)', style: TextStyle(fontWeight: FontWeight.bold)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0288D1),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSoloOriginLinkedCard(
+    BuildContext context,
+    WidgetRef ref,
+    CoupleModel couple,
+    String? myUid,
+  ) {
+    final petName = pet?.name ?? 'Garabu';
+    final amCreator = myUid == couple.resolvedCreatorUserId;
+    final partnerName = _resolvePartnerName(myUid, couple);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: GarabuTheme.paperWhite,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFFFB74D), width: 1.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF3E0),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.verified_user_outlined, color: Color(0xFFF57C00), size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      amCreator ? 'Mascota de origen personal' : 'Mascota de $partnerName',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: GarabuTheme.deepEspresso,
+                      ),
+                    ),
+                    Text(
+                      amCreator
+                          ? 'Como creaste a $petName en modo personal, siempre conservas su custodia.'
+                          : '$partnerName creó a $petName originalmente en modo personal.',
+                      style: const TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () async {
+                final confirmed = await _confirmDoubleAction(
+                  context,
+                  title: amCreator ? '¿Desvincular a $partnerName?' : '¿Salir de esta mascota?',
+                  message: amCreator
+                      ? '$partnerName dejará de tener acceso a $petName (sin copia) y tú seguirás cuidándolo en modo personal.'
+                      : 'Dejarás de compartir a $petName con $partnerName y volverás al inicio para crear o unirte a otra mascota.',
+                  confirmLabel: amCreator ? 'Desvincular' : 'Salir ahora',
+                  destructive: true,
+                );
+                if (!confirmed) return;
+                await ref.read(lobbyRepositoryProvider).unlinkSoloOriginPartner(couple.id);
+                if (!amCreator && myUid != null) {
+                  await ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
+                  if (context.mounted) {
+                    Navigator.of(context).pushAndRemoveUntil(
+                      MaterialPageRoute(builder: (_) => const LobbyScreen()),
+                      (_) => false,
+                    );
+                  }
+                } else if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Se desvinculó a $partnerName. $petName sigue contigo.')),
+                  );
+                }
+              },
+              icon: const Icon(Icons.link_off_rounded, size: 18),
+              label: Text(
+                amCreator ? 'Desvincular a $partnerName' : 'Salir de esta mascota',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFFE65100),
+                side: const BorderSide(color: Color(0xFFFFB74D), width: 1.5),
+                backgroundColor: const Color(0xFFFFF8E1).withValues(alpha: 0.5),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCoupleCustodyCard(
+    BuildContext context,
+    WidgetRef ref,
+    CoupleModel couple,
+    String? myUid,
+  ) {
+    final petName = pet?.name ?? 'Garabu';
+    final partnerName = _resolvePartnerName(myUid, couple);
+    final partnerId = myUid == couple.user1Id ? couple.user2Id : couple.user1Id;
+    final myName = myUid == couple.user1Id ? couple.user1Name : (couple.user2Name ?? 'Tú');
+    final req = couple.activeCustodyRequest;
+    final reqStatus = req?['status'] as String?;
+    final requesterId = req?['requesterId'] as String?;
+    final requesterName = (req?['requesterName'] as String?) ?? partnerName;
+    final iAmRequester = requesterId != null && requesterId == myUid;
+    final frozenU1 = (req?['frozenUser1Score'] as num?)?.toInt() ?? couple.user1CareScore;
+    final frozenU2 = (req?['frozenUser2Score'] as num?)?.toInt() ?? couple.user2CareScore;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: GarabuTheme.paperWhite,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: req != null ? const Color(0xFFE65100) : const Color(0xFFFFB74D),
+          width: req != null ? 1.8 : 1.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFFFF9800).withValues(alpha: 0.06),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF3E0),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.handshake_rounded, color: Color(0xFFF57C00), size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Custodia de $partnerName',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: GarabuTheme.deepEspresso,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      req == null
+                          ? 'Solo existe un $petName único (sin copias) en caso de separación.'
+                          : (reqStatus == 'disputed'
+                              ? 'Solicitud en disputa · ambos quieren conservar a $petName'
+                              : 'Solicitud de custodia abierta'),
+                      style: const TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // Caso A: Sin solicitud abierta
+          if (req == null) ...[
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: myUid == null
+                    ? null
+                    : () async {
+                        final confirmed = await _confirmDoubleAction(
+                          context,
+                          title: '¿Abrir solicitud de custodia?',
+                          message:
+                              '¿De verdad quieres solicitar la custodia de $petName?\n\n'
+                              'Se notificará a $partnerName para que acepte cederlo o rechace si también desea conservarlo. '
+                              'El historial de cuidado actual se congelará para que sea justo.',
+                          confirmLabel: 'Sí, solicitar custodia',
+                        );
+                        if (!confirmed) return;
+                        await ref.read(lobbyRepositoryProvider).requestCustody(
+                              coupleId: couple.id,
+                              requesterId: myUid,
+                              requesterName: myName,
+                            );
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Solicitud enviada a $partnerName.')),
+                          );
+                        }
+                      },
+                icon: const Icon(Icons.gavel_rounded, size: 18),
+                label: Text('Solicitar custodia de $petName', style: const TextStyle(fontWeight: FontWeight.bold)),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFE65100),
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: (partnerId == null || myUid == null)
+                    ? null
+                    : () async {
+                        final confirmed = await _confirmDoubleAction(
+                          context,
+                          title: '¿Ceder a $petName?',
+                          message:
+                              'Si cedes a $petName, $partnerName se quedará con la mascota única (sin copias) y tú volverás al inicio.',
+                          confirmLabel: 'Sí, ceder a $partnerName',
+                          destructive: true,
+                        );
+                        if (!confirmed) return;
+                        await ref.read(lobbyRepositoryProvider).transferCustodyToWinner(
+                              coupleId: couple.id,
+                              winnerUserId: partnerId,
+                            );
+                        await ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
+                        if (context.mounted) {
+                          Navigator.of(context).pushAndRemoveUntil(
+                            MaterialPageRoute(builder: (_) => const LobbyScreen()),
+                            (_) => false,
+                          );
+                        }
+                      },
+                icon: const Icon(Icons.volunteer_activism_outlined, size: 18),
+                label: Text('Ceder a $petName a $partnerName', style: const TextStyle(fontWeight: FontWeight.bold)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: GarabuTheme.deepEspresso,
+                  side: const BorderSide(color: GarabuTheme.warmSand, width: 1.4),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                ),
+              ),
+            ),
+          ]
+
+          // Caso B: Solicitud pendiente y YO la envié
+          else if (reqStatus == 'pending' && iAmRequester) ...[
+            _buildCareScoreBanner(couple.user1Name, frozenU1, couple.user2Name ?? 'Pareja', frozenU2),
+            const SizedBox(height: 10),
+            Text(
+              'Esperando respuesta de $partnerName. Si no responde en 72 horas, la custodia pasará automáticamente a ti.',
+              style: const TextStyle(fontSize: 12, color: GarabuTheme.textSecondary, height: 1.35),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: () async {
+                  await ref.read(lobbyRepositoryProvider).cancelCustodyRequest(couple.id);
+                },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: GarabuTheme.deepEspresso,
+                  side: const BorderSide(color: GarabuTheme.warmSand),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                child: const Text('Cancelar mi solicitud', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ]
+
+          // Caso C: Solicitud pendiente y ME TOCA RESPONDER
+          else if (reqStatus == 'pending' && !iAmRequester) ...[
+            Text(
+              '$requesterName solicitó quedarse con la custodia de $petName. Elige con claridad qué deseas hacer:',
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: GarabuTheme.deepEspresso, height: 1.35),
+            ),
+            const SizedBox(height: 10),
+            _buildCareScoreBanner(couple.user1Name, frozenU1, couple.user2Name ?? 'Pareja', frozenU2),
+            const SizedBox(height: 12),
+            // Opción 1: Aceptar y ceder
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: (requesterId == null || myUid == null)
+                    ? null
+                    : () async {
+                        final confirmed = await _confirmDoubleAction(
+                          context,
+                          title: 'Aceptar y ceder a $petName',
+                          message:
+                              '$requesterName se quedará con $petName y tu cuenta volverá limpia al inicio (sin copia). ¿Confirmas?',
+                          confirmLabel: 'Aceptar y ceder',
+                          destructive: true,
+                        );
+                        if (!confirmed) return;
+                        await ref.read(lobbyRepositoryProvider).transferCustodyToWinner(
+                              coupleId: couple.id,
+                              winnerUserId: requesterId,
+                            );
+                        await ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
+                        if (context.mounted) {
+                          Navigator.of(context).pushAndRemoveUntil(
+                            MaterialPageRoute(builder: (_) => const LobbyScreen()),
+                            (_) => false,
+                          );
+                        }
+                      },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: GarabuTheme.primaryBrown,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
+                ),
+                child: Column(
+                  children: [
+                    Text('Aceptar — Ceder a $petName a $requesterName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const Text('Tú volverás al inicio sin copia', style: TextStyle(fontSize: 10.5, color: Colors.white70)),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            // Opción 2: Rechazar (yo también lo quiero)
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: myUid == null
+                    ? null
+                    : () async {
+                        final confirmed = await _confirmDoubleAction(
+                          context,
+                          title: 'Rechazar — Yo también quiero a $petName',
+                          message:
+                              'Al rechazar se abrirá un plazo de 48 horas para que se pongan de acuerdo por mensaje privado fuera de la app. '
+                              'Si no hay acuerdo, Garabu decidirá automáticamente según quién acumuló más cuidados.',
+                          confirmLabel: 'Confirmar rechazo',
+                        );
+                        if (!confirmed) return;
+                        await ref.read(lobbyRepositoryProvider).rejectCustodyRequest(
+                              coupleId: couple.id,
+                              rejecterId: myUid,
+                            );
+                      },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFE65100),
+                  side: const BorderSide(color: Color(0xFFE65100), width: 1.4),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
+                ),
+                child: Column(
+                  children: [
+                    Text('Rechazar — Yo también quiero a $petName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const Text('Abre 48 h para acordar o decisión automática', style: TextStyle(fontSize: 10.5)),
+                  ],
+                ),
+              ),
+            ),
+          ]
+
+          // Caso D: En disputa (48h de acuerdo o decisión automática por cuidado)
+          else ...[
+            Builder(builder: (context) {
+              final rawEnd = req['disputeEndsAt'] as String?;
+              final endAt = rawEnd != null ? DateTime.tryParse(rawEnd) : null;
+              final rem = endAt != null ? _formatRemainingDuration(endAt.difference(DateTime.now().toUtc())) : '48h';
+              return Text(
+                'Ambos desean quedarse con $petName. Pueden ponerse de acuerdo por mensaje privado fuera de la app (quedan $rem) o dejar que la app decida automáticamente según el historial de cuidado:',
+                style: const TextStyle(fontSize: 12, color: GarabuTheme.deepEspresso, height: 1.35),
+              );
+            }),
+            const SizedBox(height: 10),
+            _buildCareScoreBanner(couple.user1Name, frozenU1, couple.user2Name ?? 'Pareja', frozenU2),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: myUid == null
+                    ? null
+                    : () async {
+                        final confirmed = await _confirmDoubleAction(
+                          context,
+                          title: 'Decisión automática de Garabu',
+                          message:
+                              'La app entregará la custodia única de $petName a quien registró mayor puntuación de cuidado congelada. '
+                              'La otra persona volverá al inicio sin copia. ¿Proceder?',
+                          confirmLabel: 'Que la app decida ahora',
+                        );
+                        if (!confirmed) return;
+                        final winnerId = await ref
+                            .read(lobbyRepositoryProvider)
+                            .resolveCustodyAutomatically(couple.id);
+                        if (winnerId != null && winnerId != myUid) {
+                          await ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
+                          if (context.mounted) {
+                            Navigator.of(context).pushAndRemoveUntil(
+                              MaterialPageRoute(builder: (_) => const LobbyScreen()),
+                              (_) => false,
+                            );
+                          }
+                        } else if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Resuelto: $petName se queda contigo.')),
+                          );
+                        }
+                      },
+                icon: const Icon(Icons.balance_rounded, size: 18),
+                label: const Text('Que la app decida ahora', style: TextStyle(fontWeight: FontWeight.bold)),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFE65100),
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: (partnerId == null || myUid == null)
+                    ? null
+                    : () async {
+                        final confirmed = await _confirmDoubleAction(
+                          context,
+                          title: 'Ceder a $petName',
+                          message: '¿Deseas ceder la custodia de $petName a $partnerName y volver al inicio?',
+                          confirmLabel: 'Ceder a $partnerName',
+                          destructive: true,
+                        );
+                        if (!confirmed) return;
+                        await ref.read(lobbyRepositoryProvider).transferCustodyToWinner(
+                              coupleId: couple.id,
+                              winnerUserId: partnerId,
+                            );
+                        await ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
+                        if (context.mounted) {
+                          Navigator.of(context).pushAndRemoveUntil(
+                            MaterialPageRoute(builder: (_) => const LobbyScreen()),
+                            (_) => false,
+                          );
+                        }
+                      },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: GarabuTheme.deepEspresso,
+                  side: const BorderSide(color: GarabuTheme.warmSand),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                child: Text('Ceder a $petName a $partnerName', style: const TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCareScoreBanner(String u1, int s1, String u2, int s2) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: GarabuTheme.warmSand),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.favorite_rounded, size: 16, color: Color(0xFFE91E63)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Cuidados registrados: $u1 ($s1) · $u2 ($s2)',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: GarabuTheme.deepEspresso,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool> _confirmDoubleAction(
+    BuildContext context, {
+    required String title,
+    required String message,
+    required String confirmLabel,
+    bool destructive = false,
+  }) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text(
+          title,
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.bold,
+            color: destructive ? const Color(0xFFC62828) : GarabuTheme.deepEspresso,
+          ),
+        ),
+        content: Text(
+          message,
+          style: const TextStyle(fontSize: 13.5, color: GarabuTheme.deepEspresso, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar', style: TextStyle(color: GarabuTheme.textSecondary)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: destructive ? const Color(0xFFD32F2F) : GarabuTheme.primaryBrown,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+            child: Text(confirmLabel, style: const TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    return result == true;
   }
 
   // --- HELPERS VISUALES ---
@@ -566,86 +1420,6 @@ class SettingsBottomSheet extends ConsumerWidget {
     }
   }
 
-  // --- DIÁLOGOS DE CONFIRMACIÓN E INFORMACIÓN ---
-
-  void _showCustodyDialog(BuildContext context, String partnerName) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: Row(
-          children: [
-            const Icon(Icons.handshake_rounded, color: Color(0xFFF57C00), size: 26),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Custodia de $partnerName',
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
-                  color: GarabuTheme.deepEspresso,
-                ),
-              ),
-            ),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Esta función está diseñada para acompañar a las parejas en caso de distanciamiento o separación.',
-              style: TextStyle(fontSize: 13.5, color: GarabuTheme.deepEspresso, height: 1.4),
-            ),
-            const SizedBox(height: 10),
-            const Text(
-              'Próximamente podrán acordar un régimen de visitas compartidas para Garabu, '
-              'definir la tenencia temporal o transferir la tutela completa de forma respetuosa y sin perder sus dibujos ni recuerdos.',
-              style: TextStyle(fontSize: 13, color: GarabuTheme.textSecondary, height: 1.4),
-            ),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFF8E1),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFFFFE082)),
-              ),
-              child: const Row(
-                children: [
-                  Icon(Icons.lock_clock_rounded, color: Color(0xFFE65100), size: 20),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Opción reservada. La lógica de custodia se activará en la siguiente actualización.',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFFBF360C),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: GarabuTheme.primaryBrown,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            ),
-            child: const Text('Entendido', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
-    );
-  }
-
   void _showSignOutConfirmDialog(BuildContext context, WidgetRef ref) {
     showDialog(
       context: context,
@@ -675,7 +1449,7 @@ class SettingsBottomSheet extends ConsumerWidget {
           ElevatedButton(
             onPressed: () async {
               Navigator.of(ctx).pop();
-              Navigator.of(context).pop(); // cerrar bottom sheet
+              Navigator.of(context).pop();
               await ref.read(authRepositoryProvider).signOut();
             },
             style: ElevatedButton.styleFrom(
@@ -809,9 +1583,9 @@ class SettingsBottomSheet extends ConsumerWidget {
               ],
             ),
           ),
-          Switch(
+          Switch.adaptive(
             value: value,
-            activeThumbColor: GarabuTheme.primaryBrown,
+            activeTrackColor: GarabuTheme.primaryBrown,
             onChanged: onChanged,
           ),
         ],

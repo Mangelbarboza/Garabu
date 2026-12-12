@@ -222,7 +222,7 @@ class AuthRepository {
     }
   }
 
-  Future<void> updateUserCoupleId(String userId, String coupleId) async {
+  Future<void> updateUserCoupleId(String userId, String? coupleId) async {
     if (_firestore != null) {
       await _firestore!.collection('users').doc(userId).set(
         {'coupleId': coupleId},
@@ -230,10 +230,19 @@ class AuthRepository {
       );
     }
     if (_currentMockUser != null && _currentMockUser!.id == userId) {
-      _currentMockUser = _currentMockUser!.copyWith(coupleId: coupleId);
+      _currentMockUser = UserModel(
+        id: _currentMockUser!.id,
+        name: _currentMockUser!.name,
+        email: _currentMockUser!.email,
+        age: _currentMockUser!.age,
+        coupleId: coupleId,
+        createdAt: _currentMockUser!.createdAt,
+      );
       _controller.add(_currentMockUser);
     }
   }
+
+  Future<void> clearUserCoupleId(String userId) => updateUserCoupleId(userId, null);
 
   Future<void> signOut() async {
     if (_auth != null) {

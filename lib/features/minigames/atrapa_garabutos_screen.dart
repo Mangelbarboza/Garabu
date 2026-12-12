@@ -350,7 +350,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
     _gameTimer?.cancel();
     _stopwatchTimer?.cancel();
 
-    final earnedCoins = max(10, (_score / 3.0).round());
+    final earnedCoins = (8 + (_score / 60.0).round()).clamp(8, 25);
     final authUser = ref.read(currentUserProvider);
     final userId = authUser?.id ?? widget.couple?.user1Id;
 

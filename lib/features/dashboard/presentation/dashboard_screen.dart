@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/services/audio_service.dart';
@@ -16,8 +17,10 @@ import '../../canvas/presentation/fruit_canvas_screen.dart';
 import '../../canvas/presentation/widgets/eye_widget.dart';
 import '../../lobby/data/lobby_repository.dart';
 import '../../lobby/domain/couple_model.dart';
+import '../../lobby/presentation/lobby_screen.dart';
 import '../../mailbox/data/mailbox_repository.dart';
 import '../../mailbox/domain/letter_model.dart';
+import '../../minigames/widgets/garabu_minigame_widgets.dart';
 import '../../minigames/widgets/p2p_game_shell.dart';
 import '../../pet/data/pet_repository.dart';
 import '../../pet/domain/pet_model.dart';
@@ -77,8 +80,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   // Desplegable de estadísticas en móviles
   bool _showStatsDrawer = false;
 
-  // Alimentación interactiva (pegado al cursor / táctil)
+  // Alimentación interactiva (pegado al cursor / táctil + arrastre directo desde alacena)
   FruitInfo? _heldFruit;
+  PetModel? _dragTargetPet;
+  bool _isGlobalDragRouteAttached = false;
   Offset _pointerPosition = Offset.zero;
   bool _isFeedingMouthHovered = false;
   bool _isChewing = false;
@@ -107,6 +112,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   bool _hasLoadedInitialLetters = false;
   Set<String> _knownLetterIds = {};
   CoupleModel? _previousCoupleSnapshot;
+  bool _hasRedirectedOutOfRoom = false;
+  bool _hasTriggeredCustodyAutoResolve = false;
 
   final List<String> _cutePurrMessages = [
     '¡Ronroneos de felicidad!',
@@ -336,6 +343,57 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       }
     }
 
+    // Notificaciones de Custodia (apertura o rechazo)
+    final prevCustody = prev.activeCustodyRequest;
+    final nextCustody = next.activeCustodyRequest;
+    if (nextCustody != null) {
+      final nextStatus = nextCustody['status'] as String?;
+      final prevStatus = prevCustody?['status'] as String?;
+      if (nextStatus == 'pending' &&
+          prevStatus != 'pending' &&
+          nextCustody['requesterId'] != myUid) {
+        final reqName = (nextCustody['requesterName'] as String?) ?? partnerName;
+        notif.showImmediateNotification(
+          title: 'Solicitud de custodia',
+          body: '$reqName abrió una solicitud por $petName. Revisa Ajustes.',
+          petImageUrl: petImg,
+        );
+      } else if (nextStatus == 'disputed' &&
+          prevStatus != 'disputed' &&
+          nextCustody['rejectedBy'] != myUid) {
+        notif.showImmediateNotification(
+          title: 'Custodia en disputa',
+          body: '$partnerName también quiere conservar a $petName. Tienen 48 h en Ajustes.',
+          petImageUrl: petImg,
+        );
+      }
+    }
+
+    // Resolución automática si venció el plazo de 72h / 48h
+    if (next.isCustodyDeadlineExpired() && !_hasTriggeredCustodyAutoResolve) {
+      _hasTriggeredCustodyAutoResolve = true;
+      ref.read(lobbyRepositoryProvider).resolveCustodyAutomatically(next.id);
+    }
+
+    // Si este usuario perdió acceso (custodia cedida/resuelta, desvinculado o visita 24h expirada)
+    if (!next.hasAccessForUser(myUid) && !_hasRedirectedOutOfRoom && mounted) {
+      _hasRedirectedOutOfRoom = true;
+      ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Tu vínculo o visita con $petName ha finalizado.'),
+            backgroundColor: GarabuTheme.primaryBrown,
+          ),
+        );
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LobbyScreen()),
+          (_) => false,
+        );
+      });
+    }
+
     _previousCoupleSnapshot = next;
   }
 
@@ -384,6 +442,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   @override
   void dispose() {
+    _detachGlobalFoodDragRoute();
     _animController.dispose();
     _squashController.dispose();
     _purrController.dispose();
@@ -518,8 +577,59 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     }
   }
 
-  void _checkFeedHit(Offset globalPos, PetModel pet) {
-    if (_heldFruit == null) return;
+  void _onFruitDragStart(PetModel pet, FruitInfo fruit, Offset globalPosition) {
+    _dragTargetPet = pet;
+    _holdFruit(fruit, globalPosition);
+    _checkMouthHover(globalPosition, pet);
+    _attachGlobalFoodDragRoute();
+  }
+
+  void _attachGlobalFoodDragRoute() {
+    if (_isGlobalDragRouteAttached) return;
+    _isGlobalDragRouteAttached = true;
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_handleGlobalFoodDragEvent);
+  }
+
+  void _detachGlobalFoodDragRoute() {
+    if (!_isGlobalDragRouteAttached) return;
+    _isGlobalDragRouteAttached = false;
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_handleGlobalFoodDragEvent);
+  }
+
+  void _handleGlobalFoodDragEvent(PointerEvent event) {
+    if (!mounted || _heldFruit == null) {
+      _detachGlobalFoodDragRoute();
+      return;
+    }
+    final pet = _dragTargetPet;
+    if (event is PointerMoveEvent) {
+      setState(() => _pointerPosition = event.position);
+      if (pet != null) {
+        _checkMouthHover(event.position, pet);
+      }
+    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _detachGlobalFoodDragRoute();
+      if (event is PointerUpEvent && pet != null) {
+        final fed = _checkFeedHit(event.position, pet);
+        if (!fed && mounted) {
+          setState(() {
+            _heldFruit = null;
+            _isFeedingMouthHovered = false;
+            _speechBubbleText = null;
+          });
+        }
+      } else if (mounted) {
+        setState(() {
+          _heldFruit = null;
+          _isFeedingMouthHovered = false;
+          _speechBubbleText = null;
+        });
+      }
+    }
+  }
+
+  bool _checkFeedHit(Offset globalPos, PetModel pet) {
+    if (_heldFruit == null) return false;
     final renderBox = _petContainerKey.currentContext?.findRenderObject() as RenderBox?;
     if (renderBox != null) {
       final localPos = renderBox.globalToLocal(globalPos);
@@ -529,9 +639,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           localPos.dy >= -25 &&
           localPos.dy <= size.height + 25) {
         _feedPetDirectly(pet, _heldFruit!);
-        return;
+        return true;
       }
     }
+    return false;
   }
 
   void _feedPetDirectly(PetModel pet, FruitInfo fruit) async {
@@ -546,7 +657,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     String fedPhrase;
     if (pet.customPhrases.isNotEmpty && _random.nextDouble() < 0.5) {
       fedPhrase = pet.customPhrases[_random.nextInt(pet.customPhrases.length)];
-    } else if (fruit.key == 'agua') {
+    } else if (fruit.isDrink) {
       fedPhrase = '¡Glup glup! ¡Qué frescura!';
     } else {
       fedPhrase = '¡Ñam! ¡Crunch crunch!';
@@ -1039,7 +1150,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     );
   }
 
-  Widget _buildCoupleStreakHearts(CoupleModel couple) {
+  Widget _buildCoupleStreakHearts(CoupleModel couple, PetModel? pet) {
     final hasU1 = couple.hasUser1InteractedToday();
     final hasU2 = couple.hasUser2InteractedToday();
 
@@ -1049,27 +1160,26 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         : const Color(0xFFFF7043);
 
     return InkWell(
-      onTap: () => _showStreakDetailsDialog(context, couple),
+      onTap: () => _showStreakDetailsDialog(context, couple, pet),
       borderRadius: BorderRadius.circular(10),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Corazón Persona 1
             _buildPersonHeart(
               name: couple.user1Name,
               hasInteracted: hasU1,
               streakColor: streakColor,
             ),
-            const SizedBox(width: 8),
-
-            // Corazón Persona 2
-            _buildPersonHeart(
-              name: couple.user2Name ?? 'Pareja',
-              hasInteracted: hasU2,
-              streakColor: streakColor,
-            ),
+            if (!couple.isSoloMode) ...[
+              const SizedBox(width: 8),
+              _buildPersonHeart(
+                name: couple.user2Name ?? 'Pareja',
+                hasInteracted: hasU2,
+                streakColor: streakColor,
+              ),
+            ],
           ],
         ),
       ),
@@ -1082,7 +1192,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     required Color streakColor,
   }) {
     return Tooltip(
-      message: '$name: ${hasInteracted ? "Interactuó hoy ❤️" : "Falta interactuar hoy ⏳"}',
+      message: '$name: ${hasInteracted ? "Interactuó hoy" : "Falta interactuar hoy"}',
       child: Icon(
         hasInteracted ? Icons.favorite_rounded : Icons.favorite_border_rounded,
         size: 16,
@@ -1091,7 +1201,222 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     );
   }
 
-  void _showStreakDetailsDialog(BuildContext context, CoupleModel couple) {
+  String _formatSpanishBirthDate(DateTime dt) {
+    const months = [
+      'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+      'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+    ];
+    final local = dt.toLocal();
+    final hour12 = local.hour == 0 ? 12 : (local.hour > 12 ? local.hour - 12 : local.hour);
+    final amPm = local.hour >= 12 ? 'p. m.' : 'a. m.';
+    final minStr = local.minute.toString().padLeft(2, '0');
+    return '${local.day} de ${months[local.month - 1]} de ${local.year} · $hour12:$minStr $amPm';
+  }
+
+  void _showBirthCertificateDialog(
+    BuildContext context,
+    CoupleModel couple,
+    PetModel pet,
+  ) {
+    final now = DateTime.now();
+    final ageDays = max(0, now.difference(pet.createdAt).inDays);
+    final ageLabel = ageDays == 0
+        ? 'Recién nacido (hoy)'
+        : (ageDays == 1 ? '1 día de vida' : '$ageDays días de vida');
+    final parentsText = couple.isSoloMode
+        ? couple.user1Name
+        : '${couple.user1Name} y ${couple.user2Name ?? "Pareja"}';
+    final originLabel = couple.isSoloOrigin
+        ? 'Mascota personal (origen individual)'
+        : 'Creado en pareja';
+    final shortId = pet.id.length > 8 ? pet.id.substring(0, 8).toUpperCase() : pet.id.toUpperCase();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 400),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFDF8EE),
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: GarabuTheme.primaryBrown, width: 2.2),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.16),
+                blurRadius: 20,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Encabezado oficial vintage
+                Row(
+                  children: [
+                    const Icon(Icons.workspace_premium_rounded, color: GarabuTheme.primaryBrown, size: 22),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'ACTA DE NACIMIENTO',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 1.4,
+                              color: GarabuTheme.deepEspresso,
+                            ),
+                          ),
+                          Text(
+                            'Registro Oficial de Garabu',
+                            style: TextStyle(fontSize: 11, color: GarabuTheme.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.close_rounded, color: GarabuTheme.textSecondary),
+                      onPressed: () => Navigator.of(ctx).pop(),
+                    ),
+                  ],
+                ),
+                const Divider(color: GarabuTheme.warmSand, thickness: 1.2, height: 18),
+
+                // Retrato oficial del Garabu con su ropa equipada
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: GarabuTheme.warmSand, width: 1.5),
+                  ),
+                  child: GarabuPetAvatar(
+                    pet: pet,
+                    size: 112,
+                    emotion: PetEmotion.happy,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  pet.name,
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900,
+                    color: GarabuTheme.deepEspresso,
+                  ),
+                ),
+                Text(
+                  ageLabel,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: GarabuTheme.primaryBrown,
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Campos del acta
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: GarabuTheme.warmSand.withValues(alpha: 0.8)),
+                  ),
+                  child: Column(
+                    children: [
+                      _buildCertRow(Icons.cake_outlined, 'Fecha de nacimiento', _formatSpanishBirthDate(pet.createdAt)),
+                      const Divider(height: 14, color: GarabuTheme.warmSand),
+                      _buildCertRow(Icons.favorite_outline_rounded, 'Cuidadores', parentsText),
+                      const Divider(height: 14, color: GarabuTheme.warmSand),
+                      _buildCertRow(Icons.auto_awesome_outlined, 'Origen', originLabel),
+                      const Divider(height: 14, color: GarabuTheme.warmSand),
+                      _buildCertRow(Icons.star_outline_rounded, 'Nivel y EXP', 'Nivel ${pet.level} · ${pet.experience}/${pet.maxExperienceForLevel} EXP'),
+                      const Divider(height: 14, color: GarabuTheme.warmSand),
+                      _buildCertRow(Icons.local_fire_department_outlined, 'Racha actual', '${couple.streak} ${couple.streak == 1 ? "día" : "días"}'),
+                      const Divider(height: 14, color: GarabuTheme.warmSand),
+                      _buildCertRow(Icons.checkroom_outlined, 'Colección', '${pet.closet.length} prendas · ${pet.drawnFruits.length} comidas dibujadas'),
+                      const Divider(height: 14, color: GarabuTheme.warmSand),
+                      _buildCertRow(
+                        Icons.volunteer_activism_outlined,
+                        'Historial de cuidado',
+                        couple.isSoloMode
+                            ? '${couple.user1Name}: ${couple.user1CareScore} pts'
+                            : '${couple.user1Name}: ${couple.user1CareScore} pts · ${couple.user2Name ?? "Pareja"}: ${couple.user2CareScore} pts',
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Sello inferior de ejemplar único
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.verified_rounded, size: 15, color: GarabuTheme.primaryBrown.withValues(alpha: 0.75)),
+                    const SizedBox(width: 6),
+                    Text(
+                      'GARABU ÚNICO · REGISTRO #$shortId',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.0,
+                        color: GarabuTheme.primaryBrown.withValues(alpha: 0.8),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCertRow(IconData icon, String label, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 16, color: GarabuTheme.primaryBrown),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: GarabuTheme.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 1),
+              Text(
+                value,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  color: GarabuTheme.deepEspresso,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _showStreakDetailsDialog(BuildContext context, CoupleModel couple, PetModel? pet) {
     final hasU1 = couple.hasUser1InteractedToday();
     final hasU2 = couple.hasUser2InteractedToday();
     final bothDone = couple.hasBothInteractedToday();
@@ -1132,9 +1457,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              bothDone
-                  ? '¡Excelente! Ambos han interactuado con Garabu hoy y la racha se mantendrá ardiendo con fuerza. 🔥'
-                  : 'Para mantener la racha viva y evitar que se enfríe, ambos miembros de la pareja deben interactuar con la mascota cada día.',
+              couple.isSoloMode
+                  ? (bothDone
+                      ? '¡Excelente! Hoy ya cuidaste de tu Garabu y tu racha sigue ardiendo.'
+                      : 'Interactúa con tu Garabu cada día para mantener viva tu racha.')
+                  : (bothDone
+                      ? '¡Excelente! Ambos han interactuado con Garabu hoy y la racha se mantendrá ardiendo con fuerza.'
+                      : 'Para mantener la racha viva y evitar que se enfríe, ambos miembros de la pareja deben interactuar con la mascota cada día.'),
               style: const TextStyle(
                 fontSize: 13.5,
                 color: GarabuTheme.deepEspresso,
@@ -1148,13 +1477,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               name: couple.user1Name,
               hasInteracted: hasU1,
             ),
-            const SizedBox(height: 8),
-
-            // Estado de Usuario 2
-            _buildPartnerStreakStatusTile(
-              name: couple.user2Name ?? 'Pareja',
-              hasInteracted: hasU2,
-            ),
+            if (!couple.isSoloMode) ...[
+              const SizedBox(height: 8),
+              _buildPartnerStreakStatusTile(
+                name: couple.user2Name ?? 'Pareja',
+                hasInteracted: hasU2,
+              ),
+            ],
 
             if (couple.isStreakFrozen) ...[
               const SizedBox(height: 14),
@@ -1171,11 +1500,36 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'La racha se enfrió porque faltó la interacción de uno de los dos. ¡Puedes descongelarla gratis!',
+                        'La racha se enfrió porque faltó una interacción diaria. ¡Puedes descongelarla gratis!',
                         style: TextStyle(fontSize: 12, color: Color(0xFF01579B)),
                       ),
                     ),
                   ],
+                ),
+              ),
+            ],
+
+            if (pet != null) ...[
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    _showBirthCertificateDialog(context, couple, pet);
+                  },
+                  icon: const Icon(Icons.workspace_premium_rounded, size: 18),
+                  label: const Text(
+                    'Acta de Nacimiento',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: GarabuTheme.primaryBrown,
+                    side: const BorderSide(color: GarabuTheme.primaryBrown, width: 1.3),
+                    backgroundColor: const Color(0xFFFDF8EE),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
                 ),
               ),
             ],
@@ -1191,7 +1545,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 if (mounted) {
                   messenger.showSnackBar(
                     const SnackBar(
-                      content: Text('¡Racha descongelada con éxito! A seguir cuidando de Garabu 🔥'),
+                      content: Text('¡Racha descongelada con éxito! A seguir cuidando de Garabu'),
                       backgroundColor: Color(0xFFFF7043),
                     ),
                   );
@@ -1202,7 +1556,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
               ),
-              child: const Text('Descongelar Gratis ✨', style: TextStyle(fontWeight: FontWeight.bold)),
+              child: const Text('Descongelar Gratis', style: TextStyle(fontWeight: FontWeight.bold)),
             ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
@@ -1653,7 +2007,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     children: [
                                       // Chip de Llama y Racha
                                       GestureDetector(
-                                        onTap: () => _showStreakDetailsDialog(context, currentCouple),
+                                        onTap: () => _showStreakDetailsDialog(context, currentCouple, pet),
                                         child: Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                                           decoration: BoxDecoration(
@@ -1715,27 +2069,48 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                       ),
                                       const SizedBox(height: 3),
 
-                                      // Dos corazones: Uno para cada persona + puntito verde de presencia en línea
-                                      _buildCoupleStreakHearts(currentCouple),
+                                      // Corazones de racha (1 en modo solo, 2 en pareja)
+                                      _buildCoupleStreakHearts(currentCouple, pet),
                                     ],
                                   ),
                                   const SizedBox(width: 8),
 
-                                  // Nombre de la Mascota compartido y centrado
+                                  // Nombre de la Mascota (+ etiqueta sutil de Visita 24h si aplica)
                                   Expanded(
-                                    child: Center(
-                                      child: Text(
-                                        pet.name,
-                                        textAlign: TextAlign.center,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.bold,
-                                          color: GarabuTheme.deepEspresso,
-                                          letterSpacing: -0.3,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          pet.name,
+                                          textAlign: TextAlign.center,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.bold,
+                                            color: GarabuTheme.deepEspresso,
+                                            letterSpacing: -0.3,
+                                          ),
                                         ),
-                                      ),
+                                        if (currentCouple.isGuestVisitor(ref.read(currentUserProvider)?.id))
+                                          Container(
+                                            margin: const EdgeInsets.only(top: 2),
+                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFE1F5FE),
+                                              borderRadius: BorderRadius.circular(10),
+                                              border: Border.all(color: const Color(0xFF81D4FA)),
+                                            ),
+                                            child: Text(
+                                              'Visita · ${currentCouple.guestVisitRemaining()?.inHours ?? 0}h',
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold,
+                                                color: Color(0xFF0277BD),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
                                   const SizedBox(width: 4),
@@ -1762,36 +2137,56 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     onPressed: () => _toggleLight(pet),
                                   ),
 
-                                  // Botón para editar la forma del cuerpo y carita
-                                  IconButton(
-                                    tooltip: 'Editar cuerpo de ${pet.name}',
-                                    icon: const Icon(
-                                      Icons.edit_note_rounded,
-                                      color: GarabuTheme.primaryBrown,
-                                      size: 24,
+                                  // Botón para editar la forma del cuerpo y carita (oculto para visitas 24h)
+                                  if (!currentCouple.isGuestVisitor(ref.read(currentUserProvider)?.id))
+                                    IconButton(
+                                      tooltip: 'Editar cuerpo de ${pet.name}',
+                                      icon: const Icon(
+                                        Icons.edit_note_rounded,
+                                        color: GarabuTheme.primaryBrown,
+                                        size: 24,
+                                      ),
+                                      onPressed: () {
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) => BodyCanvasScreen(
+                                              couple: currentCouple,
+                                              petName: pet.name,
+                                              existingPet: pet,
+                                            ),
+                                          ),
+                                        );
+                                      },
                                     ),
-                                    onPressed: () {
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                          builder: (_) => BodyCanvasScreen(
-                                            couple: currentCouple,
-                                            petName: pet.name,
-                                            existingPet: pet,
+
+                                  // Botón de Ajustes (con punto de alerta si hay solicitud de custodia activa)
+                                  Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      IconButton(
+                                        tooltip: 'Ajustes',
+                                        icon: const Icon(Icons.settings_rounded, color: GarabuTheme.primaryBrown, size: 22),
+                                        onPressed: () => SettingsBottomSheet.show(
+                                          context: context,
+                                          couple: currentCouple,
+                                          pet: pet,
+                                        ),
+                                      ),
+                                      if (currentCouple.activeCustodyRequest != null)
+                                        Positioned(
+                                          right: 8,
+                                          top: 8,
+                                          child: Container(
+                                            width: 10,
+                                            height: 10,
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFE65100),
+                                              shape: BoxShape.circle,
+                                              border: Border.all(color: Colors.white, width: 1.5),
+                                            ),
                                           ),
                                         ),
-                                      );
-                                    },
-                                  ),
-
-                                  // Botón de Ajustes (Audio, Custodia, Cuenta)
-                                  IconButton(
-                                    tooltip: 'Ajustes',
-                                    icon: const Icon(Icons.settings_rounded, color: GarabuTheme.primaryBrown, size: 22),
-                                    onPressed: () => SettingsBottomSheet.show(
-                                      context: context,
-                                      couple: currentCouple,
-                                      pet: pet,
-                                    ),
+                                    ],
                                   ),
                                 ],
                               ),
@@ -1880,6 +2275,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                         context: context,
                                         pet: pet,
                                         onFruitFed: (fruit) => _onFruitFed(pet, fruit),
+                                        onFruitDragStart: (fruit, pos) =>
+                                            _onFruitDragStart(pet, fruit, pos),
                                         onWaterGiven: () => _onWaterGiven(pet),
                                       ),
                                     ),

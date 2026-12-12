@@ -30,35 +30,35 @@ const List<CatalogBackground> kCatalogBackgrounds = [
     title: 'Habitación Acogedora',
     assetPath: 'assets/backgrounds/habitacion_acogedora.jpg',
     description: 'Boceto de cuarto cálido con escritorio, plantas y ventana.',
-    price: 80,
+    price: 350,
   ),
   CatalogBackground(
     id: 'jardin_flores',
     title: 'Jardín de Flores',
     assetPath: 'assets/backgrounds/jardin_flores.jpg',
     description: 'Boceto de jardín al aire libre con flores, mariposas y cerca.',
-    price: 100,
+    price: 420,
   ),
   CatalogBackground(
     id: 'noche_estrellada',
     title: 'Noche Estrellada',
     assetPath: 'assets/backgrounds/noche_estrellada.jpg',
     description: 'Cielo nocturno de estrellas, luna y constelaciones.',
-    price: 120,
+    price: 520,
   ),
   CatalogBackground(
     id: 'cafeteria_paris',
     title: 'Cafetería de París',
     assetPath: 'assets/backgrounds/cafeteria_paris.jpg',
     description: 'Bistró parisino con sombrilla, mesita y croasán.',
-    price: 110,
+    price: 480,
   ),
   CatalogBackground(
     id: 'bosque_magico',
     title: 'Bosque Mágico',
     assetPath: 'assets/backgrounds/bosque_magico.jpg',
     description: 'Árbol sabio y mágico con farol y luciérnagas.',
-    price: 150,
+    price: 680,
   ),
 ];
 
@@ -100,18 +100,35 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
     _selectedTab = widget.initialTab;
   }
 
-  Future<void> _onBuyItem(String key, int price) async {
+  Future<void> _onBuyItem(PetModel pet, String key, int price) async {
+    if (pet.coins < price) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No tienes suficientes monedas. ¡Juega minijuegos para ganar más!'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
     setState(() => _animatingItemKey = key);
     ref.read(audioServiceProvider).playCoin();
     final petRepo = ref.read(petRepositoryProvider);
-    await petRepo.buyFruit(petId: widget.pet.id, fruitKey: key, quantity: 1, price: price);
+    await petRepo.buyFruit(petId: pet.id, fruitKey: key, quantity: 1, price: price);
     Future.delayed(const Duration(milliseconds: 280), () {
       if (mounted) setState(() => _animatingItemKey = null);
     });
   }
 
   Future<void> _onBuyClothing(CatalogItem item, PetModel pet) async {
-    if (pet.coins < item.price) return;
+    if (pet.coins < item.price) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No tienes suficientes monedas para esta prenda.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
     if (pet.closet.length >= kMaxClosetSlots &&
         !pet.closet.any((g) => g.id == item.id)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -133,6 +150,16 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
   }
 
   Future<void> _applyBackgroundToSlot(PetModel pet, CatalogBackground bg) async {
+    final alreadyOwned = pet.backgroundSlots.contains(bg.assetPath);
+    if (!alreadyOwned && pet.coins < bg.price) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No tienes suficientes monedas para este fondo.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
     final petRepo = ref.read(petRepositoryProvider);
     final chosenSlot = await showDialog<int>(
       context: context,
@@ -151,9 +178,11 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Selecciona en cuál de los 3 slots deseas guardar este fondo:',
-              style: TextStyle(fontSize: 13, color: GarabuTheme.textSecondary),
+            Text(
+              alreadyOwned
+                  ? 'Selecciona en cuál de los 3 slots deseas ubicar este fondo:'
+                  : 'Costo: ${bg.price} monedas. Selecciona en cuál de los 3 slots deseas guardarlo:',
+              style: const TextStyle(fontSize: 13, color: GarabuTheme.textSecondary),
             ),
             const SizedBox(height: 16),
             for (int i = 0; i < 3; i++) ...[
@@ -195,11 +224,13 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
 
     if (chosenSlot == null) return;
 
+    ref.read(audioServiceProvider).playCoin();
     await petRepo.updateBackgroundSlot(
       petId: pet.id,
       coupleId: pet.coupleId,
       slotIndex: chosenSlot,
       customUrl: bg.assetPath,
+      price: alreadyOwned ? 0 : bg.price,
     );
   }
 
@@ -378,221 +409,55 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
 
           // Contenido de la pestaña
           if (_selectedTab == 0) ...[
-            // Pestaña Comida (Frutas + Agua)
+            // Pestaña Comida dividida en 2 secciones: Principal (para juegos) + Especiales (platos y bebidas)
             Expanded(
-              child: GridView.builder(
-                shrinkWrap: true,
-                itemCount: kAvailableFruits.length,
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  crossAxisSpacing: 10,
-                  mainAxisSpacing: 12,
-                  childAspectRatio: 0.78,
-                ),
-                itemBuilder: (context, index) {
-                  final fruit = kAvailableFruits[index];
-                  final isDrawn = drawnFruits.containsKey(fruit.key);
-                  final count = inventory[fruit.key] ?? 0;
-                  final isAnimating = _animatingItemKey == fruit.key;
-
-                  return AnimatedScale(
-                    scale: isAnimating ? 1.08 : 1.0,
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutBack,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: GarabuTheme.paperWhite,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: isAnimating ? GarabuTheme.primaryBrown : GarabuTheme.warmSand.withValues(alpha: 0.7),
-                          width: isAnimating ? 2.0 : 1.2,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.03),
-                            blurRadius: 4,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      padding: const EdgeInsets.all(6),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          // Botón del alimento con contador instantáneo
-                          Stack(
-                            alignment: Alignment.topRight,
-                            children: [
-                              InkWell(
-                                onTap: () {
-                                  if (!isDrawn) {
-                                    Navigator.of(context).pop();
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute(
-                                        builder: (_) => FruitCanvasScreen(pet: pet, fruit: fruit),
-                                      ),
-                                    );
-                                  } else {
-                                    _onBuyItem(fruit.key, fruit.price);
-                                  }
-                                },
-                                borderRadius: BorderRadius.circular(24),
-                                child: Container(
-                                  width: 44,
-                                  height: 44,
-                                  decoration: BoxDecoration(
-                                    color: fruit.color,
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: Colors.white,
-                                      width: 2.5,
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: fruit.color.withValues(alpha: 0.4),
-                                        blurRadius: 6,
-                                        offset: const Offset(0, 2),
-                                      ),
-                                    ],
-                                  ),
-                                  child: Icon(
-                                    isDrawn ? Icons.add_shopping_cart_rounded : Icons.edit_rounded,
-                                    size: 20,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ),
-                              if (count > 0)
-                                Positioned(
-                                  right: -2,
-                                  top: -2,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                    decoration: BoxDecoration(
-                                      color: GarabuTheme.deepEspresso,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      '$count',
-                                      style: const TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 5),
-
-                          // Nombre
-                          Text(
-                            fruit.name,
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: GarabuTheme.deepEspresso,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-
-                          // Precio e Interacción (SIN SNACKBAR)
-                          if (!isDrawn)
-                            InkWell(
-                              onTap: () {
-                                Navigator.of(context).pop();
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => FruitCanvasScreen(pet: pet, fruit: fruit),
-                                  ),
-                                );
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: GarabuTheme.warmSand.withValues(alpha: 0.5),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: const Text(
-                                  'Dibujar',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
-                                    color: GarabuTheme.primaryBrown,
-                                  ),
-                                ),
-                              ),
-                            )
-                          else
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                InkWell(
-                                  onTap: () => _onBuyItem(fruit.key, fruit.price),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFFFF8E1),
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(color: const Color(0xFFFFD54F), width: 0.8),
-                                    ),
-                                    child: Text(
-                                      '🪙 ${fruit.price}',
-                                      style: const TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                        color: Color(0xFFE65100),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 3),
-                                Tooltip(
-                                  message: 'Redibujar',
-                                  child: InkWell(
-                                    onTap: () {
-                                      Navigator.of(context).pop();
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                          builder: (_) => FruitCanvasScreen(pet: pet, fruit: fruit),
-                                        ),
-                                      );
-                                    },
-                                    child: const Padding(
-                                      padding: EdgeInsets.all(2.0),
-                                      child: Icon(Icons.edit_rounded, size: 12, color: GarabuTheme.textSecondary),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
+              child: ListView(
+                children: [
+                  _buildFoodSectionHeader(
+                    title: 'Principal',
+                    subtitle: '6 frutas y agua · usados en los minijuegos',
+                  ),
+                  const SizedBox(height: 8),
+                  _buildFoodGrid(
+                    context: context,
+                    items: kAvailableFruits,
+                    pet: pet,
+                    drawnFruits: drawnFruits,
+                    inventory: inventory,
+                  ),
+                  const SizedBox(height: 18),
+                  _buildFoodSectionHeader(
+                    title: 'Especiales',
+                    subtitle: 'Platos fuertes y bebidas · nutren más (solo alacena)',
+                  ),
+                  const SizedBox(height: 8),
+                  _buildFoodGrid(
+                    context: context,
+                    items: kSpecialFoodItems,
+                    pet: pet,
+                    drawnFruits: drawnFruits,
+                    inventory: inventory,
+                  ),
+                  const SizedBox(height: 10),
+                ],
               ),
             ),
           ] else if (_selectedTab == 1) ...[
-            // Pestaña Ropa (25 Accesorios en 5 categorías: Lazos, Lentes, Gorras, Sombreros, Zapatos)
+            // Pestaña Ropa (25 Accesorios en 5 categorías limpias sin emojis)
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
               child: Row(
                 children: [
-                  _buildCategoryPill('🎀 Lazos', ClothingCategory.bows),
+                  _buildCategoryPill('Lazos', ClothingCategory.bows),
                   const SizedBox(width: 8),
-                  _buildCategoryPill('👓 Lentes', ClothingCategory.glasses),
+                  _buildCategoryPill('Lentes', ClothingCategory.glasses),
                   const SizedBox(width: 8),
-                  _buildCategoryPill('🧢 Gorras', ClothingCategory.caps),
+                  _buildCategoryPill('Gorras', ClothingCategory.caps),
                   const SizedBox(width: 8),
-                  _buildCategoryPill('🎩 Sombreros', ClothingCategory.hats),
+                  _buildCategoryPill('Sombreros', ClothingCategory.hats),
                   const SizedBox(width: 8),
-                  _buildCategoryPill('👟 Zapatos', ClothingCategory.shoes),
+                  _buildCategoryPill('Zapatos', ClothingCategory.shoes),
                 ],
               ),
             ),
@@ -829,6 +694,255 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
           ],
         ],
       ),
+    );
+  }
+
+  Widget _buildFoodSectionHeader({
+    required String title,
+    required String subtitle,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.bold,
+                  color: GarabuTheme.deepEspresso,
+                ),
+              ),
+              Text(
+                subtitle,
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: GarabuTheme.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFoodGrid({
+    required BuildContext context,
+    required List<FruitInfo> items,
+    required PetModel pet,
+    required Map<String, String> drawnFruits,
+    required Map<String, int> inventory,
+  }) {
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: items.length,
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: 10,
+        mainAxisSpacing: 10,
+        childAspectRatio: 0.78,
+      ),
+      itemBuilder: (context, index) {
+        final fruit = items[index];
+        final isDrawn = drawnFruits.containsKey(fruit.key);
+        final count = inventory[fruit.key] ?? 0;
+        final isAnimating = _animatingItemKey == fruit.key;
+        final canAfford = pet.coins >= fruit.price;
+        final restorePct = (fruit.restoreAmount * 100).round();
+
+        return AnimatedScale(
+          scale: isAnimating ? 1.08 : 1.0,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutBack,
+          child: Container(
+            decoration: BoxDecoration(
+              color: GarabuTheme.paperWhite,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: isAnimating
+                    ? GarabuTheme.primaryBrown
+                    : GarabuTheme.warmSand.withValues(alpha: 0.7),
+                width: isAnimating ? 2.0 : 1.2,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.03),
+                  blurRadius: 4,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            padding: const EdgeInsets.all(6),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Stack(
+                  alignment: Alignment.topRight,
+                  children: [
+                    InkWell(
+                      onTap: () {
+                        if (!isDrawn) {
+                          Navigator.of(context).pop();
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => FruitCanvasScreen(pet: pet, fruit: fruit),
+                            ),
+                          );
+                        } else {
+                          _onBuyItem(pet, fruit.key, fruit.price);
+                        }
+                      },
+                      borderRadius: BorderRadius.circular(24),
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: fruit.color,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2.5),
+                          boxShadow: [
+                            BoxShadow(
+                              color: fruit.color.withValues(alpha: 0.4),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Icon(
+                          isDrawn
+                              ? (fruit.isDrink
+                                  ? Icons.local_drink_rounded
+                                  : Icons.add_shopping_cart_rounded)
+                              : Icons.edit_rounded,
+                          size: 20,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    if (count > 0)
+                      Positioned(
+                        right: -2,
+                        top: -2,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: GarabuTheme.deepEspresso,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '$count',
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  fruit.name,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.bold,
+                    color: GarabuTheme.deepEspresso,
+                  ),
+                ),
+                Text(
+                  fruit.isDrink ? '+$restorePct% sed' : '+$restorePct% hambre',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w600,
+                    color: fruit.isDrink ? const Color(0xFF0288D1) : GarabuTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                if (!isDrawn)
+                  InkWell(
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => FruitCanvasScreen(pet: pet, fruit: fruit),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: GarabuTheme.warmSand.withValues(alpha: 0.5),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Text(
+                        'Dibujar',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: GarabuTheme.primaryBrown,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      InkWell(
+                        onTap: () => _onBuyItem(pet, fruit.key, fruit.price),
+                        child: Opacity(
+                          opacity: canAfford ? 1.0 : 0.45,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFF8E1),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: const Color(0xFFFFD54F), width: 0.8),
+                            ),
+                            child: Text(
+                              '${fruit.price}',
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFFE65100),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 3),
+                      Tooltip(
+                        message: 'Redibujar',
+                        child: InkWell(
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => FruitCanvasScreen(pet: pet, fruit: fruit),
+                              ),
+                            );
+                          },
+                          child: const Padding(
+                            padding: EdgeInsets.all(2.0),
+                            child: Icon(Icons.edit_rounded, size: 12, color: GarabuTheme.textSecondary),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 

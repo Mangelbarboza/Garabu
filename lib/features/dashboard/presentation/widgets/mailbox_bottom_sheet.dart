@@ -49,9 +49,11 @@ class MailboxBottomSheet extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Escríbele una nota especial a tu pareja:',
-              style: TextStyle(color: GarabuTheme.textSecondary, fontSize: 13),
+            Text(
+              couple.isSoloMode
+                  ? 'Escribe una nota o recuerdo personal para tu buzón:'
+                  : 'Escríbele una nota especial a tu pareja:',
+              style: const TextStyle(color: GarabuTheme.textSecondary, fontSize: 13),
             ),
             const SizedBox(height: 12),
             Container(
@@ -149,10 +151,10 @@ class MailboxBottomSheet extends ConsumerWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  const Text(
                     'Buzón de Cartas',
                     style: TextStyle(
                       fontSize: 20,
@@ -160,10 +162,12 @@ class MailboxBottomSheet extends ConsumerWidget {
                       color: GarabuTheme.deepEspresso,
                     ),
                   ),
-                  SizedBox(height: 2),
+                  const SizedBox(height: 2),
                   Text(
-                    'Notas y mensajes privados entre ustedes',
-                    style: TextStyle(
+                    couple.isSoloMode
+                        ? 'Tu diario de notas y cartas personales'
+                        : 'Notas y mensajes privados entre ustedes',
+                    style: const TextStyle(
                       fontSize: 13,
                       color: GarabuTheme.textSecondary,
                     ),

@@ -63,7 +63,22 @@ class P2PGameSession {
       {'urls': 'stun:stun.l.google.com:19302'},
       {'urls': 'stun:stun1.l.google.com:19302'},
       {'urls': 'stun:stun2.l.google.com:19302'},
-      {'urls': 'stun:stun.cloudflare.com:3478'},
+      {'urls': 'stun:openrelay.metered.ca:80'},
+      {
+        'urls': 'turn:openrelay.metered.ca:80',
+        'username': 'openrelayproject',
+        'credential': 'openrelayproject',
+      },
+      {
+        'urls': 'turn:openrelay.metered.ca:443',
+        'username': 'openrelayproject',
+        'credential': 'openrelayproject',
+      },
+      {
+        'urls': 'turn:openrelay.metered.ca:443?transport=tcp',
+        'username': 'openrelayproject',
+        'credential': 'openrelayproject',
+      },
     ],
     'sdpSemantics': 'unified-plan',
   };
@@ -106,7 +121,25 @@ class P2PGameSession {
     final updatedAt = updatedAtRaw != null ? DateTime.tryParse(updatedAtRaw) : null;
     if (updatedAt == null) return false;
     final refNow = now ?? DateTime.now();
-    return refNow.difference(updatedAt).inSeconds.abs() <= 180;
+    final diffSeconds = updatedAt.isUtc
+        ? refNow.toUtc().difference(updatedAt).inSeconds.abs()
+        : refNow.difference(updatedAt).inSeconds.abs();
+    return diffSeconds <= 180;
+  }
+
+  /// Verifica que la respuesta SDP recibida pertenece realmente a la sesión activa del Host
+  /// y no es un residuo viejo de una partida anterior.
+  static bool canApplyAnswerForSession({
+    required Map<String, dynamic>? activeP2P,
+    required String? sessionId,
+  }) {
+    if (activeP2P == null || sessionId == null || sessionId.isEmpty) return false;
+    if (activeP2P['sessionId'] != sessionId) return false;
+    if (activeP2P['status'] != 'connected_handshake') return false;
+    final answerSessionId = activeP2P['answerSessionId'] as String?;
+    if (answerSessionId != null && answerSessionId != sessionId) return false;
+    final answerSdp = activeP2P['answerSdp'] as String?;
+    return answerSdp != null && answerSdp.isNotEmpty;
   }
 
   /// Desempate determinístico cuando ambos entran al mismo tiempo y crean ofertas simultáneas.
@@ -157,14 +190,40 @@ class P2PGameSession {
     _connectTimeoutTimer?.cancel();
     _helloRetryTimer?.cancel();
     _pingTimer?.cancel();
-    try {
-      await _dc?.close();
-    } catch (_) {}
-    try {
-      await _pc?.close();
-    } catch (_) {}
+    final dc = _dc;
+    final pc = _pc;
     _dc = null;
     _pc = null;
+    try {
+      await dc?.close();
+    } catch (_) {}
+    try {
+      await pc?.close();
+    } catch (_) {}
+    try {
+      await pc?.dispose();
+    } catch (_) {}
+  }
+
+  Map<String, dynamic> _buildWaitingOfferPayload({
+    required String offerSdp,
+    required List<Map<String, dynamic>> offerCandidates,
+  }) {
+    return {
+      'sessionId': _sessionId,
+      'gameKey': gameKey,
+      'hostId': myUserId,
+      'hostName': myName,
+      'offerSdp': offerSdp,
+      'offerCandidates': offerCandidates,
+      'answerSdp': null,
+      'answerCandidates': null,
+      'answerSessionId': null,
+      'guestId': null,
+      'guestName': null,
+      'status': 'waiting_peer',
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+    };
   }
 
   Future<void> _createAsHost() async {
@@ -206,19 +265,13 @@ class P2PGameSession {
       return;
     }
 
-    // ESCRITURA #1 (única del Host): publica oferta con candidatos ICE+STUN incluidos
+    // ESCRITURA #1 (única del Host): publica oferta limpia con candidatos ICE+STUN incluidos
     await lobbyRepo.updateActiveP2PGame(
       coupleId: coupleId,
-      p2pData: {
-        'sessionId': _sessionId,
-        'gameKey': gameKey,
-        'hostId': myUserId,
-        'hostName': myName,
-        'offerSdp': fullOffer.sdp,
-        'offerCandidates': gatheredCandidates,
-        'status': 'waiting_peer',
-        'updatedAt': DateTime.now().toIso8601String(),
-      },
+      p2pData: _buildWaitingOfferPayload(
+        offerSdp: fullOffer.sdp!,
+        offerCandidates: gatheredCandidates,
+      ),
     );
 
     _setState(P2PConnectionState.waitingForPartner);
@@ -245,35 +298,27 @@ class P2PGameSession {
           await _closePeerOnly();
           await _joinAsGuest(data);
         } else {
-          // Nosotros conservamos prioridad de Host: republicamos nuestra oferta para que el otro se una
+          // Nosotros conservamos prioridad de Host: republicamos nuestra oferta limpia
           await lobbyRepo.updateActiveP2PGame(
             coupleId: coupleId,
-            p2pData: {
-              'sessionId': _sessionId,
-              'gameKey': gameKey,
-              'hostId': myUserId,
-              'hostName': myName,
-              'offerSdp': fullOffer.sdp,
-              'offerCandidates': gatheredCandidates,
-              'status': 'waiting_peer',
-              'updatedAt': DateTime.now().toIso8601String(),
-            },
+            p2pData: _buildWaitingOfferPayload(
+              offerSdp: fullOffer.sdp!,
+              offerCandidates: gatheredCandidates,
+            ),
           );
         }
         return;
       }
 
-      if (data['sessionId'] != _sessionId) return;
-
-      // Caso B: llegó la respuesta SDP del invitado
-      final answerSdp = data['answerSdp'] as String?;
-      if (answerSdp != null && answerSdp.isNotEmpty) {
+      // Caso B: llegó la respuesta SDP fresca del invitado para ESTA sesión
+      if (canApplyAnswerForSession(activeP2P: data, sessionId: _sessionId)) {
+        final answerSdp = data['answerSdp'] as String;
         _remoteAnswerApplied = true;
         _setState(P2PConnectionState.connecting);
         _startConnectTimeout();
         try {
           await _pc?.setRemoteDescription(RTCSessionDescription(answerSdp, 'answer'));
-          await _applyRemoteCandidates(data['answerCandidates']);
+          await _applyRemoteCandidates(data['answerCandidates'], remoteSdp: answerSdp);
         } catch (e) {
           debugPrint('Error aplicando respuesta SDP: $e');
           _setState(P2PConnectionState.error, errorMessage: 'Error conectando con tu pareja.');
@@ -286,7 +331,6 @@ class P2PGameSession {
     isHost = false;
     _sessionId = offerData['sessionId'] as String?;
     _setState(P2PConnectionState.connecting);
-    _startConnectTimeout();
 
     _pc = await createPeerConnection(_rtcConfig);
     _wirePeerConnectionCallbacks();
@@ -296,7 +340,7 @@ class P2PGameSession {
 
     final offerSdp = offerData['offerSdp'] as String;
     await _pc!.setRemoteDescription(RTCSessionDescription(offerSdp, 'offer'));
-    await _applyRemoteCandidates(offerData['offerCandidates']);
+    await _applyRemoteCandidates(offerData['offerCandidates'], remoteSdp: offerSdp);
 
     final answer = await _pc!.createAnswer({});
     final gatheredAnswerCandidates = <Map<String, dynamic>>[];
@@ -313,21 +357,25 @@ class P2PGameSession {
     final updatedPayload = Map<String, dynamic>.from(offerData);
     updatedPayload['answerSdp'] = fullAnswer.sdp;
     updatedPayload['answerCandidates'] = gatheredAnswerCandidates;
+    updatedPayload['answerSessionId'] = _sessionId;
     updatedPayload['guestId'] = myUserId;
     updatedPayload['guestName'] = myName;
     updatedPayload['status'] = 'connected_handshake';
-    updatedPayload['updatedAt'] = DateTime.now().toIso8601String();
+    updatedPayload['updatedAt'] = DateTime.now().toUtc().toIso8601String();
 
     await lobbyRepo.updateActiveP2PGame(
       coupleId: coupleId,
       p2pData: updatedPayload,
     );
+
+    _startConnectTimeout();
   }
 
   void _startConnectTimeout() {
+    if (_disposed || _peerConfirmed || _state == P2PConnectionState.connected) return;
     _connectTimeoutTimer?.cancel();
-    _connectTimeoutTimer = Timer(const Duration(seconds: 12), () {
-      if (_disposed || _state == P2PConnectionState.connected) return;
+    _connectTimeoutTimer = Timer(const Duration(seconds: 18), () {
+      if (_disposed || _peerConfirmed || _state == P2PConnectionState.connected) return;
       _setState(
         P2PConnectionState.error,
         errorMessage: 'La red tardó demasiado en enlazar P2P. Toca Reintentar.',
@@ -457,12 +505,14 @@ class P2PGameSession {
     });
   }
 
-  Future<void> _applyRemoteCandidates(dynamic rawList) async {
+  Future<void> _applyRemoteCandidates(dynamic rawList, {String? remoteSdp}) async {
     if (_pc == null || rawList is! List) return;
     for (final item in rawList) {
       if (item is Map) {
         final cand = item['c']?.toString() ?? '';
         if (cand.isEmpty) continue;
+        // Evitar duplicados si el candidato ya viene embebido dentro del SDP (Vanilla ICE)
+        if (remoteSdp != null && remoteSdp.contains(cand)) continue;
         try {
           await _pc!.addCandidate(
             RTCIceCandidate(
@@ -510,14 +560,18 @@ class P2PGameSession {
         'm': candidate.sdpMid,
         'i': candidate.sdpMLineIndex,
       });
-      if (raw.contains('typ srflx') && !gotSrflx) {
+      if (raw.contains('typ relay')) {
+        // Ya tenemos candidato TURN de respaldo además de host/srflx: cerramos rápido
+        srflxTimeout?.cancel();
+        srflxTimeout = Timer(const Duration(milliseconds: 250), finish);
+      } else if (raw.contains('typ srflx') && !gotSrflx) {
         gotSrflx = true;
-        // Ya tenemos IP pública STUN: damos 450 ms más para posibles candidatos extra
-        srflxTimeout = Timer(const Duration(milliseconds: 450), finish);
+        // Ya tenemos IP pública STUN: damos 900 ms extra por si llega también TURN
+        srflxTimeout = Timer(const Duration(milliseconds: 900), finish);
       }
     };
 
-    hardTimeout = Timer(const Duration(milliseconds: 2800), finish);
+    hardTimeout = Timer(const Duration(milliseconds: 3400), finish);
     await pc.setLocalDescription(desc);
     if (pc.iceGatheringState == RTCIceGatheringState.RTCIceGatheringStateComplete) {
       finish();
@@ -560,7 +614,7 @@ class P2PGameSession {
             'gameKey': gameKey,
             'hostId': myUserId,
             'status': 'cancelled',
-            'updatedAt': DateTime.now().toIso8601String(),
+            'updatedAt': DateTime.now().toUtc().toIso8601String(),
           },
         );
       } catch (_) {}

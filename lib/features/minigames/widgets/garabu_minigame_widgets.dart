@@ -300,6 +300,13 @@ class MinigameHudBar extends StatelessWidget {
   }
 }
 
+/// Rebalanceo económico para recompensas de minijuegos solitarios (8 a 25 monedas).
+int balanceSoloGameCoins(int rawCoins) {
+  if (rawCoins <= 8) return 8;
+  if (rawCoins <= 20) return rawCoins;
+  return (16 + min(9, ((rawCoins - 20) / 14.0).round())).clamp(8, 25).toInt();
+}
+
 /// Envía recompensas offline/online y muestra el modal minimalista de fin de partida.
 Future<void> finishSoloMinigame({
   required BuildContext context,
@@ -312,6 +319,7 @@ Future<void> finishSoloMinigame({
   required int exp,
   required VoidCallback onReplay,
 }) async {
+  final balancedCoins = balanceSoloGameCoins(coins);
   final authUser = ref.read(currentUserProvider);
   final userId = authUser?.id ?? couple?.user1Id;
 
@@ -324,7 +332,7 @@ Future<void> finishSoloMinigame({
           userId: userId,
           gameKey: gameKey,
           score: score,
-          coins: coins,
+          coins: balancedCoins,
           exp: exp,
           createdAt: DateTime.now(),
         ),
@@ -378,7 +386,7 @@ Future<void> finishSoloMinigame({
                 const Icon(Icons.monetization_on_rounded, color: Color(0xFFFFA000), size: 19),
                 const SizedBox(width: 5),
                 Text(
-                  '+$coins',
+                  '+$balancedCoins',
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.bold,

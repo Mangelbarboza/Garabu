@@ -290,7 +290,7 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
       couple: widget.couple,
       gameKey: 'batalla_cosquillas',
       score: _score,
-      coins: max(12, (_score / 2.2).round()),
+      coins: (8 + (_score / 75.0).round()).clamp(8, 25),
       exp: 45,
       onReplay: _startGame,
     );

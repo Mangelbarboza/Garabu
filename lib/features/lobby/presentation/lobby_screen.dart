@@ -5,6 +5,7 @@ import '../../../core/theme/garabu_theme.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../canvas/presentation/clothes_canvas_screen.dart';
 import '../../canvas/presentation/pet_naming_dialog.dart';
+import '../../dashboard/presentation/dashboard_screen.dart';
 import '../data/lobby_repository.dart';
 import '../domain/couple_model.dart';
 
@@ -63,6 +64,46 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     }
   }
 
+  Future<void> _startSoloMode() async {
+    final user = ref.read(currentUserProvider);
+    if (user == null || _isLoading) return;
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final lobbyRepo = ref.read(lobbyRepositoryProvider);
+      final soloCouple = await lobbyRepo.createSoloProfile(
+        user1Id: user.id,
+        user1Name: user.name,
+      );
+      try {
+        await ref.read(authRepositoryProvider).updateUserCoupleId(user.id, soloCouple.id);
+      } catch (e) {
+        debugPrint('Error silencioso en updateUserCoupleId: $e');
+      }
+      if (mounted) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => PetNamingDialog(couple: soloCouple),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = e.toString().replaceAll('Exception:', '').trim();
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
   Future<void> _joinWithCode() async {
     final user = ref.read(currentUserProvider);
     if (user == null) return;
@@ -94,12 +135,21 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
       }
 
       if (mounted) {
-        // Usuario 2 se dirige a la pantalla de espera y lienzo de prendas
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(
-            builder: (_) => ClothesCanvasScreen(couple: couple),
-          ),
-        );
+        // Si la mascota ya está creada (enlace a mascota soltera o pase de visita 24h), entrar directo al Dashboard
+        if (couple.status == 'ready' && couple.resolvedActivePetId != null) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) => DashboardScreen(couple: couple),
+            ),
+          );
+        } else {
+          // Onboarding inicial en pareja: Usuario 2 pasa a dibujar la prenda
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) => ClothesCanvasScreen(couple: couple),
+            ),
+          );
+        }
       }
     } catch (e) {
       setState(() {
@@ -356,7 +406,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
                   ] else ...[
                     // Contenido de Opción 2: Ingresar código
                     const Text(
-                      'Ingresa el código de 6 dígitos que te compartió tu pareja:',
+                      'Ingresa el código de 6 dígitos de tu pareja o un pase de visita de 24 horas:',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: GarabuTheme.textSecondary,
@@ -468,9 +518,9 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
         _buildModeCard(
           icon: Icons.person_rounded,
           title: 'Solo (Mascota personal)',
-          subtitle: 'Cuida tu propia mascota personal a tu ritmo sin vincular a nadie.',
-          isAvailable: false,
-          badgeLabel: 'Pronto',
+          subtitle: 'Crea y cuida tu Garabu a tu ritmo. Podrás enlazar una pareja o invitar visitas de 24 h después.',
+          isAvailable: true,
+          onTap: _isLoading ? null : _startSoloMode,
         ),
         const SizedBox(height: 14),
         _buildModeCard(

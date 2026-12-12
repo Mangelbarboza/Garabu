@@ -14,6 +14,15 @@ class CoupleModel {
   final String? user2PetId;
   final String? activePetId;
   final String status; // 'waiting_partner' | 'drawing_body' | 'drawing_clothes' | 'ready'
+  final String originMode; // 'couple' | 'solo'
+  final String? creatorUserId;
+  final int user1CareScore;
+  final int user2CareScore;
+  final Map<String, dynamic>? activeCustodyRequest;
+  final String? guestVisitCode;
+  final String? guestVisitUserId;
+  final String? guestVisitUserName;
+  final DateTime? guestVisitExpiresAt;
   final Map<String, int> gameRecords;
   final Map<String, dynamic>? activeTrivia;
   final Map<String, dynamic>? activePinturillo;
@@ -41,6 +50,15 @@ class CoupleModel {
     this.user2PetId,
     this.activePetId,
     required this.status,
+    this.originMode = 'couple',
+    this.creatorUserId,
+    this.user1CareScore = 0,
+    this.user2CareScore = 0,
+    this.activeCustodyRequest,
+    this.guestVisitCode,
+    this.guestVisitUserId,
+    this.guestVisitUserName,
+    this.guestVisitExpiresAt,
     this.gameRecords = const {},
     this.activeTrivia,
     this.activePinturillo,
@@ -55,6 +73,93 @@ class CoupleModel {
 
   String? get resolvedUser1PetId => user1PetId ?? petId;
   String? get resolvedActivePetId => activePetId ?? resolvedUser1PetId;
+  String get resolvedCreatorUserId =>
+      (creatorUserId != null && creatorUserId!.isNotEmpty) ? creatorUserId! : user1Id;
+
+  bool get isSoloMode => user2Id == null || user2Id!.isEmpty;
+  bool get isSoloOrigin => originMode == 'solo';
+  bool get isCoupleOrigin => !isSoloOrigin;
+
+  bool hasActiveGuestVisit([DateTime? now]) {
+    if (guestVisitUserId == null || guestVisitUserId!.isEmpty) return false;
+    if (guestVisitExpiresAt == null) return false;
+    return guestVisitExpiresAt!.isAfter(now ?? DateTime.now());
+  }
+
+  bool hasValidGuestPassCode([DateTime? now]) {
+    if (guestVisitCode == null || guestVisitCode!.isEmpty) return false;
+    if (guestVisitExpiresAt == null) return false;
+    return guestVisitExpiresAt!.isAfter(now ?? DateTime.now());
+  }
+
+  bool isGuestVisitor(String? uid, [DateTime? now]) {
+    if (uid == null || uid.isEmpty) return false;
+    return uid == guestVisitUserId && hasActiveGuestVisit(now);
+  }
+
+  bool isRealMember(String? uid) {
+    if (uid == null || uid.isEmpty) return false;
+    return uid == user1Id || uid == user2Id;
+  }
+
+  bool hasAccessForUser(String? uid, [DateTime? now]) {
+    return isRealMember(uid) || isGuestVisitor(uid, now);
+  }
+
+  bool hasCoParentOrGuest([DateTime? now]) => !isSoloMode || hasActiveGuestVisit(now);
+
+  Duration? guestVisitRemaining([DateTime? now]) {
+    if (guestVisitExpiresAt == null) return null;
+    final diff = guestVisitExpiresAt!.difference(now ?? DateTime.now());
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  /// Determina el ganador automático de una disputa de custodia según puntajes congelados de cuidado.
+  static String resolveCustodyWinnerId(CoupleModel couple) {
+    final req = couple.activeCustodyRequest;
+    final s1 = (req?['frozenUser1Score'] as num?)?.toInt() ?? couple.user1CareScore;
+    final s2 = (req?['frozenUser2Score'] as num?)?.toInt() ?? couple.user2CareScore;
+    if (s1 > s2) return couple.user1Id;
+    if (s2 > s1 && couple.user2Id != null && couple.user2Id!.isNotEmpty) {
+      return couple.user2Id!;
+    }
+
+    // Desempate 1: suma de récords en minijuegos
+    int g1 = 0;
+    int g2 = 0;
+    for (final entry in couple.gameRecords.entries) {
+      if (entry.key.endsWith('_${couple.user1Id}')) g1 += entry.value;
+      if (couple.user2Id != null && entry.key.endsWith('_${couple.user2Id}')) {
+        g2 += entry.value;
+      }
+    }
+    if (g1 > g2) return couple.user1Id;
+    if (g2 > g1 && couple.user2Id != null && couple.user2Id!.isNotEmpty) {
+      return couple.user2Id!;
+    }
+
+    // Desempate 2: creador original de la sala
+    return couple.resolvedCreatorUserId;
+  }
+
+  /// True si existe una solicitud/disputa de custodia cuyo plazo automático ya venció.
+  bool isCustodyDeadlineExpired([DateTime? now]) {
+    final req = activeCustodyRequest;
+    if (req == null) return false;
+    final targetNow = now ?? DateTime.now();
+    final reqStatus = req['status'] as String?;
+    if (reqStatus == 'pending') {
+      final rawAuto = req['autoApproveAt'] as String?;
+      final autoAt = rawAuto != null ? DateTime.tryParse(rawAuto) : null;
+      return autoAt != null && !targetNow.isBefore(autoAt);
+    }
+    if (reqStatus == 'disputed') {
+      final rawEnd = req['disputeEndsAt'] as String?;
+      final endAt = rawEnd != null ? DateTime.tryParse(rawEnd) : null;
+      return endAt != null && !targetNow.isBefore(endAt);
+    }
+    return false;
+  }
 
   bool hasUser1InteractedToday([DateTime? now]) {
     final target = now ?? DateTime.now();
@@ -69,6 +174,7 @@ class CoupleModel {
   }
 
   bool hasBothInteractedToday([DateTime? now]) {
+    if (isSoloMode) return hasUser1InteractedToday(now);
     return hasUser1InteractedToday(now) && hasUser2InteractedToday(now);
   }
 
@@ -113,6 +219,15 @@ class CoupleModel {
       'user2PetId': user2PetId,
       'activePetId': activePetId ?? petId ?? user1PetId,
       'status': status,
+      'originMode': originMode,
+      'creatorUserId': creatorUserId ?? user1Id,
+      'user1CareScore': user1CareScore,
+      'user2CareScore': user2CareScore,
+      'activeCustodyRequest': activeCustodyRequest,
+      'guestVisitCode': guestVisitCode,
+      'guestVisitUserId': guestVisitUserId,
+      'guestVisitUserName': guestVisitUserName,
+      'guestVisitExpiresAt': guestVisitExpiresAt?.toIso8601String(),
       'gameRecords': gameRecords,
       'activeTrivia': activeTrivia,
       'activePinturillo': activePinturillo,
@@ -140,8 +255,8 @@ class CoupleModel {
       id: docId,
       user1Id: map['user1Id'] ?? '',
       user1Name: map['user1Name'] ?? 'Pareja 1',
-      user2Id: map['user2Id'],
-      user2Name: map['user2Name'],
+      user2Id: map['user2Id'] as String?,
+      user2Name: map['user2Name'] as String?,
       inviteCode: map['inviteCode'] ?? '',
       streak: (map['streak'] as num?)?.toInt() ?? 1,
       lastStreakDate: map['lastStreakDate'] as String?,
@@ -154,6 +269,19 @@ class CoupleModel {
       user2PetId: rawUser2PetId,
       activePetId: rawActivePetId,
       status: map['status'] ?? 'waiting_partner',
+      originMode: (map['originMode'] as String?) ?? 'couple',
+      creatorUserId: (map['creatorUserId'] as String?) ?? (map['user1Id'] as String?),
+      user1CareScore: (map['user1CareScore'] as num?)?.toInt() ?? 0,
+      user2CareScore: (map['user2CareScore'] as num?)?.toInt() ?? 0,
+      activeCustodyRequest: map['activeCustodyRequest'] is Map<String, dynamic>
+          ? Map<String, dynamic>.from(map['activeCustodyRequest'] as Map<String, dynamic>)
+          : null,
+      guestVisitCode: map['guestVisitCode'] as String?,
+      guestVisitUserId: map['guestVisitUserId'] as String?,
+      guestVisitUserName: map['guestVisitUserName'] as String?,
+      guestVisitExpiresAt: map['guestVisitExpiresAt'] != null
+          ? DateTime.tryParse(map['guestVisitExpiresAt'])
+          : null,
       gameRecords: rawRecords,
       activeTrivia: map['activeTrivia'] is Map<String, dynamic>
           ? map['activeTrivia'] as Map<String, dynamic>
@@ -187,6 +315,7 @@ class CoupleModel {
     String? user1Name,
     String? user2Id,
     String? user2Name,
+    bool clearUser2 = false,
     String? inviteCode,
     int? streak,
     String? lastStreakDate,
@@ -197,6 +326,17 @@ class CoupleModel {
     String? user2PetId,
     String? activePetId,
     String? status,
+    String? originMode,
+    String? creatorUserId,
+    int? user1CareScore,
+    int? user2CareScore,
+    Map<String, dynamic>? activeCustodyRequest,
+    bool clearCustodyRequest = false,
+    String? guestVisitCode,
+    String? guestVisitUserId,
+    String? guestVisitUserName,
+    DateTime? guestVisitExpiresAt,
+    bool clearGuestVisit = false,
     Map<String, int>? gameRecords,
     Map<String, dynamic>? activeTrivia,
     Map<String, dynamic>? activePinturillo,
@@ -212,8 +352,8 @@ class CoupleModel {
       id: id ?? this.id,
       user1Id: user1Id ?? this.user1Id,
       user1Name: user1Name ?? this.user1Name,
-      user2Id: user2Id ?? this.user2Id,
-      user2Name: user2Name ?? this.user2Name,
+      user2Id: clearUser2 ? null : (user2Id ?? this.user2Id),
+      user2Name: clearUser2 ? null : (user2Name ?? this.user2Name),
       inviteCode: inviteCode ?? this.inviteCode,
       streak: streak ?? this.streak,
       lastStreakDate: lastStreakDate ?? this.lastStreakDate,
@@ -224,6 +364,17 @@ class CoupleModel {
       user2PetId: user2PetId ?? this.user2PetId,
       activePetId: activePetId ?? this.activePetId,
       status: status ?? this.status,
+      originMode: originMode ?? this.originMode,
+      creatorUserId: creatorUserId ?? this.creatorUserId,
+      user1CareScore: user1CareScore ?? this.user1CareScore,
+      user2CareScore: user2CareScore ?? this.user2CareScore,
+      activeCustodyRequest: clearCustodyRequest
+          ? null
+          : (activeCustodyRequest ?? this.activeCustodyRequest),
+      guestVisitCode: clearGuestVisit ? null : (guestVisitCode ?? this.guestVisitCode),
+      guestVisitUserId: clearGuestVisit ? null : (guestVisitUserId ?? this.guestVisitUserId),
+      guestVisitUserName: clearGuestVisit ? null : (guestVisitUserName ?? this.guestVisitUserName),
+      guestVisitExpiresAt: clearGuestVisit ? null : (guestVisitExpiresAt ?? this.guestVisitExpiresAt),
       gameRecords: gameRecords ?? this.gameRecords,
       activeTrivia: activeTrivia ?? this.activeTrivia,
       activePinturillo: activePinturillo ?? this.activePinturillo,

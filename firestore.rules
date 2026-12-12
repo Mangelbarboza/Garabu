@@ -11,12 +11,21 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isMemberOfCoupleData(data) {
+    function isRealMemberOfCoupleData(data) {
       return isSignedIn() && (
         data.get('user1Id', null) == request.auth.uid ||
         data.get('user2Id', null) == request.auth.uid ||
         request.auth.uid in data.get('memberIds', [])
       );
+    }
+
+    function isGuestOfCoupleData(data) {
+      return isSignedIn() &&
+        data.get('guestVisitUserId', null) == request.auth.uid;
+    }
+
+    function isMemberOfCoupleData(data) {
+      return isRealMemberOfCoupleData(data) || isGuestOfCoupleData(data);
     }
 
     function isCoupleMember(coupleId) {
@@ -26,24 +35,35 @@ service cloud.firestore {
         isMemberOfCoupleData(get(/databases/$(database)/documents/couples/$(coupleId)).data);
     }
 
+    function isRealCoupleMember(coupleId) {
+      return isSignedIn() &&
+        coupleId is string &&
+        exists(/databases/$(database)/documents/couples/$(coupleId)) &&
+        isRealMemberOfCoupleData(get(/databases/$(database)/documents/couples/$(coupleId)).data);
+    }
+
     // Perfiles privados de usuario: solo el titular puede leer, crear, actualizar o borrar su perfil.
     match /users/{userId} {
       allow get, create, update, delete: if isOwner(userId);
       allow list: if false;
     }
 
-    // Salas de pareja (y preparadas para futuros modos solo / poliamoroso vía memberIds).
+    // Salas (pareja, modo solitario, pase de visita 24h y custodia).
     match /couples/{coupleId} {
-      // Un miembro puede leer su sala; un usuario autenticado también puede buscar
-      // una sala en espera (waiting_partner) mediante código de invitación (limit <= 1).
       allow get: if resource != null && (
         isMemberOfCoupleData(resource.data) ||
-        (isSignedIn() && resource.data.get('status', '') == 'waiting_partner')
+        (isSignedIn() && resource.data.get('status', '') == 'waiting_partner') ||
+        (isSignedIn() && resource.data.get('user2Id', null) == null) ||
+        (isSignedIn() && resource.data.get('guestVisitCode', null) != null)
       );
 
+      // Consultas por código de invitación permanente o pase de visita 24h (limit <= 1).
       allow list: if isSignedIn() &&
-        resource.data.get('status', '') == 'waiting_partner' &&
-        request.query.limit <= 1;
+        request.query.limit <= 1 && (
+          resource.data.get('status', '') == 'waiting_partner' ||
+          resource.data.get('user2Id', null) == null ||
+          resource.data.get('guestVisitCode', null) != null
+        );
 
       // Al crear la sala, user1Id debe ser el usuario autenticado y user2Id debe iniciar vacío.
       allow create: if isSignedIn() &&
@@ -51,34 +71,53 @@ service cloud.firestore {
         request.resource.data.get('user2Id', null) == null;
 
       // Actualizar:
-      // 1) Miembro existente (sin alterar user1Id ni user2Id).
-      // 2) Segundo usuario uniéndose a una sala en espera (waiting_partner) con user2Id vacío.
+      // 1) Miembro real actualizando estado normal o resolviendo custodia/desvinculación
+      //    (user1Id debe seguir siendo uno de los dos titulares previos; user2Id igual o null).
+      // 2) Invitado temporal (24h) actualizando interacciones/juegos o saliendo de la visita.
+      // 3) Nuevo usuario uniéndose como pareja permanente (cuando user2Id == null).
+      // 4) Nuevo usuario uniéndose con código de visita temporal 24h.
       allow update: if (
-        isMemberOfCoupleData(resource.data) &&
+        isRealMemberOfCoupleData(resource.data) && (
+          request.resource.data.get('user1Id', null) == resource.data.get('user1Id', null) ||
+          request.resource.data.get('user1Id', null) == resource.data.get('user2Id', null)
+        ) && (
+          request.resource.data.get('user2Id', null) == resource.data.get('user2Id', null) ||
+          request.resource.data.get('user2Id', null) == null
+        )
+      ) || (
+        isGuestOfCoupleData(resource.data) &&
         request.resource.data.get('user1Id', null) == resource.data.get('user1Id', null) &&
-        request.resource.data.get('user2Id', null) == resource.data.get('user2Id', null)
+        request.resource.data.get('user2Id', null) == resource.data.get('user2Id', null) &&
+        request.resource.data.get('originMode', 'couple') == resource.data.get('originMode', 'couple') &&
+        request.resource.data.get('creatorUserId', null) == resource.data.get('creatorUserId', null) &&
+        request.resource.data.get('activeCustodyRequest', null) == resource.data.get('activeCustodyRequest', null)
       ) || (
         isSignedIn() &&
-        resource.data.get('status', '') == 'waiting_partner' &&
         resource.data.get('user2Id', null) == null &&
         request.resource.data.get('user1Id', null) == resource.data.get('user1Id', null) &&
         request.resource.data.get('user2Id', null) == request.auth.uid
+      ) || (
+        isSignedIn() &&
+        resource.data.get('guestVisitCode', null) != null &&
+        request.resource.data.get('user1Id', null) == resource.data.get('user1Id', null) &&
+        request.resource.data.get('user2Id', null) == resource.data.get('user2Id', null) &&
+        request.resource.data.get('guestVisitUserId', null) == request.auth.uid
       );
 
       allow delete: if false;
 
-      // Buzón de cartas: solo los miembros de la sala pueden leer y enviar cartas.
+      // Buzón de cartas: miembros (y visitas activas) pueden leer/enviar; miembros reales pueden limpiar al separar.
       match /letters/{letterId} {
         allow read: if isCoupleMember(coupleId);
         allow create: if isCoupleMember(coupleId) &&
           request.resource.data.get('senderId', null) == request.auth.uid;
         allow update: if isCoupleMember(coupleId) &&
           request.resource.data.get('senderId', null) == resource.data.get('senderId', null);
-        allow delete: if false;
+        allow delete: if isRealCoupleMember(coupleId);
       }
     }
 
-    // Mascotas: únicamente accesibles por los miembros de la sala (coupleId) propietaria.
+    // Mascotas: únicamente accesibles por los miembros (o visita activa) de la sala propietaria.
     match /pets/{petId} {
       allow get: if resource != null && isCoupleMember(resource.data.get('coupleId', ''));
       allow list: if false;

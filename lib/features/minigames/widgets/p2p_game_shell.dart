@@ -74,8 +74,16 @@ class P2PRoomController {
       ref.read(authRepositoryProvider).currentUser?.id ??
       couple.user1Id;
   bool get amUser1 => myUid == couple.user1Id;
-  String get myName => amUser1 ? couple.user1Name : (couple.user2Name ?? 'Tú');
-  String get partnerName => amUser1 ? (couple.user2Name ?? 'Pareja') : couple.user1Name;
+  String get myName => amUser1
+      ? couple.user1Name
+      : (couple.isGuestVisitor(myUid)
+          ? (couple.guestVisitUserName ?? 'Visita')
+          : (couple.user2Name ?? 'Tú'));
+  String get partnerName => amUser1
+      ? (couple.isSoloMode
+          ? (couple.hasActiveGuestVisit() ? (couple.guestVisitUserName ?? 'Visita') : 'Bot')
+          : (couple.user2Name ?? 'Pareja'))
+      : couple.user1Name;
   String get rivalName => isBotMode ? 'Bot' : partnerName;
 
   bool get isHost => isBotMode || (_session?.isHost ?? true);
@@ -84,6 +92,11 @@ class P2PRoomController {
 
   Future<void> connect() async {
     if (_disposed) return;
+    // En Modo Solitario sin visita de 24h activa, iniciar directamente contra el Bot
+    if (couple.isSoloMode && !couple.hasActiveGuestVisit()) {
+      startBotPractice();
+      return;
+    }
     await _session?.dispose();
     _session = P2PGameSession(
       lobbyRepo: ref.read(lobbyRepositoryProvider),
@@ -138,7 +151,7 @@ class P2PRoomController {
     if (_rewardClaimed) return;
     _rewardClaimed = true;
 
-    final coins = iWon ? 35 : (isDraw ? 20 : 15);
+    final coins = iWon ? 30 : (isDraw ? 18 : 12);
     await ref.read(petRepositoryProvider).applyMinigameOutcome(
           petId: pet.id,
           coinsDelta: coins,

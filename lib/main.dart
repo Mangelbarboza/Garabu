@@ -127,6 +127,14 @@ class AppRouter extends ConsumerWidget {
               return const LobbyScreen();
             }
 
+            // Si el usuario perdió acceso (custodia transferida, desvinculado o visita de 24h expirada)
+            if (!couple.hasAccessForUser(user.id)) {
+              Future.microtask(() {
+                ref.read(authRepositoryProvider).clearUserCoupleId(user.id);
+              });
+              return const LobbyScreen();
+            }
+
             if (couple.status == 'drawing_body') {
               if (user.id == couple.user1Id) {
                 return PetNamingDialog(couple: couple);
@@ -136,6 +144,9 @@ class AppRouter extends ConsumerWidget {
             }
 
             if (couple.status == 'drawing_clothes') {
+              if (couple.isSoloMode && user.id == couple.user1Id) {
+                return ClothesCanvasScreen(couple: couple);
+              }
               if (user.id == couple.user2Id) {
                 return ClothesCanvasScreen(couple: couple);
               } else {

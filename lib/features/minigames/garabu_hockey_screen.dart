@@ -257,7 +257,13 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
       widget.couple.user1Id;
   bool get _amUser1 => _myUid == widget.couple.user1Id;
   String get _myName => _amUser1 ? widget.couple.user1Name : (widget.couple.user2Name ?? 'Tú');
-  String get _partnerName => _amUser1 ? (widget.couple.user2Name ?? 'Pareja') : widget.couple.user1Name;
+  String get _partnerName => _amUser1
+      ? (widget.couple.isSoloMode
+          ? (widget.couple.hasActiveGuestVisit()
+              ? (widget.couple.guestVisitUserName ?? 'Visita')
+              : 'Bot')
+          : (widget.couple.user2Name ?? 'Pareja'))
+      : widget.couple.user1Name;
 
   bool get _isHostRole => _isBotPractice || (_p2p?.isHost ?? true);
   bool get _isLiveP2P => !_isBotPractice && _p2pState == P2PConnectionState.connected;
@@ -282,6 +288,18 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
       kRequiredFruitGameKeys[_random.nextInt(kRequiredFruitGameKeys.length)];
 
   Future<void> _startP2PConnection() async {
+    if (widget.couple.isSoloMode && !widget.couple.hasActiveGuestVisit()) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          setState(() {
+            _isBotPractice = true;
+            _matchFinished = false;
+            _rewardClaimedForMatch = false;
+          });
+        }
+      });
+      return;
+    }
     await _p2p?.dispose();
     _p2p = P2PGameSession(
       lobbyRepo: ref.read(lobbyRepositoryProvider),
@@ -487,7 +505,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   }
 
   Future<void> _claimEndOfMatchRewards({required bool iWon}) async {
-    final coins = iWon ? 35 : 15;
+    final coins = iWon ? 30 : 12;
     await ref.read(petRepositoryProvider).applyMinigameOutcome(
           petId: widget.pet.id,
           coinsDelta: coins,

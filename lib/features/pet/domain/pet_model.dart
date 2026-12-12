@@ -197,21 +197,22 @@ class PetModel {
   final DateTime createdAt;
   final DateTime updatedAt;
 
-  // Ritmos realistas de decaimiento y recarga
-  static const double kHungerFullDecayHours = 5.0; // ~20%/hora (3-4 comidas al día)
-  static const double kThirstFullDecayHours = 4.0; // ~25%/hora (hidratación constante)
-  static const double kAwakeFullDecayHours = 16.0; // ~6.25%/hora (1 día real despierto, cansado en la noche)
+  // Ritmos realistas y equilibrados de decaimiento y recarga
+  static const double kHungerFullDecayHours = 8.0; // ~12.5%/hora despierto
+  static const double kThirstFullDecayHours = 7.0; // ~14.3%/hora despierto
+  static const double kAwakeFullDecayHours = 12.0; // ~8.33%/hora despierto (ej. 8am → 8pm listo para dormir)
   static const double kSleepFullRechargeHours = 7.5; // ~13.3%/hora (noche completa de sueño)
-  static const double kHappinessFullDecayHours = 6.0; // ~16.7%/hora
+  static const double kHappinessFullDecayHours = 8.0; // ~12.5%/hora
+  static const double kSleepVitalSlowdownFactor = 3.0; // 3× más lento el hambre y sed al dormir
 
-  // Impacto de acciones y minijuegos
-  static const double kFruitHungerBoost = 0.30;
-  static const double kWaterThirstBoost = 0.35;
+  // Impacto suave de acciones y minijuegos
+  static const double kFruitHungerBoost = 0.26;
+  static const double kWaterThirstBoost = 0.32;
   static const double kPetHappinessBoost = 0.25;
-  static const double kGameHungerDrain = 0.15;
-  static const double kGameThirstDrain = 0.15;
-  static const double kGameEnergyDrain = 0.15;
-  static const double kGameHappinessBoost = 0.25;
+  static const double kGameHungerDrain = 0.03;
+  static const double kGameThirstDrain = 0.04;
+  static const double kGameEnergyDrain = 0.03;
+  static const double kGameHappinessBoost = 0.12;
 
   static const List<String> defaultPhrases = [
     '¡Te quiero un montón!',
@@ -236,7 +237,7 @@ class PetModel {
     this.drawnFruits = const {},
     this.foodInventory = const {},
     this.customPhrases = defaultPhrases,
-    this.coins = 999,
+    this.coins = 120,
     this.level = 1,
     this.experience = 0,
     this.lastFedAt,
@@ -274,23 +275,37 @@ class PetModel {
     return backgroundUrl;
   }
 
+  /// Calcula horas efectivas de decaimiento aplicando desaceleración 3× mientras duerme.
+  double _effectiveVitalDecayHours(DateTime anchor, DateTime now) {
+    final totalHours = now.difference(anchor).inSeconds / 3600.0;
+    if (totalHours <= 0) return 0.0;
+    if (!isSleeping) return totalHours;
+    final sleepStart = sleepStartedAt;
+    if (sleepStart == null || !sleepStart.isAfter(anchor)) {
+      return totalHours / kSleepVitalSlowdownFactor;
+    }
+    final awakeHours = (sleepStart.difference(anchor).inSeconds / 3600.0).clamp(0.0, totalHours);
+    final asleepHours = (totalHours - awakeHours).clamp(0.0, totalHours);
+    return awakeHours + (asleepHours / kSleepVitalSlowdownFactor);
+  }
+
   // Getters de salud y vitalidad normalizados (0.05 a 1.0) con cálculo continuo realista
   double hungerAt(DateTime now) {
     final anchor = lastFedAt ?? createdAt;
-    final diffHours = now.difference(anchor).inSeconds / 3600.0;
-    final lost = (diffHours > 0 ? diffHours : 0.0) / kHungerFullDecayHours;
+    final effHours = _effectiveVitalDecayHours(anchor, now);
+    final lost = effHours / kHungerFullDecayHours;
     return (hungerValue - lost).clamp(0.05, 1.0);
   }
 
   double thirstAt(DateTime now) {
     final anchor = lastWateredAt ?? createdAt;
-    final diffHours = now.difference(anchor).inSeconds / 3600.0;
-    final lost = (diffHours > 0 ? diffHours : 0.0) / kThirstFullDecayHours;
+    final effHours = _effectiveVitalDecayHours(anchor, now);
+    final lost = effHours / kThirstFullDecayHours;
     return (thirstValue - lost).clamp(0.05, 1.0);
   }
 
   /// Energía continua realista:
-  /// - Despierto: aguanta ~1 día real (16h de 100% a 0%, ~6.25%/hora) para llegar cansado a la noche.
+  /// - Despierto: aguanta 12h reales (100% → 0%, ~8.3%/hora) para llegar con sueño a la noche.
   /// - Dormido: recarga continuamente (+13.3%/hora, ~7.5h de 0% a 100%).
   double energyAt(DateTime now) {
     if (isSleeping) {
@@ -426,7 +441,7 @@ class PetModel {
             .toList() ??
         PetModel.defaultPhrases;
 
-    final rawCoins = (map['coins'] as num?)?.toInt() ?? 999;
+    final rawCoins = (map['coins'] as num?)?.toInt() ?? 120;
     final rawHungerValue = (map['hungerValue'] as num?)?.toDouble() ?? 1.0;
     final rawThirstValue = (map['thirstValue'] as num?)?.toDouble() ?? 1.0;
     final rawHappinessValue = (map['happinessValue'] as num?)?.toDouble() ?? 1.0;

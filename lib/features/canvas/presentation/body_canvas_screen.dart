@@ -7,6 +7,7 @@ import '../../../core/theme/garabu_theme.dart';
 import '../../../core/utils/flood_fill.dart';
 import '../../../core/widgets/notebook_background.dart';
 import '../../dashboard/presentation/dashboard_screen.dart';
+import 'clothes_canvas_screen.dart';
 import '../../lobby/data/lobby_repository.dart';
 import '../../lobby/domain/couple_model.dart';
 import '../../pet/data/pet_repository.dart';
@@ -155,12 +156,30 @@ class _BodyCanvasScreenState extends ConsumerState<BodyCanvasScreen> {
         return;
       }
 
-      // 3. Flujo inicial de Onboarding: Notificar en Firestore que el cuerpo está listo y le toca a Usuario 2
+      // 3. Flujo inicial de Onboarding: guardar cuerpo y pasar a ropa
       await lobbyRepo.updateCoupleStatus(
         widget.couple.id,
         'drawing_clothes',
         petId: pet.id,
       );
+
+      // Si es Modo Solitario, el mismo usuario dibuja su primera prenda de inmediato
+      if (widget.couple.isSoloMode) {
+        if (mounted) {
+          final updatedCouple = widget.couple.copyWith(
+            petId: pet.id,
+            user1PetId: pet.id,
+            activePetId: pet.id,
+            status: 'drawing_clothes',
+          );
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) => ClothesCanvasScreen(couple: updatedCouple),
+            ),
+          );
+        }
+        return;
+      }
 
       setState(() {
         _isWaitingClothes = true;

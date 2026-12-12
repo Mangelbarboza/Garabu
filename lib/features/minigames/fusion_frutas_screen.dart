@@ -487,7 +487,7 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
     setState(() => _isGameOver = true);
     _tickTimer?.cancel();
 
-    final earnedCoins = max(12, (_score / 18.0).round()) + (_waterGlassesMade * 25);
+    final earnedCoins = (10 + (_score / 120.0).round() + (_waterGlassesMade * 5)).clamp(10, 30);
     final authUser = ref.read(currentUserProvider);
     final userId = authUser?.id ?? widget.couple?.user1Id;
 

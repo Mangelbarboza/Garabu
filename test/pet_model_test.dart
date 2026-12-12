@@ -1,8 +1,11 @@
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:garabu/features/pet/data/pet_repository.dart';
-import 'package:garabu/features/pet/domain/pet_model.dart';
+import 'package:garabu/features/lobby/data/lobby_repository.dart';
 import 'package:garabu/features/lobby/domain/couple_model.dart';
+import 'package:garabu/features/minigames/widgets/garabu_minigame_widgets.dart';
+import 'package:garabu/features/pet/data/pet_repository.dart';
+import 'package:garabu/features/pet/domain/food_catalog.dart';
+import 'package:garabu/features/pet/domain/pet_model.dart';
 
 void main() {
   group('Pet & Couple Models Tests', () {
@@ -256,7 +259,7 @@ void main() {
       expect(recreated.offsetY, -8.0);
     });
 
-    test('PetModel calcula vitales continuos realistas (hambre, sed, sueño y bienestar)', () {
+    test('PetModel calcula vitales continuos equilibrados (12h sueño, 8h hambre, 7h sed y desaceleración al dormir)', () {
       final now = DateTime.now();
       final petAwake = PetModel(
         id: 'pet_energy',
@@ -270,25 +273,30 @@ void main() {
         isSleeping: false,
         hungerValue: 1.0,
         thirstValue: 1.0,
-        energyValue: 0.85,
-        lastFedAt: now.subtract(const Duration(hours: 2)), // 2h sin comer -> 1.0 - 2/5 = 0.60
-        lastWateredAt: now.subtract(const Duration(hours: 2)), // 2h sin agua -> 1.0 - 2/4 = 0.50
-        lastSleptAt: now.subtract(const Duration(hours: 2)), // 2h despierto -> 0.85 - 2/16 = 0.725
+        energyValue: 1.0,
+        lastFedAt: now.subtract(const Duration(hours: 2)), // 2h sin comer -> 1.0 - 2/8 = 0.75
+        lastWateredAt: now.subtract(const Duration(hours: 2)), // 2h sin agua -> 1.0 - 2/7 = 0.714
+        lastSleptAt: now.subtract(const Duration(hours: 6)), // 6h despierto -> 1.0 - 6/12 = 0.50
         createdAt: now,
         updatedAt: now,
       );
 
-      expect(petAwake.hunger, closeTo(0.60, 0.02));
-      expect(petAwake.thirst, closeTo(0.50, 0.02));
-      expect(petAwake.energy, closeTo(0.725, 0.015));
+      expect(petAwake.hunger, closeTo(0.75, 0.02));
+      expect(petAwake.thirst, closeTo(0.714, 0.02));
+      expect(petAwake.energy, closeTo(0.50, 0.015));
 
-      // Al dormir 1 hora recarga ~13.3% (1 / 7.5)
+      // Al dormir 3 horas: energía recarga +3/7.5 = +0.40, hambre baja 3× más lento (3h/3 = 1h -> 1.0 - 1/8 = 0.875)
       final petSleeping = petAwake.copyWith(
         isSleeping: true,
-        energyValue: 0.75,
-        sleepStartedAt: now.subtract(const Duration(hours: 1)),
+        hungerValue: 1.0,
+        thirstValue: 1.0,
+        energyValue: 0.45,
+        lastFedAt: now.subtract(const Duration(hours: 3)),
+        lastWateredAt: now.subtract(const Duration(hours: 3)),
+        sleepStartedAt: now.subtract(const Duration(hours: 3)),
       );
-      expect(petSleeping.energy, closeTo(0.883, 0.015));
+      expect(petSleeping.energy, closeTo(0.85, 0.015));
+      expect(petSleeping.hunger, closeTo(0.875, 0.015));
       expect(petSleeping.isFullyRested, false);
 
       // Si duerme 8 horas queda 100% descansado
@@ -302,11 +310,11 @@ void main() {
 
       final map = petSleeping.toMap();
       final fromMap = PetModel.fromMap(map, 'pet_energy');
-      expect(fromMap.energyValue, 0.75);
+      expect(fromMap.energyValue, 0.45);
       expect(fromMap.isSleeping, true);
     });
 
-    test('PetRepository.applyMinigameOutcome gasta 15% comida/agua/sueño y sube bienestar', () async {
+    test('PetRepository.applyMinigameOutcome gasta suavemente (-3% hambre, -4% sed, -3% energía)', () async {
       final repo = PetRepository();
       final pet = await repo.createPet(
         coupleId: 'cpl_game_vitals',
@@ -318,20 +326,116 @@ void main() {
         ),
       );
 
+      expect(pet.coins, 120);
+
       await repo.applyMinigameOutcome(
         petId: pet.id,
-        coinsDelta: 30,
+        coinsDelta: 20,
         expDelta: 40,
       );
 
       final updated = await repo.getPet(pet.id);
       expect(updated, isNotNull);
-      expect(updated!.coins, pet.coins + 30);
+      expect(updated!.coins, 140);
       expect(updated.experience, 40);
-      expect(updated.hunger, closeTo(0.85, 0.02));
-      expect(updated.thirst, closeTo(0.85, 0.02));
-      expect(updated.energy, closeTo(0.85, 0.02));
-      expect(updated.happiness, closeTo(1.0, 0.02));
+      expect(updated.hunger, closeTo(0.97, 0.015));
+      expect(updated.thirst, closeTo(0.96, 0.015));
+      expect(updated.energy, closeTo(0.97, 0.015));
+      expect(updated.happiness, closeTo(1.0, 0.015));
+    });
+
+    test('Catálogo de comida separa 7 principales y 6 especiales (3 platos fuertes y 3 bebidas) y rebalancea economía', () async {
+      expect(kAvailableFruits.length, 7);
+      expect(kSpecialFoodItems.length, 6);
+      expect(kAllFoodItems.length, 13);
+      expect(kSpecialFoodItems.where((f) => f.isDrink).length, 3);
+      expect(kSpecialFoodItems.where((f) => !f.isDrink).length, 3);
+      expect(findFoodInfoByKey('malteada')?.isDrink, true);
+      expect(findFoodInfoByKey('ramen')?.restoreAmount, 0.70);
+      expect(balanceSoloGameCoins(500), 25);
+      expect(balanceSoloGameCoins(14), 14);
+
+      final repo = PetRepository();
+      final pet = await repo.createPet(
+        coupleId: 'cpl_econ',
+        name: 'Ahorrador',
+        bodyBytes: Uint8List.fromList([1, 2, 3]),
+        eyesConfig: const EyesConfig(
+          leftEye: RelativePoint(x: 0.4, y: 0.4),
+          rightEye: RelativePoint(x: 0.6, y: 0.4),
+        ),
+      );
+      // No permite comprar algo más caro que las monedas actuales
+      await repo.buyFruit(petId: pet.id, fruitKey: 'ramen', quantity: 1, price: 999);
+      final afterBlocked = await repo.getPet(pet.id);
+      expect(afterBlocked!.coins, 120);
+      expect(afterBlocked.foodInventory['ramen'], isNull);
+
+      // Sí permite comprar dentro del presupuesto
+      await repo.buyFruit(petId: pet.id, fruitKey: 'malteada', quantity: 1, price: 56);
+      final afterBought = await repo.getPet(pet.id);
+      expect(afterBought!.coins, 64);
+      expect(afterBought.foodInventory['malteada'], 1);
+    });
+
+    test('Modo solitario, pase de visita 24h y sistema de custodia única funcionan de extremo a extremo', () async {
+      final lobby = LobbyRepository();
+
+      // 1) Modo solitario + pase de visita 24h + expiración
+      final solo = await lobby.createSoloProfile(user1Id: 'u_solo', user1Name: 'Angel');
+      expect(solo.isSoloMode, true);
+      expect(solo.isSoloOrigin, true);
+      expect(solo.status, 'drawing_body');
+
+      final pass = await lobby.createGuestVisitPass(solo.id);
+      final joinedGuest = await lobby.joinWithCode(
+        code: pass.code,
+        user2Id: 'u_guest',
+        user2Name: 'Visita',
+      );
+      expect(joinedGuest.isGuestVisitor('u_guest'), true);
+      expect(joinedGuest.hasAccessForUser('u_guest'), true);
+      // Después de 25 horas la visita expira automáticamente
+      final in25h = DateTime.now().add(const Duration(hours: 25));
+      expect(joinedGuest.isGuestVisitor('u_guest', in25h), false);
+      expect(joinedGuest.hasAccessForUser('u_guest', in25h), false);
+
+      // 2) Pareja de origen conjunto -> solicitud de custodia -> rechazo -> disputa -> decisión automática por cuidado
+      final invite = await lobby.createCoupleInvite(user1Id: 'u1', user1Name: 'Angel');
+      final linked = await lobby.joinWithCode(
+        code: invite.inviteCode,
+        user2Id: 'u2',
+        user2Name: 'Nicole',
+      );
+      expect(linked.isCoupleOrigin, true);
+
+      // u2 acumula más puntos de cuidado
+      await lobby.recordUserInteraction(coupleId: linked.id, userId: 'u2');
+      await lobby.recordGameScore(coupleId: linked.id, gameKey: 'salto_garabu', userId: 'u2', score: 50);
+
+      await lobby.requestCustody(
+        coupleId: linked.id,
+        requesterId: 'u1',
+        requesterName: 'Angel',
+      );
+      var state = await lobby.getCouple(linked.id);
+      expect(state!.activeCustodyRequest?['status'], 'pending');
+      expect(state.activeCustodyRequest?['frozenUser2Score'], greaterThan(state.activeCustodyRequest?['frozenUser1Score']));
+
+      await lobby.rejectCustodyRequest(coupleId: linked.id, rejecterId: 'u2');
+      state = await lobby.getCouple(linked.id);
+      expect(state!.activeCustodyRequest?['status'], 'disputed');
+
+      final winnerId = await lobby.resolveCustodyAutomatically(linked.id);
+      expect(winnerId, 'u2');
+
+      final resolved = await lobby.getCouple(linked.id);
+      expect(resolved!.user1Id, 'u2');
+      expect(resolved.user2Id, isNull);
+      expect(resolved.isSoloMode, true);
+      expect(resolved.isSoloOrigin, true);
+      expect(resolved.hasAccessForUser('u2'), true);
+      expect(resolved.hasAccessForUser('u1'), false);
     });
 
     test('CoupleModel serializa y deserializa activeTrivia y activePinturillo', () {

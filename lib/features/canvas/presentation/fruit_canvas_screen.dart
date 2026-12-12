@@ -7,33 +7,12 @@ import '../../../core/utils/flood_fill.dart';
 import '../../../core/utils/image_utils.dart';
 import '../../../core/widgets/notebook_background.dart';
 import '../../pet/data/pet_repository.dart';
+import '../../pet/domain/food_catalog.dart';
 import '../../pet/domain/pet_model.dart';
 import 'widgets/drawing_canvas.dart';
 import 'widgets/canvas_toolbar.dart';
 
-class FruitInfo {
-  final String key;
-  final String name;
-  final Color color;
-  final int price;
-
-  const FruitInfo({
-    required this.key,
-    required this.name,
-    required this.color,
-    this.price = 10,
-  });
-}
-
-const List<FruitInfo> kAvailableFruits = [
-  FruitInfo(key: 'agua', name: 'Agua', color: Color(0xFF29B6F6), price: 5),
-  FruitInfo(key: 'banano', name: 'Banano', color: Color(0xFFFBC02D), price: 8),
-  FruitInfo(key: 'manzana', name: 'Manzana', color: Color(0xFFE53935), price: 10),
-  FruitInfo(key: 'pera', name: 'Pera', color: Color(0xFF7CB342), price: 12),
-  FruitInfo(key: 'naranja', name: 'Naranja', color: Color(0xFFFB8C00), price: 15),
-  FruitInfo(key: 'uva', name: 'Uva', color: Color(0xFF8E24AA), price: 20),
-  FruitInfo(key: 'pina', name: 'Piña', color: Color(0xFFFDD835), price: 25),
-];
+export '../../pet/domain/food_catalog.dart';
 
 class FruitCanvasScreen extends ConsumerStatefulWidget {
   final PetModel pet;
@@ -71,7 +50,7 @@ class _FruitCanvasScreenState extends ConsumerState<FruitCanvasScreen> {
       _showStencil = false;
     }
 
-    // Seleccionar color inicial sugerido según la fruta elegida
+    // Seleccionar color inicial sugerido según el alimento elegido
     switch (widget.fruit.key) {
       case 'manzana':
         _selectedDrawColor = const Color(0xFFE53935);
@@ -90,6 +69,27 @@ class _FruitCanvasScreenState extends ConsumerState<FruitCanvasScreen> {
         break;
       case 'uva':
         _selectedDrawColor = const Color(0xFF7E57C2);
+        break;
+      case 'agua':
+        _selectedDrawColor = const Color(0xFF29B6F6);
+        break;
+      case 'pizza':
+        _selectedDrawColor = const Color(0xFFE65100);
+        break;
+      case 'hamburguesa':
+        _selectedDrawColor = const Color(0xFF8D6E63);
+        break;
+      case 'ramen':
+        _selectedDrawColor = const Color(0xFFD84315);
+        break;
+      case 'gaseosa':
+        _selectedDrawColor = const Color(0xFFD32F2F);
+        break;
+      case 'jugo':
+        _selectedDrawColor = const Color(0xFFFFA000);
+        break;
+      case 'malteada':
+        _selectedDrawColor = const Color(0xFFEC407A);
         break;
     }
   }
@@ -367,7 +367,150 @@ class _FruitStencilPainter extends CustomPainter {
       case 'agua':
         _drawWaterStencil(canvas, center, min(w, h) * 0.35, guidePaint);
         break;
+      case 'pizza':
+        _drawPizzaStencil(canvas, center, min(w, h) * 0.35, guidePaint);
+        break;
+      case 'hamburguesa':
+        _drawBurgerStencil(canvas, center, min(w, h) * 0.35, guidePaint);
+        break;
+      case 'ramen':
+        _drawRamenStencil(canvas, center, min(w, h) * 0.35, guidePaint);
+        break;
+      case 'gaseosa':
+        _drawSodaStencil(canvas, center, min(w, h) * 0.35, guidePaint);
+        break;
+      case 'jugo':
+        _drawJuiceStencil(canvas, center, min(w, h) * 0.35, guidePaint);
+        break;
+      case 'malteada':
+        _drawMilkshakeStencil(canvas, center, min(w, h) * 0.35, guidePaint);
+        break;
     }
+  }
+
+  void _drawPizzaStencil(Canvas canvas, Offset center, double r, Paint guidePaint) {
+    final slice = Path()
+      ..moveTo(center.dx, center.dy + r * 0.9)
+      ..lineTo(center.dx - r * 0.85, center.dy - r * 0.55)
+      ..quadraticBezierTo(center.dx, center.dy - r * 0.95, center.dx + r * 0.85, center.dy - r * 0.55)
+      ..close();
+    canvas.drawPath(slice, guidePaint);
+    // Borde de masa
+    final crust = Path()
+      ..moveTo(center.dx - r * 0.72, center.dy - r * 0.38)
+      ..quadraticBezierTo(center.dx, center.dy - r * 0.72, center.dx + r * 0.72, center.dy - r * 0.38);
+    canvas.drawPath(crust, guidePaint);
+    // Pepperonis
+    canvas.drawCircle(center + Offset(-r * 0.22, -r * 0.1), r * 0.14, guidePaint);
+    canvas.drawCircle(center + Offset(r * 0.22, -r * 0.15), r * 0.13, guidePaint);
+    canvas.drawCircle(center + Offset(0, r * 0.28), r * 0.13, guidePaint);
+  }
+
+  void _drawBurgerStencil(Canvas canvas, Offset center, double r, Paint guidePaint) {
+    // Pan superior
+    final topBun = Path()
+      ..moveTo(center.dx - r * 0.85, center.dy - r * 0.12)
+      ..cubicTo(center.dx - r * 0.85, center.dy - r * 0.85, center.dx + r * 0.85, center.dy - r * 0.85, center.dx + r * 0.85, center.dy - r * 0.12)
+      ..close();
+    canvas.drawPath(topBun, guidePaint);
+    // Lechuga ondulada
+    final lettuce = Path()..moveTo(center.dx - r * 0.9, center.dy + r * 0.02);
+    for (int i = 0; i < 4; i++) {
+      final sx = center.dx - r * 0.9 + (r * 0.45 * i);
+      lettuce.quadraticBezierTo(sx + r * 0.22, center.dy + (i.isEven ? r * 0.16 : -r * 0.06), sx + r * 0.45, center.dy + r * 0.02);
+    }
+    canvas.drawPath(lettuce, guidePaint);
+    // Carne
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: center + Offset(0, r * 0.24), width: r * 1.72, height: r * 0.32),
+        Radius.circular(r * 0.16),
+      ),
+      guidePaint,
+    );
+    // Pan inferior
+    final bottomBun = Path()
+      ..moveTo(center.dx - r * 0.8, center.dy + r * 0.42)
+      ..lineTo(center.dx + r * 0.8, center.dy + r * 0.42)
+      ..quadraticBezierTo(center.dx + r * 0.78, center.dy + r * 0.78, center.dx, center.dy + r * 0.78)
+      ..quadraticBezierTo(center.dx - r * 0.78, center.dy + r * 0.78, center.dx - r * 0.8, center.dy + r * 0.42);
+    canvas.drawPath(bottomBun, guidePaint);
+  }
+
+  void _drawRamenStencil(Canvas canvas, Offset center, double r, Paint guidePaint) {
+    // Tazón
+    final bowl = Path()
+      ..moveTo(center.dx - r * 0.9, center.dy - r * 0.05)
+      ..lineTo(center.dx + r * 0.9, center.dy - r * 0.05)
+      ..cubicTo(center.dx + r * 0.82, center.dy + r * 0.82, center.dx - r * 0.82, center.dy + r * 0.82, center.dx - r * 0.9, center.dy - r * 0.05)
+      ..close();
+    canvas.drawPath(bowl, guidePaint);
+    // Base del tazón
+    canvas.drawRect(
+      Rect.fromCenter(center: center + Offset(0, r * 0.74), width: r * 0.7, height: r * 0.16),
+      guidePaint,
+    );
+    // Fideos y palillos
+    canvas.drawOval(Rect.fromCenter(center: center + Offset(-r * 0.28, -r * 0.22), width: r * 0.42, height: r * 0.32), guidePaint);
+    canvas.drawLine(center + Offset(r * 0.05, -r * 0.08), center + Offset(r * 0.82, -r * 0.88), guidePaint);
+    canvas.drawLine(center + Offset(r * 0.22, -r * 0.08), center + Offset(r * 0.95, -r * 0.72), guidePaint);
+  }
+
+  void _drawSodaStencil(Canvas canvas, Offset center, double r, Paint guidePaint) {
+    // Lata de gaseosa
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: center + Offset(0, r * 0.08), width: r * 1.0, height: r * 1.5),
+        Radius.circular(r * 0.18),
+      ),
+      guidePaint,
+    );
+    canvas.drawOval(Rect.fromCenter(center: center + Offset(0, -r * 0.62), width: r * 0.85, height: r * 0.22), guidePaint);
+    // Franja diagonal + burbujitas
+    canvas.drawLine(center + Offset(-r * 0.48, r * 0.15), center + Offset(r * 0.48, -r * 0.18), guidePaint);
+    canvas.drawCircle(center + Offset(-r * 0.2, -r * 0.88), r * 0.08, guidePaint);
+    canvas.drawCircle(center + Offset(r * 0.16, -r * 0.98), r * 0.06, guidePaint);
+  }
+
+  void _drawJuiceStencil(Canvas canvas, Offset center, double r, Paint guidePaint) {
+    // Vaso con pajilla y rodaja de fruta
+    final cup = Path()
+      ..moveTo(center.dx - r * 0.52, center.dy - r * 0.45)
+      ..lineTo(center.dx + r * 0.52, center.dy - r * 0.45)
+      ..lineTo(center.dx + r * 0.38, center.dy + r * 0.82)
+      ..lineTo(center.dx - r * 0.38, center.dy + r * 0.82)
+      ..close();
+    canvas.drawPath(cup, guidePaint);
+    // Pajilla
+    final straw = Path()
+      ..moveTo(center.dx - r * 0.05, center.dy - r * 0.45)
+      ..lineTo(center.dx - r * 0.22, center.dy - r * 0.98)
+      ..lineTo(center.dx - r * 0.52, center.dy - r * 0.92);
+    canvas.drawPath(straw, guidePaint);
+    // Rodaja cítrica en el borde
+    canvas.drawCircle(center + Offset(r * 0.48, -r * 0.48), r * 0.26, guidePaint);
+  }
+
+  void _drawMilkshakeStencil(Canvas canvas, Offset center, double r, Paint guidePaint) {
+    // Copa alta de malteada
+    final glass = Path()
+      ..moveTo(center.dx - r * 0.56, center.dy - r * 0.3)
+      ..lineTo(center.dx + r * 0.56, center.dy - r * 0.3)
+      ..lineTo(center.dx + r * 0.32, center.dy + r * 0.65)
+      ..lineTo(center.dx - r * 0.32, center.dy + r * 0.65)
+      ..close();
+    canvas.drawPath(glass, guidePaint);
+    // Base
+    canvas.drawOval(Rect.fromCenter(center: center + Offset(0, r * 0.78), width: r * 0.8, height: r * 0.22), guidePaint);
+    // Crema batida arriba
+    final cream = Path()
+      ..moveTo(center.dx - r * 0.54, center.dy - r * 0.3)
+      ..cubicTo(center.dx - r * 0.55, center.dy - r * 0.82, center.dx + r * 0.55, center.dy - r * 0.82, center.dx + r * 0.54, center.dy - r * 0.3);
+    canvas.drawPath(cream, guidePaint);
+    // Cereza encima
+    canvas.drawCircle(center + Offset(0, -r * 0.78), r * 0.14, guidePaint);
+    // Pajilla
+    canvas.drawLine(center + Offset(r * 0.2, -r * 0.55), center + Offset(r * 0.45, -r * 1.0), guidePaint);
   }
 
   void _drawWaterStencil(Canvas canvas, Offset center, double r, Paint guidePaint) {

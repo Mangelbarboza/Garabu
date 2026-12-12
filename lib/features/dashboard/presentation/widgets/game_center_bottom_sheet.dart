@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/services/audio_service.dart';
 import '../../../../core/services/offline_sync_service.dart';
+import '../../../../core/services/p2p_game_service.dart';
 import '../../../../core/theme/garabu_theme.dart';
 import '../../../auth/data/auth_repository.dart';
 import '../../../canvas/presentation/fruit_canvas_screen.dart';
+import '../../../lobby/data/lobby_repository.dart';
 import '../../../lobby/domain/couple_model.dart';
 import '../../../minigames/atrapa_garabutos_screen.dart';
 import '../../../minigames/batalla_cosquillas_screen.dart';
@@ -355,9 +357,12 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
   @override
   Widget build(BuildContext context) {
     final livePet = ref.watch(currentPetProvider(widget.pet.id)).value ?? widget.pet;
+    final liveCouple = widget.couple != null
+        ? (ref.watch(currentCoupleProvider(widget.couple!.id)).value ?? widget.couple)
+        : null;
     final isOnline = ref.watch(connectivityStatusProvider).value ?? true;
-    final u1 = widget.couple?.user1Name ?? 'P1';
-    final u2 = widget.couple?.user2Name ?? 'P2';
+    final u1 = liveCouple?.user1Name ?? 'P1';
+    final u2 = liveCouple?.user2Name ?? 'P2';
 
     return Container(
       decoration: const BoxDecoration(
@@ -439,18 +444,27 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
                       itemBuilder: (context, index) {
                         final entry = _soloCatalog[index];
                         final rec1 =
-                            widget.couple?.gameRecords['${entry.id}_${widget.couple?.user1Id}'] ?? 0;
+                            liveCouple?.gameRecords['${entry.id}_${liveCouple.user1Id}'] ?? 0;
                         final rec2 =
-                            widget.couple?.gameRecords['${entry.id}_${widget.couple?.user2Id}'] ?? 0;
+                            liveCouple?.gameRecords['${entry.id}_${liveCouple.user2Id}'] ?? 0;
 
                         String? recordStr;
-                        if (widget.couple != null) {
-                          if (entry.id == 'atrapa_garabutos') {
-                            final t1 = widget.couple?.gameRecords[
-                                    'atrapa_garabutos_time_${widget.couple?.user1Id}'] ??
+                        if (liveCouple != null) {
+                          if (liveCouple.isSoloMode) {
+                            if (entry.id == 'atrapa_garabutos') {
+                              final t1 = liveCouple.gameRecords[
+                                      'atrapa_garabutos_time_${liveCouple.user1Id}'] ??
+                                  0;
+                              recordStr = '$u1 $rec1 (${formatStopwatchSeconds(t1)})';
+                            } else {
+                              recordStr = '$u1 $rec1';
+                            }
+                          } else if (entry.id == 'atrapa_garabutos') {
+                            final t1 = liveCouple.gameRecords[
+                                    'atrapa_garabutos_time_${liveCouple.user1Id}'] ??
                                 0;
-                            final t2 = widget.couple?.gameRecords[
-                                    'atrapa_garabutos_time_${widget.couple?.user2Id}'] ??
+                            final t2 = liveCouple.gameRecords[
+                                    'atrapa_garabutos_time_${liveCouple.user2Id}'] ??
                                 0;
                             recordStr =
                                 '$u1 $rec1 (${formatStopwatchSeconds(t1)}) · $u2 $rec2 (${formatStopwatchSeconds(t2)})';
@@ -473,7 +487,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
                         );
                       },
                     )
-                  : _buildCoupleList(livePet, u1, u2, isOnline),
+                  : _buildCoupleList(livePet, liveCouple, u1, u2, isOnline),
             ),
           ],
         ),
@@ -481,23 +495,36 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
     );
   }
 
-  Widget _buildCoupleList(PetModel livePet, String u1, String u2, bool isOnline) {
-    final myUid = ref.read(currentUserProvider)?.id;
-    final tttData = widget.couple?.activeTicTacToe;
+  Widget _buildCoupleList(
+    PetModel livePet,
+    CoupleModel? liveCouple,
+    String u1,
+    String u2,
+    bool isOnline,
+  ) {
+    final myUid = ref.read(currentUserProvider)?.id ??
+        ref.read(authRepositoryProvider).currentUser?.id;
+    final tttData = liveCouple?.activeTicTacToe;
     final isMyTttTurn =
         tttData != null && tttData['status'] == 'playing' && tttData['turnUserId'] == myUid;
-    final p2pData = widget.couple?.activeP2PGame;
+    final p2pData = liveCouple?.activeP2PGame;
 
     bool isPartnerWaitingP2P(String key) =>
-        p2pData != null &&
-        p2pData['gameKey'] == key &&
-        p2pData['status'] == 'waiting_peer' &&
-        p2pData['hostId'] != myUid;
+        myUid != null &&
+        P2PGameSession.canJoinExistingOffer(
+          activeP2P: p2pData,
+          gameKey: key,
+          myUserId: myUid,
+        );
+
+    final isSoloNoGuest =
+        liveCouple != null && liveCouple.isSoloMode && !liveCouple.hasActiveGuestVisit();
 
     String? winsRecord(String key) {
-      if (widget.couple == null) return null;
-      final r1 = widget.couple!.gameRecords['${key}_${widget.couple!.user1Id}'] ?? 0;
-      final r2 = widget.couple!.gameRecords['${key}_${widget.couple!.user2Id}'] ?? 0;
+      if (liveCouple == null) return null;
+      if (isSoloNoGuest) return 'Modo Bot disponible';
+      final r1 = liveCouple.gameRecords['${key}_${liveCouple.user1Id}'] ?? 0;
+      final r2 = liveCouple.gameRecords['${key}_${liveCouple.user2Id}'] ?? 0;
       return '$u1 $r1 · $u2 $r2';
     }
 
@@ -506,67 +533,67 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         id: 'garabu_hockey',
         title: 'Garabu Hockey',
         howToPlay: 'Air Hockey en vivo P2P (0 Firebase en partida). Primero en llegar a 7 goles gana.',
-        builder: () => GarabuHockeyScreen(pet: livePet, couple: widget.couple!),
+        builder: () => GarabuHockeyScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_uno_frutal',
         title: 'UNO Frutal',
         howToPlay: 'UNO en vivo con tus frutas, +2, salta y comodines de agua. ¡Queda sin cartas primero!',
-        builder: () => P2PUnoFrutalScreen(pet: livePet, couple: widget.couple!),
+        builder: () => P2PUnoFrutalScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_conecta4',
         title: 'Conecta 4',
         howToPlay: 'Deja caer tus frutas y conecta 4 en línea horizontal, vertical o diagonal.',
-        builder: () => P2PConecta4Screen(pet: livePet, couple: widget.couple!),
+        builder: () => P2PConecta4Screen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_futbol_chapas',
         title: 'Fútbol Chapas',
         howToPlay: 'Arrastra tus 3 chapas de Garabu como resortera para meter la fruta en el arco rival.',
-        builder: () => P2PFutbolChapasScreen(pet: livePet, couple: widget.couple!),
+        builder: () => P2PFutbolChapasScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_pong',
         title: 'Ping-Pong Garabu',
         howToPlay: 'Desliza tu paleta en vivo y devuelve la fruta cada vez más rápido (a 7 puntos).',
-        builder: () => P2PPongScreen(pet: livePet, couple: widget.couple!),
+        builder: () => P2PPongScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_penales',
         title: 'Penales Garabu',
         howToPlay: 'Alterna entre patear tu fruta y atajar lanzando a tu Garabu portero.',
-        builder: () => P2PPenalesScreen(pet: livePet, couple: widget.couple!),
+        builder: () => P2PPenalesScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_batalla_naval',
         title: 'Batalla Naval',
         howToPlay: 'Acomoda tu flota y hunde los 4 barcos ocultos de tu pareja antes que ella los tuyos.',
-        builder: () => P2PBatallaNavalScreen(pet: livePet, couple: widget.couple!),
+        builder: () => P2PBatallaNavalScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_othello',
         title: 'Othello Frutal',
         howToPlay: 'Encierra las frutas rivales entre las tuyas para voltearlas y dominar el tablero 6×6.',
-        builder: () => P2POthelloScreen(pet: livePet, couple: widget.couple!),
+        builder: () => P2POthelloScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_tiro_blanco',
         title: 'Tiro al Blanco',
         howToPlay: 'Toca cuando la mira pase por el centro para clavar 5 frutas-dardo en la diana.',
-        builder: () => P2PTiroBlancoScreen(pet: livePet, couple: widget.couple!),
+        builder: () => P2PTiroBlancoScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_duelo_reflejos',
         title: 'Duelo de Reflejos',
         howToPlay: 'Espera a que aparezca la fruta y toca antes que tu pareja (¡no toques bombas!).',
-        builder: () => P2PDueloReflejosScreen(pet: livePet, couple: widget.couple!),
+        builder: () => P2PDueloReflejosScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_memorama_duelo',
         title: 'Memorama Duelo',
         howToPlay: 'Destapen cartas en vivo por turnos con sus frutas y Garabu. Quien junte más pares gana.',
-        builder: () => P2PMemoramaDueloScreen(pet: livePet, couple: widget.couple!),
+        builder: () => P2PMemoramaDueloScreen(pet: livePet, couple: liveCouple!),
       ),
     ];
 
@@ -574,7 +601,35 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
       shrinkWrap: true,
       physics: const BouncingScrollPhysics(),
       children: [
-        if (!isOnline)
+        if (isSoloNoGuest)
+          Container(
+            padding: const EdgeInsets.all(12),
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF8E1),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFFFD54F)),
+            ),
+            child: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.smart_toy_rounded, size: 19, color: Color(0xFFE65100)),
+                SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    'Para jugar en vivo necesitas enlazar una pareja o enviar un pase de visita de 24 h desde Ajustes. Mientras tanto, ¡puedes jugar contra el Bot en todos los duelos!',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: GarabuTheme.deepEspresso,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else if (!isOnline)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             margin: const EdgeInsets.only(bottom: 10),
@@ -601,8 +656,8 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
             title: entry.title,
             recordText: winsRecord(entry.id),
             howToPlay: entry.howToPlay,
-            showDotAlert: isPartnerWaitingP2P(entry.id),
-            onPlay: (isOnline && widget.couple != null)
+            showDotAlert: !isSoloNoGuest && isPartnerWaitingP2P(entry.id),
+            onPlay: ((isOnline || isSoloNoGuest) && liveCouple != null)
                 ? () {
                     ref.read(audioServiceProvider).playTap();
                     Navigator.of(context).pop();
@@ -617,16 +672,16 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         _buildMinimalGameTile(
           gameId: 'tic_tac_toe',
           title: 'Tic-Tac-Toe',
-          recordText: winsRecord('tic_tac_toe'),
+          recordText: isSoloNoGuest ? 'Requiere pareja o visita 24 h' : winsRecord('tic_tac_toe'),
           howToPlay: 'Gato clásico 3×3 por turnos con tu pareja.',
-          showDotAlert: isMyTttTurn,
-          onPlay: (isOnline && widget.couple != null)
+          showDotAlert: !isSoloNoGuest && isMyTttTurn,
+          onPlay: (isOnline && !isSoloNoGuest && liveCouple != null)
               ? () {
                   ref.read(audioServiceProvider).playTap();
                   Navigator.of(context).pop();
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => TicTacToeScreen(pet: livePet, couple: widget.couple!),
+                      builder: (_) => TicTacToeScreen(pet: livePet, couple: liveCouple),
                     ),
                   );
                 }
@@ -636,15 +691,15 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         _buildMinimalGameTile(
           gameId: 'trivia_pareja',
           title: 'Trivia de Pareja',
-          recordText: winsRecord('trivia_pareja'),
+          recordText: isSoloNoGuest ? 'Requiere pareja o visita 24 h' : winsRecord('trivia_pareja'),
           howToPlay: 'Responde preguntas y descubre cuántos match logran juntos.',
-          onPlay: isOnline
+          onPlay: (isOnline && !isSoloNoGuest)
               ? () {
                   ref.read(audioServiceProvider).playTap();
                   Navigator.of(context).pop();
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => TriviaParejaScreen(pet: livePet, couple: widget.couple),
+                      builder: (_) => TriviaParejaScreen(pet: livePet, couple: liveCouple),
                     ),
                   );
                 }
@@ -654,15 +709,15 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         _buildMinimalGameTile(
           gameId: 'dibuja_adivina',
           title: 'Dibuja y Adivina',
-          recordText: winsRecord('dibuja_adivina'),
+          recordText: isSoloNoGuest ? 'Requiere pareja o visita 24 h' : winsRecord('dibuja_adivina'),
           howToPlay: 'Dibuja una palabra secreta para que tu pareja la adivine.',
-          onPlay: isOnline
+          onPlay: (isOnline && !isSoloNoGuest)
               ? () {
                   ref.read(audioServiceProvider).playTap();
                   Navigator.of(context).pop();
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => DibujaAdivinaScreen(pet: livePet, couple: widget.couple),
+                      builder: (_) => DibujaAdivinaScreen(pet: livePet, couple: liveCouple),
                     ),
                   );
                 }

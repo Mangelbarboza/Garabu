@@ -8,12 +8,14 @@ import 'shop_bottom_sheet.dart';
 class FeedBottomSheet extends StatelessWidget {
   final PetModel pet;
   final void Function(FruitInfo fruit)? onFruitFed;
+  final void Function(FruitInfo fruit, Offset globalPosition)? onFruitDragStart;
   final VoidCallback? onWaterGiven;
 
   const FeedBottomSheet({
     super.key,
     required this.pet,
     this.onFruitFed,
+    this.onFruitDragStart,
     this.onWaterGiven,
   });
 
@@ -21,6 +23,7 @@ class FeedBottomSheet extends StatelessWidget {
     required BuildContext context,
     required PetModel pet,
     required void Function(FruitInfo fruit) onFruitFed,
+    void Function(FruitInfo fruit, Offset globalPosition)? onFruitDragStart,
     VoidCallback? onWaterGiven,
   }) {
     showModalBottomSheet(
@@ -30,6 +33,7 @@ class FeedBottomSheet extends StatelessWidget {
       builder: (_) => FeedBottomSheet(
         pet: pet,
         onFruitFed: onFruitFed,
+        onFruitDragStart: onFruitDragStart,
         onWaterGiven: onWaterGiven,
       ),
     );
@@ -40,8 +44,8 @@ class FeedBottomSheet extends StatelessWidget {
     final drawnFruits = pet.drawnFruits;
     final inventory = pet.foodInventory;
 
-    // Solo los productos con stock > 0 salen en la alacena
-    final availableItems = kAvailableFruits.where((f) => (inventory[f.key] ?? 0) > 0).toList();
+    // Todos los alimentos (principales + especiales) con stock > 0 salen en la alacena
+    final availableItems = kAllFoodItems.where((f) => (inventory[f.key] ?? 0) > 0).toList();
 
     return Container(
       decoration: const BoxDecoration(
@@ -88,7 +92,7 @@ class FeedBottomSheet extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   const Text(
-                    'Toca un alimento para dárselo en la boca',
+                    'Desliza o toca un alimento para llevarlo a su boca',
                     style: TextStyle(
                       fontSize: 13,
                       color: GarabuTheme.textSecondary,
@@ -157,126 +161,45 @@ class FeedBottomSheet extends StatelessWidget {
               ),
             ),
           ] else ...[
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: availableItems.length,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 4,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-                childAspectRatio: 0.84,
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.45,
               ),
-              itemBuilder: (context, index) {
-                final fruit = availableItems[index];
-                final isDrawn = drawnFruits.containsKey(fruit.key);
-                final imageUrl = drawnFruits[fruit.key];
-                final count = inventory[fruit.key] ?? 0;
+              child: GridView.builder(
+                shrinkWrap: true,
+                itemCount: availableItems.length,
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 4,
+                  crossAxisSpacing: 10,
+                  mainAxisSpacing: 10,
+                  childAspectRatio: 0.84,
+                ),
+                itemBuilder: (context, index) {
+                  final fruit = availableItems[index];
+                  final isDrawn = drawnFruits.containsKey(fruit.key);
+                  final imageUrl = drawnFruits[fruit.key];
+                  final count = inventory[fruit.key] ?? 0;
 
-                return InkWell(
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    if (onFruitFed != null) {
-                      onFruitFed!(fruit);
-                    }
-                  },
-                  borderRadius: BorderRadius.circular(16),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: GarabuTheme.paperWhite,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: GarabuTheme.warmSand,
-                        width: 1.2,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.04),
-                          blurRadius: 4,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-                    child: Stack(
-                      children: [
-                        // Insignia solo con el número de existencias
-                        Positioned(
-                          top: 0,
-                          right: 2,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: GarabuTheme.primaryBrown,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              '$count',
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-
-                        // Cajoncito: dibujo redondo + etiqueta con nombre
-                        Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const SizedBox(height: 4),
-                              Container(
-                                width: 42,
-                                height: 42,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: isDrawn
-                                      ? Colors.white
-                                      : fruit.color.withValues(alpha: 0.2),
-                                  border: Border.all(
-                                    color: fruit.color.withValues(alpha: 0.5),
-                                    width: 1.5,
-                                  ),
-                                ),
-                                clipBehavior: Clip.antiAlias,
-                                child: Center(
-                                  child: isDrawn && imageUrl != null
-                                      ? Padding(
-                                          padding: const EdgeInsets.all(3.0),
-                                          child: GarabuImage(
-                                            imageUrl: imageUrl,
-                                            fit: BoxFit.contain,
-                                          ),
-                                        )
-                                      : Icon(
-                                          Icons.brush_rounded,
-                                          color: fruit.color,
-                                          size: 18,
-                                        ),
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                fruit.name,
-                                textAlign: TextAlign.center,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.bold,
-                                  color: GarabuTheme.deepEspresso,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+                  return _DraggablePantryCell(
+                    fruit: fruit,
+                    isDrawn: isDrawn,
+                    imageUrl: imageUrl,
+                    count: count,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      onFruitFed?.call(fruit);
+                    },
+                    onDragStart: (globalPos) {
+                      Navigator.of(context).pop();
+                      if (onFruitDragStart != null) {
+                        onFruitDragStart!(fruit, globalPos);
+                      } else {
+                        onFruitFed?.call(fruit);
+                      }
+                    },
+                  );
+                },
+              ),
             ),
           ],
           const SizedBox(height: 14),
@@ -298,6 +221,154 @@ class FeedBottomSheet extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Celda de alacena que permite tanto tocar como deslizar directamente hacia Garabu.
+class _DraggablePantryCell extends StatefulWidget {
+  final FruitInfo fruit;
+  final bool isDrawn;
+  final String? imageUrl;
+  final int count;
+  final VoidCallback onTap;
+  final void Function(Offset globalPos) onDragStart;
+
+  const _DraggablePantryCell({
+    required this.fruit,
+    required this.isDrawn,
+    required this.imageUrl,
+    required this.count,
+    required this.onTap,
+    required this.onDragStart,
+  });
+
+  @override
+  State<_DraggablePantryCell> createState() => _DraggablePantryCellState();
+}
+
+class _DraggablePantryCellState extends State<_DraggablePantryCell> {
+  Offset? _downPos;
+  bool _dragTriggered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final fruit = widget.fruit;
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (e) {
+        _downPos = e.position;
+        _dragTriggered = false;
+      },
+      onPointerMove: (e) {
+        if (_dragTriggered || _downPos == null) return;
+        if ((e.position - _downPos!).distance > 8.0) {
+          _dragTriggered = true;
+          widget.onDragStart(e.position);
+        }
+      },
+      onPointerUp: (e) {
+        if (!_dragTriggered && _downPos != null) {
+          widget.onTap();
+        }
+        _downPos = null;
+        _dragTriggered = false;
+      },
+      onPointerCancel: (_) {
+        _downPos = null;
+        _dragTriggered = false;
+      },
+      child: Container(
+        decoration: BoxDecoration(
+          color: GarabuTheme.paperWhite,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: GarabuTheme.warmSand,
+            width: 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.04),
+              blurRadius: 4,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        child: Stack(
+          children: [
+            Positioned(
+              top: 0,
+              right: 2,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: GarabuTheme.primaryBrown,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '${widget.count}',
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+            Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const SizedBox(height: 4),
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: widget.isDrawn
+                          ? Colors.white
+                          : fruit.color.withValues(alpha: 0.2),
+                      border: Border.all(
+                        color: fruit.color.withValues(alpha: 0.5),
+                        width: 1.5,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Center(
+                      child: widget.isDrawn && widget.imageUrl != null
+                          ? Padding(
+                              padding: const EdgeInsets.all(3.0),
+                              child: GarabuImage(
+                                imageUrl: widget.imageUrl!,
+                                fit: BoxFit.contain,
+                              ),
+                            )
+                          : Icon(
+                              Icons.brush_rounded,
+                              color: fruit.color,
+                              size: 18,
+                            ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    fruit.name,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                      color: GarabuTheme.deepEspresso,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

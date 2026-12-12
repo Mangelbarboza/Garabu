@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
+import '../domain/food_catalog.dart';
 import '../domain/pet_model.dart';
 
 const int kMaxClosetSlots = 20;
@@ -218,6 +219,7 @@ class PetRepository {
       throw Exception('El clóset ya tiene el máximo de $kMaxClosetSlots prendas.');
     }
 
+    if (price > 0 && current.coins < price) return;
     final newCoins = max(0, current.coins - price);
     closet.add(garment);
 
@@ -414,17 +416,20 @@ class PetRepository {
         offsetY: offsetY,
       );
 
-  /// Fondos: Guardar fondo en uno de los 3 slots
+  /// Fondos: Guardar fondo en uno de los 3 slots (opcionalmente cobrando precio de tienda)
   Future<void> updateBackgroundSlot({
     required String petId,
     required String coupleId,
     required int slotIndex,
     Uint8List? backgroundBytes,
     String? customUrl,
+    int price = 0,
   }) async {
     final current = await getPet(petId);
     if (current == null) return;
+    if (price > 0 && current.coins < price) return;
     final now = DateTime.now();
+    final newCoins = max(0, current.coins - price);
 
     final slots = List<String?>.from(current.backgroundSlots);
     while (slots.length < 3) {
@@ -450,6 +455,9 @@ class PetRepository {
         'backgroundUrl': newBgUrl,
         'updatedAt': now.toIso8601String(),
       };
+      if (price > 0) {
+        updateData['coins'] = newCoins;
+      }
       await _firestore!.collection('pets').doc(petId).set(updateData, SetOptions(merge: true));
     } else {
       if (_mockPets.containsKey(petId)) {
@@ -457,6 +465,7 @@ class PetRepository {
           backgroundSlots: slots,
           activeBackgroundSlotIndex: slotIndex,
           backgroundUrl: newBgUrl,
+          coins: price > 0 ? newCoins : _mockPets[petId]!.coins,
           updatedAt: now,
         );
         _mockPets[petId] = updated;
@@ -628,9 +637,10 @@ class PetRepository {
     int price = 0,
   }) async {
     final current = await getPet(petId);
+    final currentCoins = current?.coins ?? 120;
+    if (price > 0 && currentCoins < price) return;
     final inventory = Map<String, int>.from(current?.foodInventory ?? {});
     inventory[fruitKey] = (inventory[fruitKey] ?? 0) + quantity;
-    final currentCoins = current?.coins ?? 999;
     final newCoins = (currentCoins - price).clamp(0, 999999);
     final now = DateTime.now();
 
@@ -740,9 +750,7 @@ class PetRepository {
     }
   }
 
-  /// Alimentación: Dar fruta o agua a la mascota (consume 1 del inventario).
-  /// - Fruta: suma +30% de hambre (sin tocar el agua).
-  /// - Agua: suma +35% de sed (sin tocar la comida).
+  /// Alimentación: Dar fruta, plato fuerte o bebida a la mascota (consume 1 del inventario).
   Future<void> feedPet({
     required String petId,
     required String fruitKey,
@@ -754,13 +762,16 @@ class PetRepository {
       inventory[fruitKey] = currentCount - 1;
     }
     final now = DateTime.now();
-    final isWater = fruitKey == 'agua';
+    final foodInfo = findFoodInfoByKey(fruitKey);
+    final isDrink = foodInfo?.isDrink ?? (fruitKey == 'agua');
+    final boost = foodInfo?.restoreAmount ??
+        (isDrink ? PetModel.kWaterThirstBoost : PetModel.kFruitHungerBoost);
 
-    final nextHunger = isWater
+    final nextHunger = isDrink
         ? (current?.hungerValue ?? 1.0)
-        : ((current?.hungerAt(now) ?? 0.7) + PetModel.kFruitHungerBoost).clamp(0.05, 1.0);
-    final nextThirst = isWater
-        ? ((current?.thirstAt(now) ?? 0.65) + PetModel.kWaterThirstBoost).clamp(0.05, 1.0)
+        : ((current?.hungerAt(now) ?? 0.7) + boost).clamp(0.05, 1.0);
+    final nextThirst = isDrink
+        ? ((current?.thirstAt(now) ?? 0.65) + boost).clamp(0.05, 1.0)
         : (current?.thirstValue ?? 1.0);
 
     if (_firestore != null) {
@@ -768,7 +779,7 @@ class PetRepository {
         'foodInventory': inventory,
         'updatedAt': now.toIso8601String(),
       };
-      if (isWater) {
+      if (isDrink) {
         updateData['thirstValue'] = nextThirst;
         updateData['lastWateredAt'] = now.toIso8601String();
       } else {
@@ -780,10 +791,10 @@ class PetRepository {
       if (_mockPets.containsKey(petId)) {
         final updated = _mockPets[petId]!.copyWith(
           foodInventory: inventory,
-          hungerValue: isWater ? current?.hungerValue : nextHunger,
-          lastFedAt: isWater ? current?.lastFedAt : now,
-          thirstValue: isWater ? nextThirst : current?.thirstValue,
-          lastWateredAt: isWater ? now : current?.lastWateredAt,
+          hungerValue: isDrink ? current?.hungerValue : nextHunger,
+          lastFedAt: isDrink ? current?.lastFedAt : now,
+          thirstValue: isDrink ? nextThirst : current?.thirstValue,
+          lastWateredAt: isDrink ? now : current?.lastWateredAt,
           updatedAt: now,
         );
         _mockPets[petId] = updated;
@@ -919,19 +930,24 @@ class PetRepository {
     }
   }
 
-  /// Sueño: Apagar / Encender la luz (con preservación de energía continua)
+  /// Sueño: Apagar / Encender la luz (preserva energía, hambre y sed continuos sin saltos)
   Future<void> toggleSleep({
     required String petId,
     required bool isSleeping,
   }) async {
     final current = await getPet(petId);
     final now = DateTime.now();
-    // Guardar la energía calculada continua actual para que no haya saltos arbitrarios
-    final currentEnergy = current?.energy ?? 1.0;
+    final currentEnergy = current?.energyAt(now) ?? 1.0;
+    final currentHunger = current?.hungerAt(now) ?? 1.0;
+    final currentThirst = current?.thirstAt(now) ?? 1.0;
 
     final updateData = <String, dynamic>{
       'isSleeping': isSleeping,
       'energyValue': currentEnergy,
+      'hungerValue': currentHunger,
+      'lastFedAt': now.toIso8601String(),
+      'thirstValue': currentThirst,
+      'lastWateredAt': now.toIso8601String(),
       'updatedAt': now.toIso8601String(),
     };
     if (isSleeping) {
@@ -947,6 +963,10 @@ class PetRepository {
         final updated = _mockPets[petId]!.copyWith(
           isSleeping: isSleeping,
           energyValue: currentEnergy,
+          hungerValue: currentHunger,
+          lastFedAt: now,
+          thirstValue: currentThirst,
+          lastWateredAt: now,
           sleepStartedAt: isSleeping ? now : _mockPets[petId]?.sleepStartedAt,
           lastSleptAt: !isSleeping ? now : _mockPets[petId]?.lastSleptAt,
           updatedAt: now,

@@ -263,6 +263,43 @@ void main() {
       final aYields = P2PGameSession.shouldYieldHostToPartner(myUserId: 'uid_a', partnerHostId: 'uid_b');
       final bYields = P2PGameSession.shouldYieldHostToPartner(myUserId: 'uid_b', partnerHostId: 'uid_a');
       expect(aYields != bYields, true);
+
+      // Protección anti-answerSdp viejo heredado de una partida anterior
+      expect(
+        P2PGameSession.canApplyAnswerForSession(
+          activeP2P: {
+            'sessionId': 'u1_200',
+            'status': 'waiting_peer',
+            'answerSdp': 'v=0 stale answer from old match',
+          },
+          sessionId: 'u1_200',
+        ),
+        false,
+      );
+      expect(
+        P2PGameSession.canApplyAnswerForSession(
+          activeP2P: {
+            'sessionId': 'u1_200',
+            'status': 'connected_handshake',
+            'answerSessionId': 'u1_100',
+            'answerSdp': 'v=0 mismatched session',
+          },
+          sessionId: 'u1_200',
+        ),
+        false,
+      );
+      expect(
+        P2PGameSession.canApplyAnswerForSession(
+          activeP2P: {
+            'sessionId': 'u1_200',
+            'status': 'connected_handshake',
+            'answerSessionId': 'u1_200',
+            'answerSdp': 'v=0 fresh answer',
+          },
+          sessionId: 'u1_200',
+        ),
+        true,
+      );
     });
 
     test('Nuevos juegos P2P Plato: UNO Frutal, Conecta 4, Batalla Naval y Othello', () {
