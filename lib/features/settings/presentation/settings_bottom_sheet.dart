@@ -11,6 +11,7 @@ import '../../lobby/presentation/lobby_screen.dart';
 import '../../pet/domain/pet_model.dart';
 import '../data/audio_settings_provider.dart';
 import '../data/notification_settings_provider.dart';
+import '../data/park_chat_color_provider.dart';
 
 class SettingsBottomSheet extends ConsumerWidget {
   final CoupleModel? couple;
@@ -57,6 +58,12 @@ class SettingsBottomSheet extends ConsumerWidget {
 
     final myUid = currentUser?.id;
     final isGuest = liveCouple != null && liveCouple.isGuestVisitor(myUid);
+    final savedBubbleColor = ref.watch(parkChatColorProvider);
+    final amUser1 = liveCouple == null || myUid == null || myUid == liveCouple.user1Id;
+    final activeBubbleColor = resolveParkBubbleColor(
+      savedColor: savedBubbleColor,
+      isUser1: amUser1,
+    );
 
     return Container(
       constraints: BoxConstraints(
@@ -285,6 +292,111 @@ class SettingsBottomSheet extends ConsumerWidget {
                     subtitle: 'Avisar cuando entre o interactúe con la mascota',
                     value: notifSettings.partnerActivityEnabled,
                     onChanged: notifNotifier.setPartnerActivity,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+
+            // ==========================================
+            // SECCIÓN 1C: PARQUECITO COMUNAL (BORDE DEL CHAT)
+            // ==========================================
+            _buildSectionHeader(
+              icon: Icons.park_outlined,
+              title: 'Parquecito Comunal',
+            ),
+            const SizedBox(height: 8),
+
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: GarabuTheme.paperWhite,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: GarabuTheme.warmSand),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Color de tu burbuja de chat',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: GarabuTheme.deepEspresso,
+                              ),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Contorno sutil para distinguir quién habla al pasear juntos.',
+                              style: TextStyle(fontSize: 11, color: GarabuTheme.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: Color(activeBubbleColor),
+                            width: 1.8,
+                          ),
+                        ),
+                        child: const Text(
+                          '¡Hola!',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                            color: GarabuTheme.deepEspresso,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: kParkBubbleColorOptions.map((opt) {
+                      final isSelected = activeBubbleColor == opt.value;
+                      return Tooltip(
+                        message: opt.name,
+                        child: GestureDetector(
+                          onTap: () => ref.read(parkChatColorProvider.notifier).setColor(opt.value),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: opt.color,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: isSelected ? GarabuTheme.deepEspresso : Colors.white,
+                                width: isSelected ? 2.6 : 2.0,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: opt.color.withValues(alpha: 0.3),
+                                  blurRadius: isSelected ? 6 : 2,
+                                ),
+                              ],
+                            ),
+                            child: isSelected
+                                ? const Icon(Icons.check_rounded, size: 16, color: Colors.white)
+                                : null,
+                          ),
+                        ),
+                      );
+                    }).toList(),
                   ),
                 ],
               ),

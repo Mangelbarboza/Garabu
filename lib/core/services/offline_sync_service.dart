@@ -117,6 +117,10 @@ class OfflineSyncService {
   }
 
   Stream<bool> get onlineStatusStream async* {
+    if (kIsWeb) {
+      yield true;
+      return;
+    }
     yield await checkIsOnline();
     try {
       await for (final results in _connectivity.onConnectivityChanged) {
@@ -128,6 +132,7 @@ class OfflineSyncService {
   }
 
   Future<bool> checkIsOnline() async {
+    if (kIsWeb) return true;
     try {
       final results = await _connectivity.checkConnectivity();
       return _isConnectedResult(results);

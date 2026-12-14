@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -24,7 +25,8 @@ Uri parkWebSocketUriFromHttp(String httpBaseUrl) {
   return parsed.replace(scheme: wsScheme, path: parsed.path.isEmpty ? '/' : parsed.path);
 }
 
-/// Cliente WebSocket ligero con secuencia amigable de "despertar servidor" (Render Free).
+/// Cliente WebSocket ligero con secuencia amigable de "despertar servidor" (Render Free)
+/// y respaldo directo por `wss://` en Web para evitar bloqueos CORS de navegadores.
 class ParkSocketService {
   final String serverHttpUrl;
   final void Function(ParkConnectionState state, {int? wakeupSecondsLeft, String? errorHint})
@@ -37,9 +39,9 @@ class ParkSocketService {
   Timer? _wakeupCountdownTimer;
   Timer? _healthRetryTimer;
   bool _disposed = false;
-  bool _isAttemptingConnect = false;
+  bool _isConnected = false;
   int _wakeupSecondsLeft = 45;
-  int _healthAttempts = 0;
+  int _retryAttempts = 0;
 
   Map<String, dynamic>? _joinPayload;
 
@@ -55,54 +57,60 @@ class ParkSocketService {
     _cancelTimers();
     await _closeChannel();
 
-    _isAttemptingConnect = true;
+    _isConnected = false;
     _wakeupSecondsLeft = 45;
-    _healthAttempts = 0;
+    _retryAttempts = 0;
 
-    // 1. Comprobación rápida /health: si ya está despierto entra en <1s sin temporizador largo
+    // 1. Comprobación rápida: si el servidor ya está despierto entra en <1s.
+    // En Web intentamos primero WebSocket directo (no sufre bloqueos CORS de navegadores)
+    // y en paralelo /health para despertar Render si estaba dormido.
     onStateChanged(ParkConnectionState.connecting);
-    final awakeFast = await _pingHealth(timeout: const Duration(seconds: 4));
-    if (_disposed) return;
 
-    if (awakeFast) {
-      await _openWebSocket();
-      return;
+    if (kIsWeb) {
+      unawaited(_pingHealth(timeout: const Duration(seconds: 4)));
+      final connectedFast = await _tryOpenWebSocket(timeout: const Duration(seconds: 5));
+      if (_disposed || connectedFast) return;
+    } else {
+      final awakeFast = await _pingHealth(timeout: const Duration(seconds: 4));
+      if (_disposed) return;
+      if (awakeFast) {
+        final ok = await _tryOpenWebSocket(timeout: const Duration(seconds: 8));
+        if (_disposed || ok) return;
+      }
     }
 
     // 2. El servidor gratuito probablemente está despertando: iniciamos temporizador amigable
     onStateChanged(ParkConnectionState.wakingServer, wakeupSecondsLeft: _wakeupSecondsLeft);
 
     _wakeupCountdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_disposed) return;
+      if (_disposed || _isConnected) return;
       if (_wakeupSecondsLeft > 0) {
         _wakeupSecondsLeft -= 1;
       }
       onStateChanged(ParkConnectionState.wakingServer, wakeupSecondsLeft: _wakeupSecondsLeft);
     });
 
-    _scheduleNextHealthCheck();
+    _scheduleNextWakeupAttempt();
   }
 
-  void _scheduleNextHealthCheck() {
-    if (_disposed) return;
+  void _scheduleNextWakeupAttempt() {
+    if (_disposed || _isConnected) return;
     _healthRetryTimer?.cancel();
     _healthRetryTimer = Timer(const Duration(seconds: 3), () async {
-      if (_disposed) return;
-      _healthAttempts += 1;
-      final awake = await _pingHealth(timeout: const Duration(seconds: 6));
-      if (_disposed) return;
+      if (_disposed || _isConnected) return;
+      _retryAttempts += 1;
 
-      if (awake) {
-        _wakeupCountdownTimer?.cancel();
-        _healthRetryTimer?.cancel();
-        await _openWebSocket();
-        return;
+      final awake = await _pingHealth(timeout: const Duration(seconds: 5));
+      if (_disposed || _isConnected) return;
+
+      // En Web también intentamos conectar WS directo cada 2 intentos por si algún escudo bloquea fetch()
+      if (awake || (kIsWeb && _retryAttempts.isEven)) {
+        final connected = await _tryOpenWebSocket(timeout: const Duration(seconds: 7));
+        if (_disposed || connected) return;
       }
 
-      // Tras ~75s sin respuesta (sin internet o servidor apagado), ofrecer reintento / vista previa
-      if (_healthAttempts >= 18) {
+      if (_retryAttempts >= 18) {
         _wakeupCountdownTimer?.cancel();
-        _isAttemptingConnect = false;
         onStateChanged(
           ParkConnectionState.offline,
           errorHint: 'No pudimos abrir el parquecito en este momento.',
@@ -110,7 +118,7 @@ class ParkSocketService {
         return;
       }
 
-      _scheduleNextHealthCheck();
+      _scheduleNextWakeupAttempt();
     });
   }
 
@@ -125,16 +133,19 @@ class ParkSocketService {
     }
   }
 
-  Future<void> _openWebSocket() async {
-    if (_disposed) return;
-    onStateChanged(ParkConnectionState.connecting);
+  Future<bool> _tryOpenWebSocket({required Duration timeout}) async {
+    if (_disposed) return false;
+    await _closeChannel();
+
+    final welcomeCompleter = Completer<bool>();
+
     try {
       final wsUri = parkWebSocketUriFromHttp(serverHttpUrl);
       final channel = WebSocketChannel.connect(wsUri);
-      await channel.ready.timeout(const Duration(seconds: 10));
+      await channel.ready.timeout(timeout);
       if (_disposed) {
         await channel.sink.close();
-        return;
+        return false;
       }
 
       _channel = channel;
@@ -145,47 +156,68 @@ class ParkSocketService {
             final parsed = jsonDecode(raw.toString());
             if (parsed is Map<String, dynamic>) {
               if (parsed['t'] == 'welcome') {
-                _isAttemptingConnect = false;
+                _isConnected = true;
+                _wakeupCountdownTimer?.cancel();
+                _healthRetryTimer?.cancel();
                 onStateChanged(ParkConnectionState.connected);
+                if (!welcomeCompleter.isCompleted) {
+                  welcomeCompleter.complete(true);
+                }
               }
               onMessage(parsed);
             }
           } catch (_) {}
         },
-        onError: (_) => _handleSocketClosed(),
-        onDone: () => _handleSocketClosed(),
+        onError: (_) {
+          if (!welcomeCompleter.isCompleted) {
+            welcomeCompleter.complete(false);
+          } else {
+            _handleLiveSocketClosed();
+          }
+        },
+        onDone: () {
+          if (!welcomeCompleter.isCompleted) {
+            welcomeCompleter.complete(false);
+          } else {
+            _handleLiveSocketClosed();
+          }
+        },
       );
 
-      // Enviar registro de entrada al parque
       if (_joinPayload != null) {
         send(_joinPayload!);
       }
 
-      // Mantener la conexión viva cada 25s
+      final gotWelcome = await welcomeCompleter.future.timeout(
+        const Duration(seconds: 6),
+        onTimeout: () => false,
+      );
+
+      if (!gotWelcome || _disposed) {
+        await _closeChannel();
+        return false;
+      }
+
       _pingTimer?.cancel();
       _pingTimer = Timer.periodic(const Duration(seconds: 25), (_) {
         send({'t': 'ping', 'ts': DateTime.now().millisecondsSinceEpoch});
       });
+
+      return true;
     } catch (_) {
-      _handleSocketClosed();
+      await _closeChannel();
+      return false;
     }
   }
 
-  void _handleSocketClosed() {
-    if (_disposed) return;
+  void _handleLiveSocketClosed() {
+    if (_disposed || !_isConnected) return;
+    _isConnected = false;
     _pingTimer?.cancel();
-    if (!_isAttemptingConnect) {
-      onStateChanged(
-        ParkConnectionState.offline,
-        errorHint: 'Se perdió la conexión con el parquecito.',
-      );
-    } else {
-      _isAttemptingConnect = false;
-      onStateChanged(
-        ParkConnectionState.offline,
-        errorHint: 'El parquecito tardó en responder. Intenta de nuevo.',
-      );
-    }
+    onStateChanged(
+      ParkConnectionState.offline,
+      errorHint: 'Se perdió la conexión con el parquecito.',
+    );
   }
 
   void send(Map<String, dynamic> payload) {
@@ -199,10 +231,14 @@ class ParkSocketService {
     send({'t': 'move', 'x': x, 'y': y});
   }
 
-  void sendChat(String text) {
+  void sendChat(String text, {int? bubbleColor}) {
     final clean = text.trim();
     if (clean.isEmpty) return;
-    send({'t': 'chat', 'text': clean});
+    send({
+      't': 'chat',
+      'text': clean,
+      if (bubbleColor != null) 'bubbleColor': bubbleColor,
+    });
   }
 
   void _cancelTimers() {
@@ -222,6 +258,7 @@ class ParkSocketService {
 
   Future<void> dispose() async {
     _disposed = true;
+    _isConnected = false;
     _cancelTimers();
     await _closeChannel();
   }

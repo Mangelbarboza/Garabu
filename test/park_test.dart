@@ -1,9 +1,60 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:garabu/features/park/data/park_socket_service.dart';
 import 'package:garabu/features/park/domain/park_pet.dart';
+import 'package:garabu/features/settings/data/park_chat_color_provider.dart';
 
 void main() {
   group('Parquecito Comunal Tests', () {
+    test('ParkPet calcula corazoncitos para soltero, pareja (1 online) y pareja (2 online)', () {
+      final solo = ParkPet(
+        id: 'p_solo',
+        name: 'Lulu',
+        owners: 'Angel',
+        level: 1,
+        streak: 1,
+        isCouple: false,
+        onlineOwners: 1,
+        x: 0.5,
+        y: 0.5,
+      );
+      expect(solo.totalHearts, 1);
+      expect(solo.litHearts, 1);
+
+      final coupleOne = ParkPet(
+        id: 'p_cpl1',
+        name: 'Saguate',
+        owners: 'Angel y Nicole',
+        level: 4,
+        streak: 10,
+        isCouple: true,
+        onlineOwners: 1,
+        x: 0.5,
+        y: 0.5,
+      );
+      expect(coupleOne.totalHearts, 2);
+      expect(coupleOne.litHearts, 1);
+
+      final coupleBoth = ParkPet(
+        id: 'p_cpl2',
+        name: 'Saguate',
+        owners: 'Angel y Nicole',
+        level: 4,
+        streak: 10,
+        isCouple: true,
+        onlineOwners: 2,
+        x: 0.5,
+        y: 0.5,
+      );
+      expect(coupleBoth.totalHearts, 2);
+      expect(coupleBoth.litHearts, 2);
+
+      // Colores distintos por defecto para user1 y user2 si no han elegido en Ajustes
+      final c1 = resolveParkBubbleColor(savedColor: null, isUser1: true);
+      final c2 = resolveParkBubbleColor(savedColor: null, isUser1: false);
+      expect(c1, isNot(c2));
+      expect(resolveParkBubbleColor(savedColor: 0xFFD86C8A, isUser1: true), 0xFFD86C8A);
+    });
+
     test('ParkPet camina saltando hacia el destino y se detiene al llegar', () {
       final now = DateTime.now();
       final pet = ParkPet(

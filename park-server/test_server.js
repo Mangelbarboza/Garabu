@@ -33,48 +33,85 @@ async function run() {
   assert.strictEqual(health.ok, true);
   assert.strictEqual(health.maxPerRoom, 25);
 
-  // 2. Conectar 2 mascotas y verificar join, move, chat y leave
-  const ws1 = new WebSocket(`ws://127.0.0.1:${port}`);
-  const ws2 = new WebSocket(`ws://127.0.0.1:${port}`);
+  // 2. Conectar a Angel (user1) y Nicole (user2) con la MISMA mascota + un vecino (Michi)
+  const wsAngel = new WebSocket(`ws://127.0.0.1:${port}`);
+  const wsNicole = new WebSocket(`ws://127.0.0.1:${port}`);
+  const wsNeighbor = new WebSocket(`ws://127.0.0.1:${port}`);
   await Promise.all([
-    new Promise((r) => ws1.once('open', r)),
-    new Promise((r) => ws2.once('open', r)),
+    new Promise((r) => wsAngel.once('open', r)),
+    new Promise((r) => wsNicole.once('open', r)),
+    new Promise((r) => wsNeighbor.once('open', r)),
   ]);
 
-  const w1Promise = waitForMessage(ws1, (m) => m.t === 'welcome');
-  ws1.send(JSON.stringify({ t: 'join', id: 'pet_a', name: 'Saguate', owners: 'Angel y Nicole', level: 4, streak: 7, x: 0.3, y: 0.4 }));
-  const w1 = await w1Promise;
-  assert.strictEqual(w1.roomNumber, 1);
-  assert.strictEqual(w1.peers.length, 0);
+  // Angel entra primero con Saguate (pareja, 1 conectado)
+  const wAngelP = waitForMessage(wsAngel, (m) => m.t === 'welcome');
+  wsAngel.send(JSON.stringify({
+    t: 'join', id: 'pet_saguate', userId: 'u_angel', userName: 'Angel',
+    isCouple: true, name: 'Saguate', owners: 'Angel y Nicole', level: 4, streak: 7, x: 0.3, y: 0.4,
+  }));
+  const wAngel = await wAngelP;
+  assert.strictEqual(wAngel.roomNumber, 1);
+  assert.strictEqual(wAngel.onlineOwners, 1);
+  assert.strictEqual(wAngel.isCouple, true);
 
-  const joinNotifPromise = waitForMessage(ws1, (m) => m.t === 'peer_join' && m.peer.id === 'pet_b');
-  const w2Promise = waitForMessage(ws2, (m) => m.t === 'welcome');
-  ws2.send(JSON.stringify({ t: 'join', id: 'pet_b', name: 'Michi', owners: 'Sofi', level: 2, streak: 3, x: 0.7, y: 0.6 }));
-  const [joinNotif, w2] = await Promise.all([joinNotifPromise, w2Promise]);
-  assert.strictEqual(joinNotif.peer.name, 'Michi');
-  assert.strictEqual(w2.peers.length, 1);
-  assert.strictEqual(w2.peers[0].id, 'pet_a');
+  // Vecino Michi (soltero) entra al mismo parque
+  const wNeighborP = waitForMessage(wsNeighbor, (m) => m.t === 'welcome');
+  wsNeighbor.send(JSON.stringify({
+    t: 'join', id: 'pet_michi', userId: 'u_sofi', userName: 'Sofi',
+    isCouple: false, name: 'Michi', owners: 'Sofi', level: 2, streak: 3, x: 0.7, y: 0.6,
+  }));
+  const wNeighbor = await wNeighborP;
+  assert.strictEqual(wNeighbor.peers.length, 1);
+  assert.strictEqual(wNeighbor.peers[0].isCouple, true);
+  assert.strictEqual(wNeighbor.peers[0].onlineOwners, 1);
 
-  const moveNotifPromise = waitForMessage(ws2, (m) => m.t === 'move' && m.id === 'pet_a');
-  ws1.send(JSON.stringify({ t: 'move', x: 0.55, y: 0.65 }));
-  const moveNotif = await moveNotifPromise;
-  assert.strictEqual(moveNotif.x, 0.55);
-  assert.strictEqual(moveNotif.y, 0.65);
+  // Nicole entra con el MISMO pet_saguate: NO debe expulsar a Angel y onlineOwners sube a 2!
+  const angelUpdateP = waitForMessage(wsAngel, (m) => m.t === 'peer_update' && m.id === 'pet_saguate');
+  const neighborUpdateP = waitForMessage(wsNeighbor, (m) => m.t === 'peer_update' && m.id === 'pet_saguate');
+  const wNicoleP = waitForMessage(wsNicole, (m) => m.t === 'welcome');
+  wsNicole.send(JSON.stringify({
+    t: 'join', id: 'pet_saguate', userId: 'u_nicole', userName: 'Nicole',
+    isCouple: true, name: 'Saguate', owners: 'Angel y Nicole', level: 4, streak: 7, x: 0.8, y: 0.8,
+  }));
+  const [angelUpdate, neighborUpdate, wNicole] = await Promise.all([angelUpdateP, neighborUpdateP, wNicoleP]);
+  assert.strictEqual(wNicole.roomNumber, 1);
+  assert.strictEqual(wNicole.onlineOwners, 2);
+  assert.strictEqual(wNicole.x, 0.3); // Conserva posición real de Saguate
+  assert.strictEqual(wNicole.joinedPartnerName, 'Angel');
+  assert.strictEqual(angelUpdate.onlineOwners, 2);
+  assert.strictEqual(neighborUpdate.onlineOwners, 2);
 
-  const chatNotifPromise = waitForMessage(ws2, (m) => m.t === 'chat' && m.id === 'pet_a');
-  ws1.send(JSON.stringify({ t: 'chat', text: '¡Hola desde el parquecito!' }));
-  const chatNotif = await chatNotifPromise;
-  assert.strictEqual(chatNotif.text, '¡Hola desde el parquecito!');
+  // Nicole mueve a Saguate -> Angel y el vecino reciben el movimiento
+  const angelMoveP = waitForMessage(wsAngel, (m) => m.t === 'move' && m.id === 'pet_saguate');
+  const neighborMoveP = waitForMessage(wsNeighbor, (m) => m.t === 'move' && m.id === 'pet_saguate');
+  wsNicole.send(JSON.stringify({ t: 'move', x: 0.55, y: 0.65 }));
+  const [angelMove, neighborMove] = await Promise.all([angelMoveP, neighborMoveP]);
+  assert.strictEqual(angelMove.x, 0.55);
+  assert.strictEqual(neighborMove.y, 0.65);
 
-  const leavePromise = waitForMessage(ws2, (m) => m.t === 'peer_leave' && m.id === 'pet_a');
-  ws1.close();
-  const leaveMsg = await leavePromise;
-  assert.strictEqual(leaveMsg.id, 'pet_a');
+  // Nicole envía chat con su color de borde personalizado -> Angel y vecino reciben el color
+  const angelChatP = waitForMessage(wsAngel, (m) => m.t === 'chat' && m.id === 'pet_saguate');
+  wsNicole.send(JSON.stringify({ t: 'chat', text: '¡Hola amor!', bubbleColor: 0xFF2E86AB }));
+  const angelChat = await angelChatP;
+  assert.strictEqual(angelChat.text, '¡Hola amor!');
+  assert.strictEqual(angelChat.bubbleColor, 0xFF2E86AB);
 
-  ws2.close();
+  // Angel sale -> Saguate SIGUE en el parque porque Nicole sigue adentro (onlineOwners baja a 1)
+  const nicoleDownP = waitForMessage(wsNicole, (m) => m.t === 'peer_update' && m.id === 'pet_saguate');
+  wsAngel.close();
+  const nicoleDown = await nicoleDownP;
+  assert.strictEqual(nicoleDown.onlineOwners, 1);
+
+  // Nicole sale -> ahora sí Saguate abandona el parque (peer_leave)
+  const leaveP = waitForMessage(wsNeighbor, (m) => m.t === 'peer_leave' && m.id === 'pet_saguate');
+  wsNicole.close();
+  const leaveMsg = await leaveP;
+  assert.strictEqual(leaveMsg.id, 'pet_saguate');
+
+  wsNeighbor.close();
   wss.close();
   await new Promise((r) => server.close(r));
-  console.log('OK: park-server pruebas WebSocket pasaron 100%');
+  console.log('OK: park-server pruebas cooperativas + colores pasaron 100%');
   process.exit(0);
 }
 

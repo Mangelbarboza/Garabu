@@ -3,13 +3,15 @@ const { WebSocketServer } = require('ws');
 
 const PORT = Number(process.env.PORT) || 8080;
 const MAX_PETS_PER_ROOM = 25;
-const MAX_SPRITE_CHARS = 65000; // ~48 KB en base64 (suficiente para sprite aplanado 112x112)
+const MAX_SPRITE_CHARS = 90000; // ~65 KB en base64 (suficiente para sprite aplanado 112x112)
 const MAX_CHAT_LENGTH = 65;
 const MIN_CHAT_INTERVAL_MS = 850;
-const MIN_MOVE_INTERVAL_MS = 140;
+const MIN_MOVE_INTERVAL_MS = 120;
 
 /**
  * Salas en memoria: roomNumber -> Map<petId, PeerState>
+ * Cada mascota (petId) es ÚNICA en el parque (sin clones):
+ * una pareja o visita 24h comparte la misma mascota vía `peer.sockets` (Map<userId, ws>).
  * 0 base de datos, 0 lecturas/escrituras externas.
  */
 const rooms = new Map();
@@ -25,6 +27,13 @@ function sanitizeText(raw, maxLen) {
   return raw.replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }
 
+function sanitizeColor(raw) {
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) return null;
+  return n;
+}
+
 function findAvailableRoomNumber() {
   let num = 1;
   while (true) {
@@ -36,6 +45,15 @@ function findAvailableRoomNumber() {
   }
 }
 
+function findExistingPetRoom(petId) {
+  for (const [roomNumber, room] of rooms.entries()) {
+    if (room.has(petId)) {
+      return { roomNumber, room, peer: room.get(petId) };
+    }
+  }
+  return null;
+}
+
 function serializePeer(peer) {
   return {
     id: peer.id,
@@ -44,15 +62,18 @@ function serializePeer(peer) {
     level: peer.level,
     streak: peer.streak,
     sprite: peer.sprite,
+    isCouple: Boolean(peer.isCouple || peer.sockets.size >= 2),
+    onlineOwners: peer.sockets.size,
     x: peer.x,
     y: peer.y,
     chat: peer.chat || null,
     chatTs: peer.chatTs || null,
+    bubbleColor: peer.bubbleColor ?? null,
   };
 }
 
 function sendJson(ws, payload) {
-  if (ws.readyState === ws.OPEN) {
+  if (ws && ws.readyState === ws.OPEN) {
     ws.send(JSON.stringify(payload));
   }
 }
@@ -62,13 +83,15 @@ function broadcastRoom(roomNumber, payload, excludeWs = null) {
   if (!room) return;
   const serialized = JSON.stringify(payload);
   for (const peer of room.values()) {
-    if (peer.ws !== excludeWs && peer.ws.readyState === peer.ws.OPEN) {
-      peer.ws.send(serialized);
+    for (const sock of peer.sockets.values()) {
+      if (sock !== excludeWs && sock.readyState === sock.OPEN) {
+        sock.send(serialized);
+      }
     }
   }
 }
 
-function totalPlayersCount() {
+function totalPetsCount() {
   let total = 0;
   for (const room of rooms.values()) {
     total += room.size;
@@ -80,6 +103,7 @@ const server = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Cache-Control', 'no-store');
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -94,7 +118,7 @@ const server = http.createServer((req, res) => {
         ok: true,
         service: 'garabu-park',
         rooms: rooms.size,
-        players: totalPlayersCount(),
+        players: totalPetsCount(),
         maxPerRoom: MAX_PETS_PER_ROOM,
       })
     );
@@ -107,19 +131,34 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({
   server,
-  maxPayload: 128 * 1024, // 128 KB max por mensaje
+  maxPayload: 256 * 1024, // 256 KB max por mensaje
 });
 
-function removePeerFromRoom(ws) {
+function removeSocketFromRoom(ws) {
   const meta = ws._parkMeta;
   if (!meta) return;
-  const { roomNumber, id } = meta;
+  const { roomNumber, id, userId } = meta;
   ws._parkMeta = null;
 
   const room = rooms.get(roomNumber);
   if (!room) return;
-  const existing = room.get(id);
-  if (existing && existing.ws === ws) {
+  const peer = room.get(id);
+  if (!peer) return;
+
+  if (peer.sockets.get(userId) === ws) {
+    peer.sockets.delete(userId);
+    peer.socketNames.delete(userId);
+  }
+
+  if (peer.sockets.size > 0) {
+    // La pareja/copiloto sigue en el parque: la mascota se queda con 1 corazón encendido
+    broadcastRoom(roomNumber, {
+      t: 'peer_update',
+      id: peer.id,
+      isCouple: Boolean(peer.isCouple),
+      onlineOwners: peer.sockets.size,
+    });
+  } else {
     room.delete(id);
     broadcastRoom(roomNumber, { t: 'peer_leave', id });
     if (room.size === 0) {
@@ -150,12 +189,18 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.t === 'join') {
-      // Si ya estaba en una sala, salir primero limpiamente
-      removePeerFromRoom(ws);
+      removeSocketFromRoom(ws);
 
-      const id = sanitizeText(String(msg.id || ''), 48) || `pet_${Date.now()}_${Math.floor(Math.random() * 999)}`;
+      const id =
+        sanitizeText(String(msg.id || ''), 48) ||
+        `pet_${Date.now()}_${Math.floor(Math.random() * 999)}`;
+      const userId =
+        sanitizeText(String(msg.userId || ''), 64) ||
+        `usr_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
+      const userName = sanitizeText(msg.userName, 24) || '';
       const name = sanitizeText(msg.name, 22) || 'Garabu';
       const owners = sanitizeText(msg.owners, 40) || '';
+      const isCouple = Boolean(msg.isCouple);
       const level = Math.max(1, Math.min(999, Number(msg.level) || 1));
       const streak = Math.max(0, Math.min(9999, Number(msg.streak) || 1));
       const sprite =
@@ -165,21 +210,71 @@ wss.on('connection', (ws) => {
       const x = clampCoord(msg.x, 0.3 + Math.random() * 0.4);
       const y = clampCoord(msg.y, 0.35 + Math.random() * 0.4);
 
-      // Si el mismo petId ya estaba en alguna sala (reconexión rápida), limpiar la sesión vieja
-      for (const [rNum, rMap] of rooms.entries()) {
-        const old = rMap.get(id);
-        if (old) {
-          rMap.delete(id);
-          broadcastRoom(rNum, { t: 'peer_leave', id }, old.ws);
-          if (old.ws !== ws) {
-            try {
-              old.ws.close(1000, 'reconnected');
-            } catch (_) {}
-          }
-          if (rMap.size === 0) rooms.delete(rNum);
+      const existing = findExistingPetRoom(id);
+      if (existing) {
+        // Paseo compartido: unimos a la pareja/copiloto a la MISMA mascota única sin clonar ni expulsar
+        const { roomNumber, room, peer } = existing;
+
+        // Si el MISMO userId se reconectó (ej. recargó página), reemplazamos solo su socket anterior
+        const prevSameUserSock = peer.sockets.get(userId);
+        if (prevSameUserSock && prevSameUserSock !== ws) {
+          prevSameUserSock._parkMeta = null;
+          try {
+            prevSameUserSock.close(1000, 'reconnected');
+          } catch (_) {}
         }
+
+        const otherPartnerNames = Array.from(peer.socketNames.entries())
+          .filter(([uid]) => uid !== userId)
+          .map(([, uname]) => uname)
+          .filter(Boolean);
+
+        peer.sockets.set(userId, ws);
+        if (userName) peer.socketNames.set(userId, userName);
+        peer.isCouple = Boolean(peer.isCouple || isCouple || peer.sockets.size >= 2);
+        if (!peer.sprite && sprite) {
+          peer.sprite = sprite;
+        }
+        if (name) peer.name = name;
+        if (owners) peer.owners = owners;
+        peer.level = Math.max(peer.level, level);
+        peer.streak = Math.max(peer.streak, streak);
+
+        ws._parkMeta = { roomNumber, id, userId, userName };
+
+        const otherPeers = Array.from(room.values())
+          .filter((p) => p.id !== id)
+          .map(serializePeer);
+
+        sendJson(ws, {
+          t: 'welcome',
+          roomNumber,
+          myId: id,
+          maxPlayers: MAX_PETS_PER_ROOM,
+          x: peer.x,
+          y: peer.y,
+          isCouple: peer.isCouple,
+          onlineOwners: peer.sockets.size,
+          joinedPartnerName: otherPartnerNames[0] || null,
+          peers: otherPeers,
+        });
+
+        broadcastRoom(
+          roomNumber,
+          {
+            t: 'peer_update',
+            id: peer.id,
+            isCouple: peer.isCouple,
+            onlineOwners: peer.sockets.size,
+            partnerJoinedName: userName || null,
+            sprite: peer.sprite,
+          },
+          ws
+        );
+        return;
       }
 
+      // Mascota nueva entrando al parque
       const roomNumber = findAvailableRoomNumber();
       if (!rooms.has(roomNumber)) {
         rooms.set(roomNumber, new Map());
@@ -190,6 +285,7 @@ wss.on('connection', (ws) => {
         id,
         name,
         owners,
+        isCouple,
         level,
         streak,
         sprite,
@@ -197,14 +293,16 @@ wss.on('connection', (ws) => {
         y,
         chat: null,
         chatTs: null,
+        bubbleColor: null,
         lastMoveAt: 0,
         lastChatAt: 0,
-        ws,
+        sockets: new Map([[userId, ws]]),
+        socketNames: new Map(userName ? [[userId, userName]] : []),
       };
 
       const existingPeers = Array.from(room.values()).map(serializePeer);
       room.set(id, peer);
-      ws._parkMeta = { roomNumber, id };
+      ws._parkMeta = { roomNumber, id, userId, userName };
 
       sendJson(ws, {
         t: 'welcome',
@@ -213,6 +311,9 @@ wss.on('connection', (ws) => {
         maxPlayers: MAX_PETS_PER_ROOM,
         x,
         y,
+        isCouple: peer.isCouple,
+        onlineOwners: peer.sockets.size,
+        joinedPartnerName: null,
         peers: existingPeers,
       });
 
@@ -233,6 +334,7 @@ wss.on('connection', (ws) => {
       peer.lastMoveAt = now;
       peer.x = clampCoord(msg.x, peer.x);
       peer.y = clampCoord(msg.y, peer.y);
+      // Reenvía a todos en la sala (incluyendo al copiloto de la misma mascota!)
       broadcastRoom(
         meta.roomNumber,
         { t: 'move', id: peer.id, x: peer.x, y: peer.y },
@@ -246,27 +348,30 @@ wss.on('connection', (ws) => {
       if (now - peer.lastChatAt < MIN_CHAT_INTERVAL_MS) return;
       const text = sanitizeText(msg.text, MAX_CHAT_LENGTH);
       if (!text) return;
+      const bubbleColor = sanitizeColor(msg.bubbleColor);
       peer.lastChatAt = now;
       peer.chat = text;
       peer.chatTs = now;
+      peer.bubbleColor = bubbleColor;
       broadcastRoom(meta.roomNumber, {
         t: 'chat',
         id: peer.id,
         text,
+        bubbleColor,
         ts: now,
       });
     }
   });
 
-  ws.on('close', () => removePeerFromRoom(ws));
-  ws.on('error', () => removePeerFromRoom(ws));
+  ws.on('close', () => removeSocketFromRoom(ws));
+  ws.on('error', () => removeSocketFromRoom(ws));
 });
 
 // Limpieza automática de conexiones móviles muertas cada 30s
 const heartbeatTimer = setInterval(() => {
   for (const ws of wss.clients) {
     if (ws.isAlive === false) {
-      removePeerFromRoom(ws);
+      removeSocketFromRoom(ws);
       ws.terminate();
       continue;
     }

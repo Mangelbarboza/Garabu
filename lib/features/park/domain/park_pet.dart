@@ -10,7 +10,10 @@ class ParkPet {
   final int level;
   final int streak;
   final bool isMe;
-  final Uint8List? spriteBytes;
+  Uint8List? spriteBytes;
+
+  bool isCouple;
+  int onlineOwners;
 
   double x;
   double y;
@@ -20,6 +23,7 @@ class ParkPet {
   double hopPhase;
   String? chatText;
   DateTime? chatExpiresAt;
+  int? chatBubbleColor;
 
   static const double kWalkSpeedPerSec = 0.27;
   static const Duration kChatBubbleDuration = Duration(milliseconds: 5500);
@@ -32,6 +36,8 @@ class ParkPet {
     required this.streak,
     this.isMe = false,
     this.spriteBytes,
+    this.isCouple = false,
+    this.onlineOwners = 1,
     required this.x,
     required this.y,
     double? targetX,
@@ -40,6 +46,7 @@ class ParkPet {
     this.hopPhase = 0.0,
     this.chatText,
     this.chatExpiresAt,
+    this.chatBubbleColor,
   })  : targetX = targetX ?? x,
         targetY = targetY ?? y;
 
@@ -48,6 +55,12 @@ class ParkPet {
     final dy = targetY - y;
     return (dx * dx + dy * dy) > 0.00002;
   }
+
+  /// Cantidad total de corazoncitos a mostrar: 1 si es soltero, 2 si es pareja (o visita activa).
+  int get totalHearts => (isCouple || onlineOwners >= 2) ? 2 : 1;
+
+  /// Cantidad de corazoncitos encendidos (el resto se dibuja gris sutil).
+  int get litHearts => onlineOwners.clamp(1, totalHearts);
 
   /// Altura de saltito al caminar (0 cuando está quieto, rebote alegre al moverse).
   double get hopOffsetY => isMoving ? -sin(hopPhase).abs() * 14.0 : 0.0;
@@ -63,10 +76,11 @@ class ParkPet {
     targetY = ny.clamp(0.11, 0.91);
   }
 
-  void showChat(String text, {DateTime? now}) {
+  void showChat(String text, {int? bubbleColor, DateTime? now}) {
     final clean = text.trim();
     if (clean.isEmpty) return;
     chatText = clean;
+    chatBubbleColor = bubbleColor;
     chatExpiresAt = (now ?? DateTime.now()).add(kChatBubbleDuration);
   }
 
@@ -119,15 +133,19 @@ class ParkPet {
       streak: (map['streak'] as num?)?.toInt() ?? 1,
       isMe: isMe,
       spriteBytes: decodeSprite(map['sprite'] as String?),
+      isCouple: map['isCouple'] == true,
+      onlineOwners: (map['onlineOwners'] as num?)?.toInt() ?? 1,
       x: px,
       y: py,
     );
     final rawChat = map['chat'] as String?;
     final rawTs = (map['chatTs'] as num?)?.toInt();
+    final rawColor = (map['bubbleColor'] as num?)?.toInt();
     if (rawChat != null && rawChat.isNotEmpty && rawTs != null) {
       final chatAgeMs = DateTime.now().millisecondsSinceEpoch - rawTs;
       if (chatAgeMs >= 0 && chatAgeMs < kChatBubbleDuration.inMilliseconds) {
         pet.chatText = rawChat;
+        pet.chatBubbleColor = rawColor;
         pet.chatExpiresAt = DateTime.fromMillisecondsSinceEpoch(rawTs).add(kChatBubbleDuration);
       }
     }

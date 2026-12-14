@@ -7,10 +7,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/services/audio_service.dart';
 import '../../../core/theme/garabu_theme.dart';
+import '../../auth/data/auth_repository.dart';
 import '../../canvas/presentation/widgets/eye_widget.dart';
 import '../../lobby/domain/couple_model.dart';
 import '../../minigames/widgets/garabu_minigame_widgets.dart';
 import '../../pet/domain/pet_model.dart';
+import '../../settings/data/park_chat_color_provider.dart';
 import '../data/park_socket_service.dart';
 import '../domain/park_pet.dart';
 
@@ -48,6 +50,8 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
   double _parkClock = 0.0;
   DateTime _lastTickAt = DateTime.now();
   String _capturedSpriteBase64 = '';
+  String? _coopBannerText;
+  Timer? _coopBannerTimer;
 
   static const List<String> _quickPhrases = [
     '¡Hola!',
@@ -57,10 +61,34 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     '★',
   ];
 
+  bool get _hasPartnerOrGuest =>
+      !widget.couple.isSoloMode || widget.couple.hasActiveGuestVisit();
+
+  String get _myUserId =>
+      ref.read(currentUserProvider)?.id ??
+      ref.read(authRepositoryProvider).currentUser?.id ??
+      widget.couple.user1Id;
+
+  bool get _amUser1 => _myUserId == widget.couple.user1Id;
+
+  String get _myUserName {
+    final authName = ref.read(currentUserProvider)?.name;
+    if (authName != null && authName.isNotEmpty) return authName;
+    if (_amUser1) return widget.couple.user1Name;
+    if (widget.couple.isGuestVisitor(_myUserId)) {
+      return widget.couple.guestVisitUserName ?? 'Visita';
+    }
+    return widget.couple.user2Name ?? 'Pareja';
+  }
+
+  int _resolvedMyBubbleColor() {
+    final saved = ref.read(parkChatColorProvider);
+    return resolveParkBubbleColor(savedColor: saved, isUser1: _amUser1);
+  }
+
   @override
   void initState() {
     super.initState();
-    // Creamos inmediatamente a nuestra mascota en el centro-sur del parquecito
     final spawnX = 0.35 + Random().nextDouble() * 0.30;
     final spawnY = 0.64 + Random().nextDouble() * 0.16;
     _pets[widget.pet.id] = ParkPet(
@@ -70,6 +98,8 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
       level: widget.pet.level,
       streak: widget.couple.streak,
       isMe: true,
+      isCouple: _hasPartnerOrGuest,
+      onlineOwners: 1,
       x: spawnX,
       y: spawnY,
     );
@@ -77,7 +107,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     _lastTickAt = DateTime.now();
     _tickTimer = Timer.periodic(const Duration(milliseconds: 16), (_) => _onTick());
 
-    // Capturar sprite aplanado (cuerpo + ojos + ropa en 1 sola imagen ~112px) y conectar
+    // Capturar sprite aplanado (con timeout seguro para Flutter Web) y conectar enseguida
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future.delayed(const Duration(milliseconds: 220), () async {
         if (!mounted) return;
@@ -91,23 +121,52 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
 
   String _ownersLabel() {
     if (widget.couple.isSoloMode) {
+      if (widget.couple.hasActiveGuestVisit()) {
+        return '${widget.couple.user1Name} y ${widget.couple.guestVisitUserName ?? "Visita"}';
+      }
       return widget.couple.user1Name;
     }
     return '${widget.couple.user1Name} y ${widget.couple.user2Name ?? "Pareja"}';
   }
 
+  String _fallbackBodySprite() {
+    final raw = widget.pet.bodyImageUrl;
+    if (raw.contains('base64,')) {
+      final b64 = raw.split('base64,').last.trim();
+      if (b64.isNotEmpty && b64.length <= 75000) {
+        return b64;
+      }
+    }
+    return '';
+  }
+
   Future<String> _captureOwnPetSprite() async {
     try {
-      final boundary =
-          _spriteCaptureKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
-      if (boundary == null) return '';
-      final image = await boundary.toImage(pixelRatio: 1.0);
-      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (byteData == null) return '';
-      return base64Encode(byteData.buffer.asUint8List());
+      final result = await () async {
+        final boundary =
+            _spriteCaptureKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+        if (boundary == null) return '';
+        final image = await boundary.toImage(pixelRatio: 1.0);
+        final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+        if (byteData == null) return '';
+        final encoded = base64Encode(byteData.buffer.asUint8List());
+        return encoded.length <= 85000 ? encoded : '';
+      }()
+          .timeout(const Duration(milliseconds: 1200), onTimeout: () => '');
+
+      if (result.isNotEmpty) return result;
+      return _fallbackBodySprite();
     } catch (_) {
-      return '';
+      return _fallbackBodySprite();
     }
+  }
+
+  void _showCoopNotice(String text) {
+    _coopBannerTimer?.cancel();
+    setState(() => _coopBannerText = text);
+    _coopBannerTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _coopBannerText = null);
+    });
   }
 
   Future<void> _startParkConnection() async {
@@ -138,6 +197,9 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     await _socket!.connect({
       't': 'join',
       'id': me.id,
+      'userId': _myUserId,
+      'userName': _myUserName,
+      'isCouple': _hasPartnerOrGuest,
       'name': me.name,
       'owners': me.owners,
       'level': me.level,
@@ -153,6 +215,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     final type = msg['t'] as String?;
     switch (type) {
       case 'welcome':
+        final joinedPartner = msg['joinedPartnerName'] as String?;
         setState(() {
           _roomNumber = (msg['roomNumber'] as num?)?.toInt() ?? 1;
           _maxPlayers = (msg['maxPlayers'] as num?)?.toInt() ?? 25;
@@ -165,6 +228,11 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
             me.targetX = sx;
             me.targetY = sy;
           }
+          if (msg['isCouple'] is bool) {
+            me.isCouple = msg['isCouple'] as bool;
+          }
+          me.onlineOwners = (msg['onlineOwners'] as num?)?.toInt() ?? 1;
+
           _pets.removeWhere((key, _) => key != widget.pet.id);
           final peers = (msg['peers'] as List<dynamic>?) ?? const [];
           for (final raw in peers) {
@@ -176,6 +244,9 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
             }
           }
         });
+        if (joinedPartner != null && joinedPartner.isNotEmpty) {
+          _showCoopNotice('¡Te uniste al paseo con $joinedPartner!');
+        }
         ref.read(audioServiceProvider).playWin();
         break;
 
@@ -185,6 +256,34 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
           final peer = ParkPet.fromServerMap(rawPeer);
           if (peer.id.isNotEmpty && peer.id != widget.pet.id) {
             setState(() => _pets[peer.id] = peer);
+          }
+        }
+        break;
+
+      case 'peer_update':
+        final id = msg['id'] as String?;
+        if (id != null && _pets.containsKey(id)) {
+          final target = _pets[id]!;
+          final prevOnline = target.onlineOwners;
+          final nextOnline = (msg['onlineOwners'] as num?)?.toInt() ?? target.onlineOwners;
+          final partnerName = msg['partnerJoinedName'] as String?;
+          setState(() {
+            if (msg['isCouple'] is bool) {
+              target.isCouple = msg['isCouple'] as bool;
+            }
+            target.onlineOwners = nextOnline;
+            final spriteRaw = msg['sprite'] as String?;
+            if (target.spriteBytes == null && spriteRaw != null && spriteRaw.isNotEmpty) {
+              target.spriteBytes = ParkPet.decodeSprite(spriteRaw);
+            }
+          });
+          if (id == widget.pet.id && nextOnline > prevOnline) {
+            _showCoopNotice(
+              partnerName != null && partnerName.isNotEmpty
+                  ? '¡$partnerName se unió al paseo!'
+                  : '¡Tu pareja se unió al paseo!',
+            );
+            ref.read(audioServiceProvider).playWin();
           }
         }
         break;
@@ -202,15 +301,19 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
         final ny = (msg['y'] as num?)?.toDouble();
         if (id != null && nx != null && ny != null && _pets.containsKey(id)) {
           _pets[id]!.setDestination(nx, ny);
+          if (id == widget.pet.id) {
+            _ripples.add(_TapDestinationRipple(x: nx, y: ny));
+          }
         }
         break;
 
       case 'chat':
         final id = msg['id'] as String?;
         final text = msg['text'] as String?;
+        final bubbleColor = (msg['bubbleColor'] as num?)?.toInt();
         if (id != null && text != null && _pets.containsKey(id)) {
           setState(() {
-            _pets[id]!.showChat(text);
+            _pets[id]!.showChat(text, bubbleColor: bubbleColor);
           });
           if (id != widget.pet.id) {
             ref.read(audioServiceProvider).playTap();
@@ -266,14 +369,15 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
       _chatController.clear();
     }
 
+    final myColor = _resolvedMyBubbleColor();
     final me = _pets[widget.pet.id];
     if (me != null) {
-      setState(() => me.showChat(clipped));
+      setState(() => me.showChat(clipped, bubbleColor: myColor));
     }
     ref.read(audioServiceProvider).playTap();
 
     if (_connState == ParkConnectionState.connected) {
-      _socket?.sendChat(clipped);
+      _socket?.sendChat(clipped, bubbleColor: myColor);
     }
   }
 
@@ -340,13 +444,20 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                         : const Icon(Icons.pets_rounded, size: 64, color: GarabuTheme.primaryBrown)),
               ),
               const SizedBox(height: 10),
-              Text(
-                target.name,
-                style: const TextStyle(
-                  fontSize: 21,
-                  fontWeight: FontWeight.w900,
-                  color: GarabuTheme.deepEspresso,
-                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    target.name,
+                    style: const TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w900,
+                      color: GarabuTheme.deepEspresso,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  _buildPresenceHearts(target, size: 14),
+                ],
               ),
               if (target.owners.isNotEmpty) ...[
                 const SizedBox(height: 2),
@@ -409,9 +520,35 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     );
   }
 
+  /// Corazoncitos minimalistas:
+  /// - Soltero: 1 corazón encendido
+  /// - En pareja (1 paseando): 1 encendido + 1 gris
+  /// - En pareja (los 2 juntos): 2 encendidos
+  Widget _buildPresenceHearts(ParkPet pet, {double size = 9.5, bool onDarkBg = false}) {
+    final total = pet.totalHearts;
+    final lit = pet.litHearts;
+    final litColor = onDarkBg ? const Color(0xFFFFCDD2) : const Color(0xFFE55B6E);
+    final offColor = onDarkBg ? Colors.white.withValues(alpha: 0.35) : const Color(0xFFBDBDBD);
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (int i = 0; i < total; i++) ...[
+          if (i > 0) const SizedBox(width: 1.5),
+          Icon(
+            Icons.favorite_rounded,
+            size: size,
+            color: i < lit ? litColor : offColor,
+          ),
+        ],
+      ],
+    );
+  }
+
   @override
   void dispose() {
     _tickTimer?.cancel();
+    _coopBannerTimer?.cancel();
     _socket?.dispose();
     _chatController.dispose();
     _chatFocusNode.dispose();
@@ -422,8 +559,15 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
   Widget build(BuildContext context) {
     final isParkInteractive =
         _connState == ParkConnectionState.connected || _localPreviewMode;
+    final myPet = _pets[widget.pet.id];
+    final walkingTogether = (myPet?.onlineOwners ?? 1) >= 2;
+    final myBubbleColor = Color(
+      resolveParkBubbleColor(
+        savedColor: ref.watch(parkChatColorProvider),
+        isUser1: _amUser1,
+      ),
+    );
 
-    // Ordenar mascotas por coordenada Y para profundidad vista cenital natural
     final sortedPets = _pets.values.toList()..sort((a, b) => a.y.compareTo(b.y));
 
     return Scaffold(
@@ -432,19 +576,24 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
       body: SafeArea(
         child: Stack(
           children: [
-            // Capturador invisible del sprite aplanado (cuerpo + ojos + ropa) de 112x112
+            // Capturador dentro del viewport (opacity 0.005) para garantizar pintura 100% fiable en Flutter Web
             Positioned(
-              left: -300,
-              top: -300,
-              child: RepaintBoundary(
-                key: _spriteCaptureKey,
-                child: SizedBox(
-                  width: 112,
-                  height: 112,
-                  child: GarabuPetAvatar(
-                    pet: widget.pet,
-                    size: 112,
-                    emotion: PetEmotion.neutral,
+              left: 0,
+              top: 0,
+              child: IgnorePointer(
+                child: Opacity(
+                  opacity: 0.005,
+                  child: RepaintBoundary(
+                    key: _spriteCaptureKey,
+                    child: SizedBox(
+                      width: 112,
+                      height: 112,
+                      child: GarabuPetAvatar(
+                        pet: widget.pet,
+                        size: 112,
+                        emotion: PetEmotion.neutral,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -472,15 +621,51 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              _localPreviewMode
-                                  ? 'Parquecito (Paseo solo)'
-                                  : 'Parquecito #$_roomNumber',
-                              style: const TextStyle(
-                                fontSize: 16.5,
-                                fontWeight: FontWeight.w900,
-                                color: GarabuTheme.deepEspresso,
-                              ),
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    _localPreviewMode
+                                        ? 'Parquecito (Paseo solo)'
+                                        : 'Parquecito #$_roomNumber',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 16.5,
+                                      fontWeight: FontWeight.w900,
+                                      color: GarabuTheme.deepEspresso,
+                                    ),
+                                  ),
+                                ),
+                                if (walkingTogether) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFFEBEE),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: const Color(0xFFEF9A9A)),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.favorite_rounded, size: 10, color: Color(0xFFE55B6E)),
+                                        SizedBox(width: 1.5),
+                                        Icon(Icons.favorite_rounded, size: 10, color: Color(0xFFE55B6E)),
+                                        SizedBox(width: 3),
+                                        Text(
+                                          'Juntos',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: Color(0xFFC62828),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                             Text(
                               isParkInteractive
@@ -552,7 +737,6 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                         ),
                         child: Stack(
                           children: [
-                            // Mapa cenital estilo garabato dibujado a mano
                             LayoutBuilder(
                               builder: (context, constraints) {
                                 final mapSize = Size(constraints.maxWidth, constraints.maxHeight);
@@ -572,8 +756,6 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                                           ),
                                         ),
                                       ),
-
-                                      // Mascotas caminando / saltando con globo tipo Club Penguin
                                       if (isParkInteractive)
                                         for (final p in sortedPets)
                                           _buildParkPetWidget(p, mapSize),
@@ -583,7 +765,45 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                               },
                             ),
 
-                            // Pantalla de espera amigable con temporizador si el servidor despierta
+                            // Aviso sutil cuando tu pareja se une al paseo compartido
+                            if (_coopBannerText != null && isParkInteractive)
+                              Positioned(
+                                top: 10,
+                                left: 16,
+                                right: 16,
+                                child: Center(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.94),
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(color: const Color(0xFFEF9A9A), width: 1.4),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withValues(alpha: 0.08),
+                                          blurRadius: 8,
+                                        ),
+                                      ],
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.favorite_rounded, size: 13, color: Color(0xFFE55B6E)),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          _coopBannerText!,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.bold,
+                                            color: GarabuTheme.deepEspresso,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+
                             if (!isParkInteractive) _buildWakeupOrOfflineOverlay(),
                           ],
                         ),
@@ -592,8 +812,8 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                   ),
                 ),
 
-                // 3. Barra de chat inferior estilo Club Penguin (adaptada a móvil)
-                if (isParkInteractive) _buildClubPenguinChatBar(),
+                // 3. Barra de chat inferior estilo Club Penguin (con borde indicador de tu color)
+                if (isParkInteractive) _buildClubPenguinChatBar(myBubbleColor),
               ],
             ),
           ],
@@ -608,14 +828,16 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     final cy = pet.y * mapSize.height;
     final idleBob = pet.isMoving ? 0.0 : sin(_parkClock * 2.8 + pet.id.hashCode) * 1.6;
 
-    // Calcular posición del globo de chat arriba de la cabeza sin salirse de los bordes
     final bubbleMaxWidth = min(176.0, mapSize.width * 0.48);
     final bubbleLeft = (cx - bubbleMaxWidth / 2).clamp(8.0, mapSize.width - bubbleMaxWidth - 8.0);
+    final bubbleBorderColor = pet.chatBubbleColor != null
+        ? Color(pet.chatBubbleColor!)
+        : (pet.isMe ? GarabuTheme.primaryBrown : const Color(0xFF5D4037));
 
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        // Globo de chat estilo Club Penguin ("arriba de la jupa")
+        // Globo de chat estilo Club Penguin ("arriba de la jupa") con borde de color sutil
         if (pet.chatText != null && pet.chatText!.isNotEmpty)
           Positioned(
             left: bubbleLeft,
@@ -631,12 +853,12 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                       color: Colors.white.withValues(alpha: 0.96),
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
-                        color: pet.isMe ? GarabuTheme.primaryBrown : const Color(0xFF5D4037),
-                        width: 1.5,
+                        color: bubbleBorderColor,
+                        width: 1.9,
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.10),
+                          color: bubbleBorderColor.withValues(alpha: 0.16),
                           blurRadius: 6,
                           offset: const Offset(0, 2),
                         ),
@@ -658,7 +880,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                   CustomPaint(
                     size: const Size(12, 6),
                     painter: _SpeechPointerPainter(
-                      borderColor: pet.isMe ? GarabuTheme.primaryBrown : const Color(0xFF5D4037),
+                      borderColor: bubbleBorderColor,
                     ),
                   ),
                 ],
@@ -666,11 +888,11 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
             ),
           ),
 
-        // Sombra en el pasto + Mascota saltarina + Etiqueta de nombre
+        // Sombra en el pasto + Mascota saltarina + Etiqueta de nombre con corazoncitos minimalistas
         Positioned(
-          left: cx - petSize / 2,
+          left: cx - petSize * 0.75,
           top: cy - petSize * 0.72,
-          width: petSize,
+          width: petSize * 1.5,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => _showPetInspectDialog(pet),
@@ -684,7 +906,6 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                     alignment: Alignment.bottomCenter,
                     clipBehavior: Clip.none,
                     children: [
-                      // Sombra ovalada suave en el pasto
                       Positioned(
                         bottom: 2,
                         child: Transform.scale(
@@ -699,8 +920,6 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                           ),
                         ),
                       ),
-
-                      // Cuerpo saltando e inclinándose alegremente
                       Transform.translate(
                         offset: Offset(0, pet.hopOffsetY + idleBob),
                         child: Transform.rotate(
@@ -754,22 +973,31 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                   decoration: BoxDecoration(
                     color: pet.isMe
                         ? GarabuTheme.primaryBrown.withValues(alpha: 0.92)
-                        : Colors.white.withValues(alpha: 0.9),
+                        : Colors.white.withValues(alpha: 0.92),
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
                       color: pet.isMe ? GarabuTheme.primaryBrown : GarabuTheme.warmSand,
                       width: 1.0,
                     ),
                   ),
-                  child: Text(
-                    pet.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      color: pet.isMe ? Colors.white : GarabuTheme.deepEspresso,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          pet.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: pet.isMe ? Colors.white : GarabuTheme.deepEspresso,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      _buildPresenceHearts(pet, size: 9.5, onDarkBg: pet.isMe),
+                    ],
                   ),
                 ),
               ],
@@ -915,7 +1143,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     );
   }
 
-  Widget _buildClubPenguinChatBar() {
+  Widget _buildClubPenguinChatBar(Color myBubbleColor) {
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
       decoration: BoxDecoration(
@@ -925,7 +1153,6 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Frases rápidas en 1 toque
           SizedBox(
             height: 30,
             child: ListView.separated(
@@ -958,7 +1185,6 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
             ),
           ),
           const SizedBox(height: 7),
-          // Caja de texto estilo Club Penguin
           Row(
             children: [
               Expanded(
@@ -979,22 +1205,22 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                     fillColor: Colors.white,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(20),
-                      borderSide: const BorderSide(color: GarabuTheme.warmSand),
+                      borderSide: BorderSide(color: myBubbleColor.withValues(alpha: 0.65), width: 1.4),
                     ),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(20),
-                      borderSide: const BorderSide(color: GarabuTheme.warmSand),
+                      borderSide: BorderSide(color: myBubbleColor.withValues(alpha: 0.65), width: 1.4),
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(20),
-                      borderSide: const BorderSide(color: GarabuTheme.primaryBrown, width: 1.5),
+                      borderSide: BorderSide(color: myBubbleColor, width: 1.9),
                     ),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
               Material(
-                color: GarabuTheme.primaryBrown,
+                color: myBubbleColor,
                 shape: const CircleBorder(),
                 child: InkWell(
                   customBorder: const CircleBorder(),
@@ -1032,7 +1258,7 @@ class _SpeechPointerPainter extends CustomPainter {
     final stroke = Paint()
       ..color = borderColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
+      ..strokeWidth = 1.8;
 
     final path = Path()
       ..moveTo(0, 0)
@@ -1043,7 +1269,8 @@ class _SpeechPointerPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _SpeechPointerPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _SpeechPointerPainter oldDelegate) =>
+      oldDelegate.borderColor != borderColor;
 }
 
 /// Painter artesanal del Parquecito Comunal con vista cenital estilo cuaderno de garabatos.
@@ -1069,13 +1296,11 @@ class _DoodleParkMapPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
-    // 1. Pradera pastel cálida estilo lápiz de color
     canvas.drawRect(
       Offset.zero & size,
       Paint()..color = const Color(0xFFE3EFD3),
     );
 
-    // Cuadrícula sutil de cuaderno Garabu sobre el pasto
     final gridPaint = Paint()
       ..color = const Color(0xFF8CA67B).withValues(alpha: 0.14)
       ..strokeWidth = 1.0;
@@ -1087,7 +1312,6 @@ class _DoodleParkMapPainter extends CustomPainter {
       canvas.drawLine(Offset(0, y), Offset(w, y), gridPaint);
     }
 
-    // 2. Caminitos de tierra dibujados a mano en cruz suave + glorieta central
     final pathFill = Paint()
       ..color = const Color(0xFFF3E6D0)
       ..style = PaintingStyle.stroke
@@ -1115,22 +1339,15 @@ class _DoodleParkMapPainter extends CustomPainter {
     canvas.drawPath(verticalWalk, pathFill);
     canvas.drawPath(horizontalWalk, pathFill);
 
-    // Glorieta central
     final plazaR = min(w, h) * 0.17;
     canvas.drawCircle(center, plazaR + 1.5, Paint()..color = const Color(0xFF8D7257).withValues(alpha: 0.45));
     canvas.drawCircle(center, plazaR, Paint()..color = const Color(0xFFF5E9D6));
 
-    // 3. Mantita de picnic a cuadros (esquina inferior izquierda)
     _drawPicnicBlanket(canvas, Offset(w * 0.20, h * 0.76), min(w, h) * 0.16, ink);
-
-    // 4. Bancas de madera dibujadas (arriba-derecha y abajo-derecha)
     _drawWoodenBench(canvas, Offset(w * 0.79, h * 0.24), min(w, h) * 0.13, ink);
     _drawWoodenBench(canvas, Offset(w * 0.79, h * 0.77), min(w, h) * 0.13, ink);
-
-    // 5. Fuente central con ondas de agua animadas
     _drawAnimatedFountain(canvas, center, min(w, h) * 0.088, ink);
 
-    // 6. Árboles garabateados en las esquinas y bordes (vista cenital)
     final treeR = min(w, h) * 0.085;
     _drawDoodleTree(canvas, Offset(w * 0.11, h * 0.13), treeR * 1.15, const Color(0xFFA9D18E), ink);
     _drawDoodleTree(canvas, Offset(w * 0.22, h * 0.08), treeR * 0.85, const Color(0xFF93C47D), ink);
@@ -1140,7 +1357,6 @@ class _DoodleParkMapPainter extends CustomPainter {
     _drawDoodleTree(canvas, Offset(w * 0.12, h * 0.92), treeR * 0.90, const Color(0xFFA9D18E), ink);
     _drawDoodleTree(canvas, Offset(w * 0.88, h * 0.92), treeR * 0.95, const Color(0xFFB6D7A8), ink);
 
-    // 7. Florecitas y mechones de pasto dibujados
     const flowerSpots = [
       (0.28, 0.28, Color(0xFFFFD54F)),
       (0.72, 0.34, Color(0xFFF48FB1)),
@@ -1153,7 +1369,6 @@ class _DoodleParkMapPainter extends CustomPainter {
       _drawTinyFlower(canvas, Offset(w * f.$1, h * f.$2), f.$3, ink);
     }
 
-    // 8. Ondas donde el usuario tocó para caminar
     for (final r in ripples) {
       final alpha = (1.0 - r.progress).clamp(0.0, 1.0);
       final radius = 8.0 + r.progress * 26.0;
@@ -1169,14 +1384,11 @@ class _DoodleParkMapPainter extends CustomPainter {
   }
 
   void _drawAnimatedFountain(Canvas canvas, Offset c, double r, Paint ink) {
-    // Borde de piedra
     canvas.drawCircle(c, r, Paint()..color = const Color(0xFFE6DDD0));
     canvas.drawCircle(c, r, ink);
-    // Agua azul pastel
     canvas.drawCircle(c, r * 0.78, Paint()..color = const Color(0xFF9AD9F5));
     canvas.drawCircle(c, r * 0.78, ink..strokeWidth = 1.3);
 
-    // Ondas animadas suaves
     final wave1 = ((clock * 0.75) % 1.0);
     final wave2 = ((clock * 0.75 + 0.5) % 1.0);
     for (final wp in [wave1, wave2]) {
@@ -1189,7 +1401,6 @@ class _DoodleParkMapPainter extends CustomPainter {
           ..strokeWidth = 1.6,
       );
     }
-    // Centro de piedra de la fuente
     canvas.drawCircle(c, r * 0.22, Paint()..color = const Color(0xFFD7CCC8));
     canvas.drawCircle(c, r * 0.22, ink..strokeWidth = 1.4);
   }
@@ -1229,13 +1440,11 @@ class _DoodleParkMapPainter extends CustomPainter {
   }
 
   void _drawDoodleTree(Canvas canvas, Offset c, double r, Color leafColor, Paint ink) {
-    // Sombra suave
     canvas.drawCircle(
       c + Offset(r * 0.15, r * 0.18),
       r * 0.95,
       Paint()..color = const Color(0xFF3E2F26).withValues(alpha: 0.11),
     );
-    // Copa estilo nube garabateada
     final puffs = [
       c + Offset(-r * 0.38, -r * 0.12),
       c + Offset(r * 0.36, -r * 0.16),
@@ -1248,7 +1457,6 @@ class _DoodleParkMapPainter extends CustomPainter {
       canvas.drawCircle(p, r * 0.58, fill);
     }
     canvas.drawCircle(c, r * 0.92, ink..strokeWidth = 1.6);
-    // Garabato espiral suave en el centro de la copa
     final swirl = Path()
       ..moveTo(c.dx - r * 0.25, c.dy)
       ..quadraticBezierTo(c.dx, c.dy - r * 0.28, c.dx + r * 0.25, c.dy + r * 0.05);
