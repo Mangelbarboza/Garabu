@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/services/audio_service.dart';
+import '../../../core/services/home_widget_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/offline_sync_service.dart';
 import '../../../core/theme/garabu_theme.dart';
@@ -1718,6 +1719,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
     if (petAsync.value != null) {
       _maybeSyncVitalNotifications(petAsync.value!);
+      HomeWidgetService.syncPetWidget(pet: petAsync.value!, couple: currentCouple);
     }
 
     final unreadLettersCount = lettersAsync.value

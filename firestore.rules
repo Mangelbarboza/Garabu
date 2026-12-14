@@ -127,6 +127,23 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Historial permanente (no reiniciable) de duelos 1v1 en el Parquecito Comunal.
+    match /park_duels/{pairKey} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        request.resource.data.get('winsA', 0) >= 0 &&
+        request.resource.data.get('winsB', 0) >= 0 &&
+        request.resource.data.get('draws', 0) >= 0;
+      allow update: if isSignedIn() &&
+        request.resource.data.get('petAId', '') == resource.data.get('petAId', '') &&
+        request.resource.data.get('petBId', '') == resource.data.get('petBId', '') &&
+        request.resource.data.get('winsA', 0) >= resource.data.get('winsA', 0) &&
+        request.resource.data.get('winsB', 0) >= resource.data.get('winsB', 0) &&
+        request.resource.data.get('draws', 0) >= resource.data.get('draws', 0);
+      allow delete: if false;
+    }
+
     // Denegar cualquier otra colección o ruta no declarada explícitamente.
     match /{document=**} {
       allow read, write: if false;

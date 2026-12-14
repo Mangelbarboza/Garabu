@@ -10,9 +10,24 @@ import '../../../core/theme/garabu_theme.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../canvas/presentation/widgets/eye_widget.dart';
 import '../../lobby/domain/couple_model.dart';
+import '../../minigames/garabu_hockey_screen.dart';
+import '../../minigames/p2p_batalla_naval_screen.dart';
+import '../../minigames/p2p_conecta4_screen.dart';
+import '../../minigames/p2p_duelo_reflejos_screen.dart';
+import '../../minigames/p2p_futbol_chapas_screen.dart';
+import '../../minigames/p2p_memorama_duelo_screen.dart';
+import '../../minigames/p2p_othello_screen.dart';
+import '../../minigames/p2p_penales_screen.dart';
+import '../../minigames/p2p_pong_screen.dart';
+import '../../minigames/p2p_tiro_blanco_screen.dart';
+import '../../minigames/p2p_uno_frutal_screen.dart';
+import '../../minigames/widgets/game_custom_icon.dart';
 import '../../minigames/widgets/garabu_minigame_widgets.dart';
+import '../../minigames/widgets/p2p_game_shell.dart';
 import '../../pet/domain/pet_model.dart';
 import '../../settings/data/park_chat_color_provider.dart';
+import '../data/park_duel_repository.dart';
+import '../data/park_duel_session.dart';
 import '../data/park_socket_service.dart';
 import '../domain/park_pet.dart';
 
@@ -52,6 +67,28 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
   String _capturedSpriteBase64 = '';
   String? _coopBannerText;
   Timer? _coopBannerTimer;
+
+  // Retos en vivo del Parquecito (solo juegos P2P, 0 Firebase en partida)
+  final Map<String, _IncomingParkInvite> _incomingInvites = {};
+  String? _outgoingInviteId;
+  String? _outgoingTargetPetId;
+  String? _outgoingTargetName;
+  String? _outgoingGameKey;
+  ParkDuelSession? _activeDuelSession;
+
+  static const List<String> _parkDuelGameKeys = [
+    'garabu_hockey',
+    'p2p_uno_frutal',
+    'p2p_conecta4',
+    'p2p_futbol_chapas',
+    'p2p_pong',
+    'p2p_penales',
+    'p2p_batalla_naval',
+    'p2p_othello',
+    'p2p_tiro_blanco',
+    'p2p_duelo_reflejos',
+    'p2p_memorama_duelo',
+  ];
 
   static const List<String> _quickPhrases = [
     '¡Hola!',
@@ -291,7 +328,16 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
       case 'peer_leave':
         final id = msg['id'] as String?;
         if (id != null && id != widget.pet.id) {
-          setState(() => _pets.remove(id));
+          setState(() {
+            _pets.remove(id);
+            _incomingInvites.remove(id);
+            if (_outgoingTargetPetId == id) {
+              _outgoingInviteId = null;
+              _outgoingTargetPetId = null;
+              _outgoingTargetName = null;
+              _outgoingGameKey = null;
+            }
+          });
         }
         break;
 
@@ -320,6 +366,197 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
           }
         }
         break;
+
+      case 'duel_invite_sent':
+        final inviteId = msg['inviteId'] as String?;
+        final targetPetId = msg['targetPetId'] as String?;
+        final targetName = msg['targetName'] as String?;
+        final gameKey = msg['gameKey'] as String?;
+        if (inviteId != null && targetPetId != null && gameKey != null) {
+          setState(() {
+            _outgoingInviteId = inviteId;
+            _outgoingTargetPetId = targetPetId;
+            _outgoingTargetName = targetName ?? _pets[targetPetId]?.name ?? 'Vecino';
+            _outgoingGameKey = gameKey;
+          });
+        }
+        break;
+
+      case 'duel_incoming':
+        final inviteId = msg['inviteId'] as String?;
+        final fromPetId = msg['fromPetId'] as String?;
+        final fromName = msg['fromName'] as String?;
+        final gameKey = msg['gameKey'] as String?;
+        if (inviteId != null &&
+            fromPetId != null &&
+            gameKey != null &&
+            fromPetId != widget.pet.id) {
+          setState(() {
+            _incomingInvites[fromPetId] = _IncomingParkInvite(
+              inviteId: inviteId,
+              fromPetId: fromPetId,
+              fromName: fromName ?? _pets[fromPetId]?.name ?? 'Vecino',
+              gameKey: gameKey,
+            );
+          });
+          ref.read(audioServiceProvider).playTap();
+          ref.read(audioServiceProvider).hapticMedium();
+        }
+        break;
+
+      case 'duel_cancelled':
+        final inviteId = msg['inviteId'] as String?;
+        setState(() {
+          if (inviteId != null) {
+            _incomingInvites.removeWhere((_, v) => v.inviteId == inviteId);
+            if (_outgoingInviteId == inviteId) {
+              _outgoingInviteId = null;
+              _outgoingTargetPetId = null;
+              _outgoingTargetName = null;
+              _outgoingGameKey = null;
+            }
+          }
+        });
+        break;
+
+      case 'duel_declined':
+      case 'duel_expired':
+        final inviteId = msg['inviteId'] as String?;
+        final targetName = (msg['targetName'] as String?) ?? _outgoingTargetName ?? 'Tu rival';
+        final reason = msg['reason'] as String?;
+        final wasOutgoing = inviteId == null || _outgoingInviteId == inviteId;
+        setState(() {
+          if (inviteId != null) {
+            _incomingInvites.removeWhere((_, v) => v.inviteId == inviteId);
+          }
+          if (wasOutgoing) {
+            _outgoingInviteId = null;
+            _outgoingTargetPetId = null;
+            _outgoingTargetName = null;
+            _outgoingGameKey = null;
+          }
+        });
+        if (wasOutgoing) {
+          if (type == 'duel_expired') {
+            _showCoopNotice('El reto a $targetName expiró');
+          } else if (reason == 'offline') {
+            _showCoopNotice('Ese vecino ya salió del parque');
+          } else {
+            _showCoopNotice('$targetName rechazó el reto');
+          }
+        }
+        break;
+
+      case 'duel_start':
+        final duelId = msg['duelId'] as String?;
+        final gameKey = msg['gameKey'] as String?;
+        final isHost = msg['isHost'] == true;
+        final opponentPetId = msg['opponentPetId'] as String?;
+        final opponentName = (msg['opponentName'] as String?) ?? 'Rival';
+        if (duelId != null && gameKey != null && opponentPetId != null) {
+          _launchParkDuel(
+            duelId: duelId,
+            gameKey: gameKey,
+            isHost: isHost,
+            opponentPetId: opponentPetId,
+            opponentName: opponentName,
+          );
+        }
+        break;
+
+      case 'duel_msg':
+        final duelId = msg['duelId'] as String?;
+        final payload = msg['payload'];
+        if (_activeDuelSession != null &&
+            duelId == _activeDuelSession!.duelId &&
+            payload is Map) {
+          _activeDuelSession!.dispatchIncoming(Map<String, dynamic>.from(payload));
+        }
+        break;
+
+      case 'duel_ended':
+        final duelId = msg['duelId'] as String?;
+        if (_activeDuelSession != null && duelId == _activeDuelSession!.duelId) {
+          _activeDuelSession!.dispatchEnded();
+        }
+        break;
+    }
+  }
+
+  void _launchParkDuel({
+    required String duelId,
+    required String gameKey,
+    required bool isHost,
+    required String opponentPetId,
+    required String opponentName,
+  }) {
+    final screen = _buildParkDuelGameScreen(gameKey);
+    if (screen == null) return;
+
+    setState(() {
+      _outgoingInviteId = null;
+      _outgoingTargetPetId = null;
+      _outgoingTargetName = null;
+      _outgoingGameKey = null;
+      _incomingInvites.remove(opponentPetId);
+    });
+
+    final session = ParkDuelSession(
+      duelId: duelId,
+      gameKey: gameKey,
+      isHost: isHost,
+      myPetId: widget.pet.id,
+      myPetName: widget.pet.name,
+      opponentPetId: opponentPetId,
+      opponentName: opponentName,
+      sendRelay: (id, payload) => _socket?.sendDuelMessage(id, payload),
+      sendLeave: (id) => _socket?.sendDuelLeave(id),
+      duelRepo: ref.read(parkDuelRepositoryProvider),
+    );
+    _activeDuelSession = session;
+    ParkDuelBridge.stage(session);
+
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => screen))
+        .then((_) {
+      if (_activeDuelSession == session) {
+        session.leave();
+        _activeDuelSession = null;
+      }
+      if (mounted) {
+        ref
+            .read(parkDuelRepositoryProvider)
+            .getRecord(widget.pet.id, opponentPetId, forceRefresh: true);
+      }
+    });
+  }
+
+  Widget? _buildParkDuelGameScreen(String gameKey) {
+    switch (gameKey) {
+      case 'garabu_hockey':
+        return GarabuHockeyScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_uno_frutal':
+        return P2PUnoFrutalScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_conecta4':
+        return P2PConecta4Screen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_futbol_chapas':
+        return P2PFutbolChapasScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_pong':
+        return P2PPongScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_penales':
+        return P2PPenalesScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_batalla_naval':
+        return P2PBatallaNavalScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_othello':
+        return P2POthelloScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_tiro_blanco':
+        return P2PTiroBlancoScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_duelo_reflejos':
+        return P2PDueloReflejosScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_memorama_duelo':
+        return P2PMemoramaDueloScreen(pet: widget.pet, couple: widget.couple);
+      default:
+        return null;
     }
   }
 
@@ -487,6 +724,348 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                   ),
                 ],
               ),
+              if (!target.isMe) ...[
+                const SizedBox(height: 12),
+                _buildHeadToHeadScoreStrip(target.id, target.name),
+                if (_connState == ParkConnectionState.connected) ...[
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        final incoming = _incomingInvites[target.id];
+                        Navigator.of(ctx).pop();
+                        if (incoming != null) {
+                          _showIncomingDuelDialog(target, incoming);
+                        } else {
+                          _showDuelGamePickerSheet(target);
+                        }
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _incomingInvites.containsKey(target.id)
+                            ? const Color(0xFFD84315)
+                            : GarabuTheme.primaryBrown,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const _CrossedSwordsIcon(size: 19, color: Colors.white),
+                          const SizedBox(width: 8),
+                          Text(
+                            _incomingInvites.containsKey(target.id)
+                                ? 'Responder reto'
+                                : 'Retar',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeadToHeadScoreStrip(String opponentPetId, String opponentName) {
+    return FutureBuilder<ParkDuelRecord?>(
+      future: ref
+          .read(parkDuelRepositoryProvider)
+          .getRecord(widget.pet.id, opponentPetId, forceRefresh: true),
+      builder: (context, snap) {
+        final rec = snap.data;
+        final myWins = rec?.winsFor(widget.pet.id) ?? 0;
+        final oppWins = rec?.lossesFor(widget.pet.id) ?? 0;
+        final draws = rec?.draws ?? 0;
+
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: GarabuTheme.warmSand),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const _CrossedSwordsIcon(size: 15, color: GarabuTheme.primaryBrown),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  '${widget.pet.name} $myWins — $oppWins $opponentName${draws > 0 ? ' · $draws emp.' : ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: GarabuTheme.deepEspresso,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _showDuelGamePickerSheet(ParkPet target) {
+    ref.read(audioServiceProvider).hapticSelection();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(ctx).size.height * 0.72,
+        ),
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+        decoration: const BoxDecoration(
+          color: Color(0xFFFDF8EE),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: GarabuTheme.warmSand,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                const _CrossedSwordsIcon(size: 22, color: GarabuTheme.primaryBrown),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Retar a ${target.name}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w900,
+                      color: GarabuTheme.deepEspresso,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close_rounded, color: GarabuTheme.textSecondary),
+                  onPressed: () => Navigator.of(ctx).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Flexible(
+              child: GridView.builder(
+                shrinkWrap: true,
+                itemCount: _parkDuelGameKeys.length,
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 2.35,
+                ),
+                itemBuilder: (_, i) {
+                  final gameKey = _parkDuelGameKeys[i];
+                  return Material(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () {
+                        ref.read(audioServiceProvider).playTap();
+                        Navigator.of(ctx).pop();
+                        _socket?.sendDuelInvite(
+                          targetPetId: target.id,
+                          gameKey: gameKey,
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: GarabuTheme.warmSand, width: 1.3),
+                        ),
+                        child: Row(
+                          children: [
+                            GameCustomIcon(gameId: gameKey, size: 38),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Text(
+                                p2pGameDisplayTitle(gameKey),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: GarabuTheme.deepEspresso,
+                                  height: 1.15,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showIncomingDuelDialog(ParkPet challenger, _IncomingParkInvite invite) {
+    ref.read(audioServiceProvider).hapticSelection();
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFDF8EE),
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: const Color(0xFFD84315), width: 2.0),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const _CrossedSwordsIcon(size: 20, color: Color(0xFFD84315)),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      '${challenger.name} te está retando',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w900,
+                        color: GarabuTheme.deepEspresso,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 66,
+                    height: 66,
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: GarabuTheme.warmSand),
+                    ),
+                    child: challenger.spriteBytes != null
+                        ? Image.memory(
+                            challenger.spriteBytes!,
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                          )
+                        : const Icon(Icons.pets_rounded, size: 36, color: GarabuTheme.primaryBrown),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 10),
+                    child: _CrossedSwordsIcon(size: 22, color: GarabuTheme.primaryBrown),
+                  ),
+                  GameCustomIcon(gameId: invite.gameKey, size: 62),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                p2pGameDisplayTitle(invite.gameKey),
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: GarabuTheme.primaryBrown,
+                ),
+              ),
+              const SizedBox(height: 10),
+              _buildHeadToHeadScoreStrip(challenger.id, challenger.name),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        ref.read(audioServiceProvider).playTap();
+                        Navigator.of(ctx).pop();
+                        setState(() => _incomingInvites.remove(challenger.id));
+                        _socket?.sendDuelResponse(
+                          inviteId: invite.inviteId,
+                          accept: false,
+                        );
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: GarabuTheme.textSecondary,
+                        side: const BorderSide(color: GarabuTheme.warmSand, width: 1.5),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: const Text(
+                        'Rechazar',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () {
+                        ref.read(audioServiceProvider).playTap();
+                        Navigator.of(ctx).pop();
+                        setState(() => _incomingInvites.remove(challenger.id));
+                        _socket?.sendDuelResponse(
+                          inviteId: invite.inviteId,
+                          accept: true,
+                        );
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFD84315),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: const Text(
+                        'Aceptar',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -549,6 +1128,11 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
   void dispose() {
     _tickTimer?.cancel();
     _coopBannerTimer?.cancel();
+    if (_outgoingInviteId != null) {
+      _socket?.sendDuelCancel(_outgoingInviteId!);
+    }
+    _activeDuelSession?.leave();
+    ParkDuelBridge.clear();
     _socket?.dispose();
     _chatController.dispose();
     _chatFocusNode.dispose();
@@ -804,6 +1388,91 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                                 ),
                               ),
 
+                            // Pill superior cuando estás esperando que acepten tu reto
+                            if (_outgoingInviteId != null && isParkInteractive)
+                              Positioned(
+                                top: _coopBannerText != null ? 48 : 10,
+                                left: 14,
+                                right: 14,
+                                child: Center(
+                                  child: Container(
+                                    padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFFF3E0),
+                                      borderRadius: BorderRadius.circular(18),
+                                      border: Border.all(
+                                        color: const Color(0xFFD84315),
+                                        width: 1.5,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withValues(alpha: 0.10),
+                                          blurRadius: 8,
+                                        ),
+                                      ],
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        _CrossedSwordsIcon(
+                                          size: 16,
+                                          color: const Color(0xFFD84315),
+                                          clashPhase: sin(_parkClock * 7.5),
+                                        ),
+                                        const SizedBox(width: 7),
+                                        Flexible(
+                                          child: Text(
+                                            'Retando a ${_outgoingTargetName ?? "Vecino"} · ${p2pGameDisplayTitle(_outgoingGameKey ?? "")}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w800,
+                                              color: GarabuTheme.deepEspresso,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        InkWell(
+                                          borderRadius: BorderRadius.circular(12),
+                                          onTap: () {
+                                            final id = _outgoingInviteId;
+                                            if (id != null) {
+                                              _socket?.sendDuelCancel(id);
+                                            }
+                                            setState(() {
+                                              _outgoingInviteId = null;
+                                              _outgoingTargetPetId = null;
+                                              _outgoingTargetName = null;
+                                              _outgoingGameKey = null;
+                                            });
+                                          },
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 3,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white,
+                                              borderRadius: BorderRadius.circular(10),
+                                              border: Border.all(color: GarabuTheme.warmSand),
+                                            ),
+                                            child: const Text(
+                                              'Cancelar',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.bold,
+                                                color: Color(0xFFD84315),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+
                             if (!isParkInteractive) _buildWakeupOrOfflineOverlay(),
                           ],
                         ),
@@ -833,12 +1502,95 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     final bubbleBorderColor = pet.chatBubbleColor != null
         ? Color(pet.chatBubbleColor!)
         : (pet.isMe ? GarabuTheme.primaryBrown : const Color(0xFF5D4037));
+    final incomingInvite = _incomingInvites[pet.id];
+    final challengeWidth = min(168.0, mapSize.width * 0.46);
+    final challengeLeft =
+        (cx - challengeWidth / 2).clamp(6.0, mapSize.width - challengeWidth - 6.0);
 
     return Stack(
       clipBehavior: Clip.none,
       children: [
+        // Aviso animado "Te está retando" con dos espaditas chocando arriba del retador
+        if (incomingInvite != null)
+          Positioned(
+            left: challengeLeft,
+            top: max(6.0, cy - petSize * 0.85 - 54.0 + pet.hopOffsetY),
+            width: challengeWidth,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _showIncomingDuelDialog(pet, incomingInvite),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF3E0),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: const Color(0xFFD84315),
+                        width: 1.9,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFFD84315).withValues(alpha: 0.24),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _CrossedSwordsIcon(
+                              size: 16,
+                              color: const Color(0xFFD84315),
+                              clashPhase: sin(_parkClock * 8.0),
+                            ),
+                            const SizedBox(width: 5),
+                            const Flexible(
+                              child: Text(
+                                'Te está retando',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFFBF360C),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          p2pGameDisplayTitle(incomingInvite.gameKey),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: GarabuTheme.deepEspresso,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const CustomPaint(
+                    size: Size(12, 6),
+                    painter: _SpeechPointerPainter(
+                      borderColor: Color(0xFFD84315),
+                      fillColor: Color(0xFFFFF3E0),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
         // Globo de chat estilo Club Penguin ("arriba de la jupa") con borde de color sutil
-        if (pet.chatText != null && pet.chatText!.isNotEmpty)
+        else if (pet.chatText != null && pet.chatText!.isNotEmpty)
           Positioned(
             left: bubbleLeft,
             top: max(6.0, cy - petSize * 0.85 - 48.0 + pet.hopOffsetY),
@@ -1240,6 +1992,97 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
   }
 }
 
+class _IncomingParkInvite {
+  final String inviteId;
+  final String fromPetId;
+  final String fromName;
+  final String gameKey;
+
+  const _IncomingParkInvite({
+    required this.inviteId,
+    required this.fromPetId,
+    required this.fromName,
+    required this.gameKey,
+  });
+}
+
+class _CrossedSwordsIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+  final double clashPhase;
+
+  const _CrossedSwordsIcon({
+    this.size = 18,
+    this.color = GarabuTheme.deepEspresso,
+    this.clashPhase = 0.0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(
+        painter: _CrossedSwordsPainter(color: color, clashPhase: clashPhase),
+      ),
+    );
+  }
+}
+
+class _CrossedSwordsPainter extends CustomPainter {
+  final Color color;
+  final double clashPhase;
+
+  const _CrossedSwordsPainter({
+    required this.color,
+    this.clashPhase = 0.0,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final swing = clashPhase * 0.16;
+
+    void drawSword(double angle) {
+      canvas.save();
+      canvas.translate(cx, cy);
+      canvas.rotate(angle);
+
+      final len = size.height * 0.44;
+      final bladePaint = Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (size.width * 0.11).clamp(1.6, 2.8)
+        ..strokeCap = StrokeCap.round;
+
+      final guardPaint = Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (size.width * 0.12).clamp(1.8, 3.0)
+        ..strokeCap = StrokeCap.round;
+
+      // Hoja y empuñadura
+      canvas.drawLine(Offset(0, -len), Offset(0, len * 0.92), bladePaint);
+      // Guarda cruzada cerca de la empuñadura
+      final guardY = len * 0.36;
+      canvas.drawLine(
+        Offset(-len * 0.42, guardY),
+        Offset(len * 0.42, guardY),
+        guardPaint,
+      );
+      canvas.restore();
+    }
+
+    drawSword(pi / 4 + swing);
+    drawSword(-pi / 4 - swing);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CrossedSwordsPainter oldDelegate) =>
+      oldDelegate.color != color || (oldDelegate.clashPhase - clashPhase).abs() > 0.01;
+}
+
 class _TapDestinationRipple {
   final double x;
   final double y;
@@ -1250,11 +2093,15 @@ class _TapDestinationRipple {
 
 class _SpeechPointerPainter extends CustomPainter {
   final Color borderColor;
-  const _SpeechPointerPainter({required this.borderColor});
+  final Color fillColor;
+  const _SpeechPointerPainter({
+    required this.borderColor,
+    this.fillColor = Colors.white,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
-    final fill = Paint()..color = Colors.white;
+    final fill = Paint()..color = fillColor;
     final stroke = Paint()
       ..color = borderColor
       ..style = PaintingStyle.stroke
@@ -1270,7 +2117,7 @@ class _SpeechPointerPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SpeechPointerPainter oldDelegate) =>
-      oldDelegate.borderColor != borderColor;
+      oldDelegate.borderColor != borderColor || oldDelegate.fillColor != fillColor;
 }
 
 /// Painter artesanal del Parquecito Comunal con vista cenital estilo cuaderno de garabatos.

@@ -96,6 +96,29 @@ async function run() {
   assert.strictEqual(angelChat.text, '¡Hola amor!');
   assert.strictEqual(angelChat.bubbleColor, 0xFF2E86AB);
 
+  // Duelo en el parque: Angel reta al vecino Michi a Conecta 4, Michi acepta y juegan en vivo
+  const incomingP = waitForMessage(wsNeighbor, (m) => m.t === 'duel_incoming' && m.fromPetId === 'pet_saguate');
+  wsAngel.send(JSON.stringify({ t: 'duel_invite', targetPetId: 'pet_michi', gameKey: 'p2p_conecta4' }));
+  const incoming = await incomingP;
+  assert.strictEqual(incoming.gameKey, 'p2p_conecta4');
+
+  const startHostP = waitForMessage(wsAngel, (m) => m.t === 'duel_start');
+  const startGuestP = waitForMessage(wsNeighbor, (m) => m.t === 'duel_start');
+  wsNeighbor.send(JSON.stringify({ t: 'duel_response', inviteId: incoming.inviteId, accept: true }));
+  const [startHost, startGuest] = await Promise.all([startHostP, startGuestP]);
+  assert.strictEqual(startHost.isHost, true);
+  assert.strictEqual(startGuest.isHost, false);
+  assert.strictEqual(startHost.duelId, startGuest.duelId);
+
+  const relayP = waitForMessage(wsNeighbor, (m) => m.t === 'duel_msg' && m.duelId === startHost.duelId);
+  wsAngel.send(JSON.stringify({ t: 'duel_msg', duelId: startHost.duelId, payload: { t: 'drop', col: 3 } }));
+  const relayed = await relayP;
+  assert.strictEqual(relayed.payload.col, 3);
+
+  const endedP = waitForMessage(wsNeighbor, (m) => m.t === 'duel_ended' && m.duelId === startHost.duelId);
+  wsAngel.send(JSON.stringify({ t: 'duel_leave', duelId: startHost.duelId }));
+  await endedP;
+
   // Angel sale -> Saguate SIGUE en el parque porque Nicole sigue adentro (onlineOwners baja a 1)
   const nicoleDownP = waitForMessage(wsNicole, (m) => m.t === 'peer_update' && m.id === 'pet_saguate');
   wsAngel.close();

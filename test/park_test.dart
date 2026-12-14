@@ -1,10 +1,52 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:garabu/features/park/data/park_duel_repository.dart';
 import 'package:garabu/features/park/data/park_socket_service.dart';
 import 'package:garabu/features/park/domain/park_pet.dart';
 import 'package:garabu/features/settings/data/park_chat_color_provider.dart';
 
 void main() {
   group('Parquecito Comunal Tests', () {
+    test('ParkDuelRepository guarda marcador permanente no reiniciable (5 a 1) entre dos mascotas', () async {
+      final repo = ParkDuelRepository();
+      final p1 = 'pet_alpha_${DateTime.now().millisecondsSinceEpoch}';
+      final p2 = 'pet_beta_${DateTime.now().millisecondsSinceEpoch}';
+
+      for (int i = 0; i < 5; i++) {
+        await repo.recordDuelOutcome(
+          myPetId: p1,
+          myPetName: 'Saguate',
+          opponentPetId: p2,
+          opponentPetName: 'Michi',
+          isHost: true,
+          iWon: true,
+        );
+      }
+      await repo.recordDuelOutcome(
+        myPetId: p2,
+        myPetName: 'Michi',
+        opponentPetId: p1,
+        opponentPetName: 'Saguate',
+        isHost: false,
+        iWon: true,
+      );
+      // El perdedor no debe duplicar ni reiniciar el marcador
+      await repo.recordDuelOutcome(
+        myPetId: p1,
+        myPetName: 'Saguate',
+        opponentPetId: p2,
+        opponentPetName: 'Michi',
+        isHost: true,
+        iWon: false,
+      );
+
+      final rec = await repo.getRecord(p1, p2);
+      expect(rec, isNotNull);
+      expect(rec!.winsFor(p1), 5);
+      expect(rec.lossesFor(p1), 1);
+      expect(rec.winsFor(p2), 1);
+      expect(rec.lossesFor(p2), 5);
+    });
+
     test('ParkPet calcula corazoncitos para soltero, pareja (1 online) y pareja (2 online)', () {
       final solo = ParkPet(
         id: 'p_solo',

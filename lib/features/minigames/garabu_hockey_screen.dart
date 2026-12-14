@@ -11,6 +11,7 @@ import '../auth/data/auth_repository.dart';
 import '../canvas/presentation/widgets/eye_widget.dart';
 import '../lobby/data/lobby_repository.dart';
 import '../lobby/domain/couple_model.dart';
+import '../park/data/park_duel_session.dart';
 import '../pet/data/pet_repository.dart';
 import '../pet/domain/pet_model.dart';
 import 'widgets/garabu_minigame_widgets.dart';
@@ -237,6 +238,9 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   final List<_HitSpark> _sparks = [];
 
   P2PGameSession? _p2p;
+  ParkDuelSession? _parkDuel;
+  StreamSubscription<Map<String, dynamic>>? _parkDuelMsgSub;
+  StreamSubscription<void>? _parkDuelEndSub;
   P2PConnectionState _p2pState = P2PConnectionState.idle;
   String? _p2pError;
   int? _pingMs;
@@ -257,20 +261,33 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
       widget.couple.user1Id;
   bool get _amUser1 => _myUid == widget.couple.user1Id;
   String get _myName => _amUser1 ? widget.couple.user1Name : (widget.couple.user2Name ?? 'Tú');
-  String get _partnerName => _amUser1
-      ? (widget.couple.isSoloMode
-          ? (widget.couple.hasActiveGuestVisit()
-              ? (widget.couple.guestVisitUserName ?? 'Visita')
-              : 'Bot')
-          : (widget.couple.user2Name ?? 'Pareja'))
-      : widget.couple.user1Name;
+  String get _partnerName => _parkDuel != null
+      ? _parkDuel!.opponentName
+      : (_amUser1
+          ? (widget.couple.isSoloMode
+              ? (widget.couple.hasActiveGuestVisit()
+                  ? (widget.couple.guestVisitUserName ?? 'Visita')
+                  : 'Bot')
+              : (widget.couple.user2Name ?? 'Pareja'))
+          : widget.couple.user1Name);
 
-  bool get _isHostRole => _isBotPractice || (_p2p?.isHost ?? true);
+  bool get _isHostRole => _parkDuel != null
+      ? _parkDuel!.isHost
+      : (_isBotPractice || (_p2p?.isHost ?? true));
   bool get _isLiveP2P => !_isBotPractice && _p2pState == P2PConnectionState.connected;
+
+  void _sendLivePayload(Map<String, dynamic> payload) {
+    if (_parkDuel != null) {
+      _parkDuel!.send(payload);
+    } else {
+      _p2p?.send(payload);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    _parkDuel = ParkDuelBridge.consumeForGame('garabu_hockey');
     _fruits = decodePetFruits(widget.pet);
     _state.resetMatch(_randomFruitKey());
     _startP2PConnection();
@@ -280,6 +297,9 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   @override
   void dispose() {
     _loop?.cancel();
+    _parkDuelMsgSub?.cancel();
+    _parkDuelEndSub?.cancel();
+    _parkDuel?.leave();
     _p2p?.dispose();
     super.dispose();
   }
@@ -288,6 +308,25 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
       kRequiredFruitGameKeys[_random.nextInt(kRequiredFruitGameKeys.length)];
 
   Future<void> _startP2PConnection() async {
+    if (_parkDuel != null) {
+      await _parkDuelMsgSub?.cancel();
+      await _parkDuelEndSub?.cancel();
+      _parkDuelMsgSub = _parkDuel!.incomingMessages.listen(_handleP2PMessage);
+      _parkDuelEndSub = _parkDuel!.onEnded.listen((_) {
+        if (mounted) {
+          setState(() => _p2pState = P2PConnectionState.disconnected);
+        }
+      });
+      setState(() {
+        _isBotPractice = false;
+        _matchFinished = false;
+        _rewardClaimedForMatch = false;
+        _p2pState = P2PConnectionState.connected;
+      });
+      ref.read(audioServiceProvider).playWin();
+      return;
+    }
+
     if (widget.couple.isSoloMode && !widget.couple.hasActiveGuestVisit()) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -440,7 +479,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
 
       // Enviar estado por DataChannel P2P (~30 Hz, 0 Firebase!)
       if (_isLiveP2P && (_frameCount % 2 == 0 || events.malletHit || events.goalScoredBy != 0)) {
-        _p2p?.send({
+        _sendLivePayload({
           't': 's',
           'px': double.parse(_state.puckX.toStringAsFixed(4)),
           'py': double.parse(_state.puckY.toStringAsFixed(4)),
@@ -461,7 +500,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
       _state.puckY = (_state.puckY + _state.puckVy * 0.45).clamp(0.0, 1.0);
       _state.puckAngle += (_state.puckVx * 6 + _state.puckVy * 4);
       if (_frameCount % 2 == 0) {
-        _p2p?.send({
+        _sendLivePayload({
           't': 'p',
           'x': double.parse((1.0 - _myLocalX).toStringAsFixed(4)),
           'y': double.parse((1.0 - _myLocalY).toStringAsFixed(4)),
@@ -511,7 +550,9 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
           coinsDelta: coins,
           expDelta: 40,
         );
-    if (_isLiveP2P && iWon) {
+    if (_parkDuel != null) {
+      await _parkDuel!.recordResult(iWon: iWon);
+    } else if (_isLiveP2P && iWon) {
       final currentWins =
           widget.couple.gameRecords['garabu_hockey_$_myUid'] ?? 0;
       await ref.read(lobbyRepositoryProvider).recordGameScore(
@@ -533,7 +574,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
       _state.resetMatch(nextFruit);
     });
     if (_isLiveP2P) {
-      _p2p?.send({'t': 'r', 'f': nextFruit});
+      _sendLivePayload({'t': 'r', 'f': nextFruit});
     }
     ref.read(audioServiceProvider).playTap();
   }

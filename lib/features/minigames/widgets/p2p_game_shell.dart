@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/services/audio_service.dart';
@@ -6,6 +7,7 @@ import '../../../core/theme/garabu_theme.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../lobby/data/lobby_repository.dart';
 import '../../lobby/domain/couple_model.dart';
+import '../../park/data/park_duel_session.dart';
 import '../../pet/data/pet_repository.dart';
 import '../../pet/domain/pet_model.dart';
 
@@ -51,6 +53,9 @@ class P2PRoomController {
   final VoidCallback onStartBot;
 
   P2PGameSession? _session;
+  final ParkDuelSession? _parkDuel;
+  StreamSubscription<Map<String, dynamic>>? _parkDuelMsgSub;
+  StreamSubscription<void>? _parkDuelEndSub;
   P2PConnectionState state = P2PConnectionState.idle;
   String? errorMessage;
   int? pingMs;
@@ -67,31 +72,61 @@ class P2PRoomController {
     required this.onMessage,
     required this.onLiveConnected,
     required this.onStartBot,
-  });
+  }) : _parkDuel = ParkDuelBridge.consumeForGame(gameKey);
+
+  bool get isParkDuel => _parkDuel != null;
 
   String get myUid =>
       ref.read(currentUserProvider)?.id ??
       ref.read(authRepositoryProvider).currentUser?.id ??
       couple.user1Id;
   bool get amUser1 => myUid == couple.user1Id;
-  String get myName => amUser1
-      ? couple.user1Name
-      : (couple.isGuestVisitor(myUid)
-          ? (couple.guestVisitUserName ?? 'Visita')
-          : (couple.user2Name ?? 'Tú'));
-  String get partnerName => amUser1
-      ? (couple.isSoloMode
-          ? (couple.hasActiveGuestVisit() ? (couple.guestVisitUserName ?? 'Visita') : 'Bot')
-          : (couple.user2Name ?? 'Pareja'))
-      : couple.user1Name;
+  String get myName => isParkDuel
+      ? _parkDuel!.myPetName
+      : (amUser1
+          ? couple.user1Name
+          : (couple.isGuestVisitor(myUid)
+              ? (couple.guestVisitUserName ?? 'Visita')
+              : (couple.user2Name ?? 'Tú')));
+  String get partnerName => isParkDuel
+      ? _parkDuel!.opponentName
+      : (amUser1
+          ? (couple.isSoloMode
+              ? (couple.hasActiveGuestVisit() ? (couple.guestVisitUserName ?? 'Visita') : 'Bot')
+              : (couple.user2Name ?? 'Pareja'))
+          : couple.user1Name);
   String get rivalName => isBotMode ? 'Bot' : partnerName;
 
-  bool get isHost => isBotMode || (_session?.isHost ?? true);
+  bool get isHost => isParkDuel
+      ? _parkDuel!.isHost
+      : (isBotMode || (_session?.isHost ?? true));
   bool get isLiveP2P => !isBotMode && state == P2PConnectionState.connected;
   bool get isReadyToPlay => isLiveP2P || isBotMode;
 
   Future<void> connect() async {
     if (_disposed) return;
+
+    // Si venimos de un Reto en el Parquecito, usamos el canal WebSocket en vivo (0 Firebase, <50ms)
+    if (_parkDuel != null) {
+      await _parkDuelMsgSub?.cancel();
+      await _parkDuelEndSub?.cancel();
+      _parkDuelMsgSub = _parkDuel!.incomingMessages.listen((msg) {
+        if (!_disposed) onMessage(msg);
+      });
+      _parkDuelEndSub = _parkDuel!.onEnded.listen((_) {
+        if (_disposed) return;
+        state = P2PConnectionState.disconnected;
+        onChanged();
+      });
+      isBotMode = false;
+      _rewardClaimed = false;
+      state = P2PConnectionState.connected;
+      ref.read(audioServiceProvider).playWin();
+      onLiveConnected();
+      onChanged();
+      return;
+    }
+
     // En Modo Solitario sin visita de 24h activa, iniciar directamente contra el Bot
     if (couple.isSoloMode && !couple.hasActiveGuestVisit()) {
       startBotPractice();
@@ -139,7 +174,11 @@ class P2PRoomController {
 
   void send(Map<String, dynamic> payload) {
     if (isLiveP2P) {
-      _session?.send(payload);
+      if (_parkDuel != null) {
+        _parkDuel!.send(payload);
+      } else {
+        _session?.send(payload);
+      }
     }
   }
 
@@ -158,7 +197,9 @@ class P2PRoomController {
           expDelta: 40,
         );
 
-    if (isLiveP2P && iWon) {
+    if (_parkDuel != null) {
+      await _parkDuel!.recordResult(iWon: iWon, isDraw: isDraw);
+    } else if (isLiveP2P && iWon) {
       final currentWins = couple.gameRecords['${gameKey}_$myUid'] ?? 0;
       await ref.read(lobbyRepositoryProvider).recordGameScore(
             coupleId: couple.id,
@@ -188,6 +229,9 @@ class P2PRoomController {
 
   void dispose() {
     _disposed = true;
+    _parkDuelMsgSub?.cancel();
+    _parkDuelEndSub?.cancel();
+    _parkDuel?.leave();
     _session?.dispose();
   }
 }

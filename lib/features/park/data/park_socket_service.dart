@@ -241,6 +241,38 @@ class ParkSocketService {
     });
   }
 
+  void sendDuelInvite({required String targetPetId, required String gameKey}) {
+    send({
+      't': 'duel_invite',
+      'targetPetId': targetPetId,
+      'gameKey': gameKey,
+    });
+  }
+
+  void sendDuelCancel(String inviteId) {
+    send({'t': 'duel_cancel', 'inviteId': inviteId});
+  }
+
+  void sendDuelResponse({required String inviteId, required bool accept}) {
+    send({
+      't': 'duel_response',
+      'inviteId': inviteId,
+      'accept': accept,
+    });
+  }
+
+  void sendDuelMessage(String duelId, Map<String, dynamic> payload) {
+    send({
+      't': 'duel_msg',
+      'duelId': duelId,
+      'payload': payload,
+    });
+  }
+
+  void sendDuelLeave(String duelId) {
+    send({'t': 'duel_leave', 'duelId': duelId});
+  }
+
   void _cancelTimers() {
     _pingTimer?.cancel();
     _wakeupCountdownTimer?.cancel();

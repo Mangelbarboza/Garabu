@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/services/home_widget_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/theme/garabu_theme.dart';
 import '../../../core/widgets/privacy_screen.dart';
@@ -113,26 +114,14 @@ class SettingsBottomSheet extends ConsumerWidget {
                 ),
                 const SizedBox(width: 12),
                 const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Ajustes',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                          color: GarabuTheme.deepEspresso,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                      Text(
-                        'Música, sonido, pareja, custodia y cuenta',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: GarabuTheme.textSecondary,
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    'Ajustes',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: GarabuTheme.deepEspresso,
+                      letterSpacing: -0.3,
+                    ),
                   ),
                 ),
                 IconButton(
@@ -196,10 +185,10 @@ class SettingsBottomSheet extends ConsumerWidget {
                     padding: EdgeInsets.symmetric(vertical: 8),
                     child: Divider(color: GarabuTheme.warmSand, height: 1),
                   ),
+                  // Control de Vibración Sutil
                   _buildNotificationToggleRow(
                     icon: Icons.vibration_rounded,
                     label: 'Vibración sutil',
-                    subtitle: 'Respuesta háptica suave al tocar y jugar',
                     value: audioSettings.hapticsEnabled,
                     onChanged: audioNotifier.setHapticsEnabled,
                   ),
@@ -218,7 +207,7 @@ class SettingsBottomSheet extends ConsumerWidget {
             const SizedBox(height: 8),
 
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               decoration: BoxDecoration(
                 color: GarabuTheme.paperWhite,
                 borderRadius: BorderRadius.circular(20),
@@ -229,7 +218,6 @@ class SettingsBottomSheet extends ConsumerWidget {
                   _buildNotificationToggleRow(
                     icon: Icons.restaurant_rounded,
                     label: 'Hambre',
-                    subtitle: 'Avisar cuando necesite comida',
                     value: notifSettings.hungerEnabled,
                     onChanged: (v) {
                       notifNotifier.setHunger(v);
@@ -240,7 +228,6 @@ class SettingsBottomSheet extends ConsumerWidget {
                   _buildNotificationToggleRow(
                     icon: Icons.water_drop_rounded,
                     label: 'Sed',
-                    subtitle: 'Avisar cuando necesite agua',
                     value: notifSettings.thirstEnabled,
                     onChanged: (v) {
                       notifNotifier.setThirst(v);
@@ -251,7 +238,6 @@ class SettingsBottomSheet extends ConsumerWidget {
                   _buildNotificationToggleRow(
                     icon: Icons.bedtime_rounded,
                     label: 'Sueño',
-                    subtitle: 'Avisar cuando necesite dormir',
                     value: notifSettings.sleepEnabled,
                     onChanged: (v) {
                       notifNotifier.setSleep(v);
@@ -262,7 +248,6 @@ class SettingsBottomSheet extends ConsumerWidget {
                   _buildNotificationToggleRow(
                     icon: Icons.favorite_outline_rounded,
                     label: 'Aburrimiento / Cariño',
-                    subtitle: 'Avisar cuando busque caricias',
                     value: notifSettings.boredomEnabled,
                     onChanged: (v) {
                       notifNotifier.setBoredom(v);
@@ -273,7 +258,6 @@ class SettingsBottomSheet extends ConsumerWidget {
                   _buildNotificationToggleRow(
                     icon: Icons.mail_outline_rounded,
                     label: 'Cartas del buzón',
-                    subtitle: 'Avisar cuando tu pareja envíe una carta',
                     value: notifSettings.lettersEnabled,
                     onChanged: notifNotifier.setLetters,
                   ),
@@ -281,7 +265,6 @@ class SettingsBottomSheet extends ConsumerWidget {
                   _buildNotificationToggleRow(
                     icon: Icons.sports_esports_outlined,
                     label: 'Juegos en pareja',
-                    subtitle: 'Turnos de Dibuja y Adivina, Trivia y Tic-Tac-Toe',
                     value: notifSettings.coupleGamesEnabled,
                     onChanged: notifNotifier.setCoupleGames,
                   ),
@@ -289,7 +272,6 @@ class SettingsBottomSheet extends ConsumerWidget {
                   _buildNotificationToggleRow(
                     icon: Icons.people_outline_rounded,
                     label: 'Actividad de tu pareja',
-                    subtitle: 'Avisar cuando entre o interactúe con la mascota',
                     value: notifSettings.partnerActivityEnabled,
                     onChanged: notifNotifier.setPartnerActivity,
                   ),
@@ -299,7 +281,7 @@ class SettingsBottomSheet extends ConsumerWidget {
             const SizedBox(height: 20),
 
             // ==========================================
-            // SECCIÓN 1C: PARQUECITO COMUNAL (BORDE DEL CHAT)
+            // SECCIÓN 1C: PARQUECITO COMUNAL
             // ==========================================
             _buildSectionHeader(
               icon: Icons.park_outlined,
@@ -321,23 +303,13 @@ class SettingsBottomSheet extends ConsumerWidget {
                   Row(
                     children: [
                       const Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Color de tu burbuja de chat',
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w700,
-                                color: GarabuTheme.deepEspresso,
-                              ),
-                            ),
-                            SizedBox(height: 2),
-                            Text(
-                              'Contorno sutil para distinguir quién habla al pasear juntos.',
-                              style: TextStyle(fontSize: 11, color: GarabuTheme.textSecondary),
-                            ),
-                          ],
+                        child: Text(
+                          'Color de tu burbuja de chat',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: GarabuTheme.deepEspresso,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -401,6 +373,48 @@ class SettingsBottomSheet extends ConsumerWidget {
                 ],
               ),
             ),
+
+            if (HomeWidgetService.isSupported) ...[
+              const SizedBox(height: 20),
+              _buildSectionHeader(
+                icon: Icons.widgets_outlined,
+                title: 'Widget de inicio',
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final pinned = await HomeWidgetService.requestPinWidget(
+                      pet: pet,
+                      couple: liveCouple,
+                    );
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          pinned
+                              ? '¡Listo! Confirma en la ventana para agregar el widget de Garabu.'
+                              : 'Puedes agregar el widget manteniendo presionada tu pantalla de inicio → Widgets → Garabu.',
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.add_to_home_screen_rounded, size: 19),
+                  label: const Text(
+                    'Agregar widget a la pantalla',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: GarabuTheme.deepEspresso,
+                    backgroundColor: GarabuTheme.paperWhite,
+                    side: const BorderSide(color: GarabuTheme.warmSand, width: 1.4),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 20),
 
             // ==========================================
@@ -1006,7 +1020,7 @@ class SettingsBottomSheet extends ConsumerWidget {
         color: GarabuTheme.paperWhite,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: req != null ? const Color(0xFFE65100) : const Color(0xFFFFB74D),
+          color: req != null ? const Color(0xFFD32F2F) : const Color(0xFFFFB74D),
           width: req != null ? 1.8 : 1.5,
         ),
         boxShadow: [
@@ -1091,7 +1105,7 @@ class SettingsBottomSheet extends ConsumerWidget {
                 icon: const Icon(Icons.gavel_rounded, size: 18),
                 label: Text('Solicitar custodia de $petName', style: const TextStyle(fontWeight: FontWeight.bold)),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFE65100),
+                  backgroundColor: const Color(0xFFD32F2F),
                   foregroundColor: Colors.white,
                   elevation: 0,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -1239,8 +1253,8 @@ class SettingsBottomSheet extends ConsumerWidget {
                             );
                       },
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFFE65100),
-                  side: const BorderSide(color: Color(0xFFE65100), width: 1.4),
+                  foregroundColor: const Color(0xFFD32F2F),
+                  side: const BorderSide(color: Color(0xFFD32F2F), width: 1.4),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
                 ),
@@ -1303,7 +1317,7 @@ class SettingsBottomSheet extends ConsumerWidget {
                 icon: const Icon(Icons.balance_rounded, size: 18),
                 label: const Text('Que la app decida ahora', style: TextStyle(fontWeight: FontWeight.bold)),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFE65100),
+                  backgroundColor: const Color(0xFFD32F2F),
                   foregroundColor: Colors.white,
                   elevation: 0,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -1663,12 +1677,12 @@ class SettingsBottomSheet extends ConsumerWidget {
   Widget _buildNotificationToggleRow({
     required IconData icon,
     required String label,
-    required String subtitle,
+    String? subtitle,
     required bool value,
     required ValueChanged<bool> onChanged,
   }) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
         children: [
           Icon(icon, size: 19, color: GarabuTheme.primaryBrown),
@@ -1685,13 +1699,14 @@ class SettingsBottomSheet extends ConsumerWidget {
                     color: GarabuTheme.deepEspresso,
                   ),
                 ),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: GarabuTheme.textSecondary,
+                if (subtitle != null && subtitle.isNotEmpty)
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: GarabuTheme.textSecondary,
+                    ),
                   ),
-                ),
               ],
             ),
           ),

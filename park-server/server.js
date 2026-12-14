@@ -7,14 +7,17 @@ const MAX_SPRITE_CHARS = 90000; // ~65 KB en base64 (suficiente para sprite apla
 const MAX_CHAT_LENGTH = 65;
 const MIN_CHAT_INTERVAL_MS = 850;
 const MIN_MOVE_INTERVAL_MS = 120;
+const INVITE_TTL_MS = 35000;
 
 /**
  * Salas en memoria: roomNumber -> Map<petId, PeerState>
  * Cada mascota (petId) es ÚNICA en el parque (sin clones):
  * una pareja o visita 24h comparte la misma mascota vía `peer.sockets` (Map<userId, ws>).
- * 0 base de datos, 0 lecturas/escrituras externas.
+ * Además, retransmite retos y partidas en vivo (duelos del parque) con 0 consumo en Firebase.
  */
 const rooms = new Map();
+const pendingInvites = new Map(); // inviteId -> { inviteId, roomNumber, fromPetId, fromName, fromSocket, targetPetId, gameKey, timer }
+const activeDuels = new Map(); // duelId -> { duelId, gameKey, hostPetId, hostName, hostSocket, guestPetId, guestName, guestSocket }
 
 function clampCoord(value, fallback = 0.5) {
   const n = Number(value);
@@ -78,6 +81,19 @@ function sendJson(ws, payload) {
   }
 }
 
+function sendToPet(roomNumber, petId, payload) {
+  const room = rooms.get(roomNumber);
+  if (!room) return;
+  const peer = room.get(petId);
+  if (!peer) return;
+  const serialized = JSON.stringify(payload);
+  for (const sock of peer.sockets.values()) {
+    if (sock.readyState === sock.OPEN) {
+      sock.send(serialized);
+    }
+  }
+}
+
 function broadcastRoom(roomNumber, payload, excludeWs = null) {
   const room = rooms.get(roomNumber);
   if (!room) return;
@@ -97,6 +113,46 @@ function totalPetsCount() {
     total += room.size;
   }
   return total;
+}
+
+function clearPendingInvite(inviteId, notifyReason = null) {
+  const inv = pendingInvites.get(inviteId);
+  if (!inv) return;
+  clearTimeout(inv.timer);
+  pendingInvites.delete(inviteId);
+  if (notifyReason === 'cancelled') {
+    sendToPet(inv.roomNumber, inv.targetPetId, {
+      t: 'duel_cancelled',
+      inviteId: inv.inviteId,
+      fromPetId: inv.fromPetId,
+    });
+  } else if (notifyReason === 'expired') {
+    sendJson(inv.fromSocket, {
+      t: 'duel_expired',
+      inviteId: inv.inviteId,
+      targetPetId: inv.targetPetId,
+    });
+    sendToPet(inv.roomNumber, inv.targetPetId, {
+      t: 'duel_cancelled',
+      inviteId: inv.inviteId,
+      fromPetId: inv.fromPetId,
+    });
+  }
+}
+
+function cleanupDuelsForSocket(ws) {
+  for (const [inviteId, inv] of pendingInvites.entries()) {
+    if (inv.fromSocket === ws) {
+      clearPendingInvite(inviteId, 'cancelled');
+    }
+  }
+  for (const [duelId, duel] of activeDuels.entries()) {
+    if (duel.hostSocket === ws || duel.guestSocket === ws) {
+      activeDuels.delete(duelId);
+      const other = duel.hostSocket === ws ? duel.guestSocket : duel.hostSocket;
+      sendJson(other, { t: 'duel_ended', duelId });
+    }
+  }
 }
 
 const server = http.createServer((req, res) => {
@@ -119,6 +175,7 @@ const server = http.createServer((req, res) => {
         service: 'garabu-park',
         rooms: rooms.size,
         players: totalPetsCount(),
+        activeDuels: activeDuels.size,
         maxPerRoom: MAX_PETS_PER_ROOM,
       })
     );
@@ -135,6 +192,8 @@ const wss = new WebSocketServer({
 });
 
 function removeSocketFromRoom(ws) {
+  cleanupDuelsForSocket(ws);
+
   const meta = ws._parkMeta;
   if (!meta) return;
   const { roomNumber, id, userId } = meta;
@@ -151,7 +210,6 @@ function removeSocketFromRoom(ws) {
   }
 
   if (peer.sockets.size > 0) {
-    // La pareja/copiloto sigue en el parque: la mascota se queda con 1 corazón encendido
     broadcastRoom(roomNumber, {
       t: 'peer_update',
       id: peer.id,
@@ -159,6 +217,12 @@ function removeSocketFromRoom(ws) {
       onlineOwners: peer.sockets.size,
     });
   } else {
+    // Limpiar retos dirigidos a esta mascota si ya no queda nadie conectado en ella
+    for (const [inviteId, inv] of pendingInvites.entries()) {
+      if (inv.targetPetId === id) {
+        clearPendingInvite(inviteId, 'expired');
+      }
+    }
     room.delete(id);
     broadcastRoom(roomNumber, { t: 'peer_leave', id });
     if (room.size === 0) {
@@ -212,10 +276,8 @@ wss.on('connection', (ws) => {
 
       const existing = findExistingPetRoom(id);
       if (existing) {
-        // Paseo compartido: unimos a la pareja/copiloto a la MISMA mascota única sin clonar ni expulsar
         const { roomNumber, room, peer } = existing;
 
-        // Si el MISMO userId se reconectó (ej. recargó página), reemplazamos solo su socket anterior
         const prevSameUserSock = peer.sockets.get(userId);
         if (prevSameUserSock && prevSameUserSock !== ws) {
           prevSameUserSock._parkMeta = null;
@@ -274,7 +336,6 @@ wss.on('connection', (ws) => {
         return;
       }
 
-      // Mascota nueva entrando al parque
       const roomNumber = findAvailableRoomNumber();
       if (!rooms.has(roomNumber)) {
         rooms.set(roomNumber, new Map());
@@ -334,7 +395,6 @@ wss.on('connection', (ws) => {
       peer.lastMoveAt = now;
       peer.x = clampCoord(msg.x, peer.x);
       peer.y = clampCoord(msg.y, peer.y);
-      // Reenvía a todos en la sala (incluyendo al copiloto de la misma mascota!)
       broadcastRoom(
         meta.roomNumber,
         { t: 'move', id: peer.id, x: peer.x, y: peer.y },
@@ -360,6 +420,158 @@ wss.on('connection', (ws) => {
         bubbleColor,
         ts: now,
       });
+      return;
+    }
+
+    // =========================================================================
+    // RETOS Y DUELOS EN VIVO EN EL PARQUE (0 FIREBASE EN PARTIDA)
+    // =========================================================================
+    if (msg.t === 'duel_invite') {
+      const targetPetId = sanitizeText(String(msg.targetPetId || ''), 48);
+      const gameKey = sanitizeText(String(msg.gameKey || ''), 40);
+      if (!targetPetId || !gameKey || targetPetId === peer.id) return;
+      const targetPeer = room.get(targetPetId);
+      if (!targetPeer) {
+        sendJson(ws, { t: 'duel_declined', targetPetId, reason: 'offline' });
+        return;
+      }
+
+      // Cancelar invitación anterior abierta de este mismo socket
+      for (const [oldId, inv] of pendingInvites.entries()) {
+        if (inv.fromSocket === ws) {
+          clearPendingInvite(oldId, 'cancelled');
+        }
+      }
+
+      const inviteId = `inv_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
+      const timer = setTimeout(() => {
+        clearPendingInvite(inviteId, 'expired');
+      }, INVITE_TTL_MS);
+      if (timer.unref) timer.unref();
+
+      pendingInvites.set(inviteId, {
+        inviteId,
+        roomNumber: meta.roomNumber,
+        fromPetId: peer.id,
+        fromName: peer.name,
+        fromSocket: ws,
+        targetPetId,
+        gameKey,
+        timer,
+      });
+
+      sendJson(ws, {
+        t: 'duel_invite_sent',
+        inviteId,
+        targetPetId,
+        targetName: targetPeer.name,
+        gameKey,
+      });
+
+      sendToPet(meta.roomNumber, targetPetId, {
+        t: 'duel_incoming',
+        inviteId,
+        fromPetId: peer.id,
+        fromName: peer.name,
+        gameKey,
+      });
+      return;
+    }
+
+    if (msg.t === 'duel_cancel') {
+      const inviteId = sanitizeText(String(msg.inviteId || ''), 64);
+      const inv = pendingInvites.get(inviteId);
+      if (inv && inv.fromSocket === ws) {
+        clearPendingInvite(inviteId, 'cancelled');
+      }
+      return;
+    }
+
+    if (msg.t === 'duel_response') {
+      const inviteId = sanitizeText(String(msg.inviteId || ''), 64);
+      const accept = Boolean(msg.accept);
+      const inv = pendingInvites.get(inviteId);
+      if (!inv || inv.targetPetId !== peer.id) return;
+
+      clearTimeout(inv.timer);
+      pendingInvites.delete(inviteId);
+
+      // Limpiar aviso de reto en otros dispositivos de la misma mascota (si pasean en pareja)
+      sendToPet(meta.roomNumber, peer.id, {
+        t: 'duel_cancelled',
+        inviteId,
+        fromPetId: inv.fromPetId,
+      });
+
+      if (!accept) {
+        sendJson(inv.fromSocket, {
+          t: 'duel_declined',
+          inviteId,
+          targetPetId: peer.id,
+          targetName: peer.name,
+        });
+        return;
+      }
+
+      if (inv.fromSocket.readyState !== ws.OPEN) {
+        sendJson(ws, { t: 'duel_ended', duelId: inviteId });
+        return;
+      }
+
+      const duelId = `duel_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
+      activeDuels.set(duelId, {
+        duelId,
+        gameKey: inv.gameKey,
+        hostPetId: inv.fromPetId,
+        hostName: inv.fromName,
+        hostSocket: inv.fromSocket,
+        guestPetId: peer.id,
+        guestName: peer.name,
+        guestSocket: ws,
+      });
+
+      sendJson(inv.fromSocket, {
+        t: 'duel_start',
+        duelId,
+        gameKey: inv.gameKey,
+        isHost: true,
+        opponentPetId: peer.id,
+        opponentName: peer.name,
+      });
+
+      sendJson(ws, {
+        t: 'duel_start',
+        duelId,
+        gameKey: inv.gameKey,
+        isHost: false,
+        opponentPetId: inv.fromPetId,
+        opponentName: inv.fromName,
+      });
+      return;
+    }
+
+    if (msg.t === 'duel_msg') {
+      const duelId = sanitizeText(String(msg.duelId || ''), 64);
+      const duel = activeDuels.get(duelId);
+      if (!duel) return;
+      if (duel.hostSocket !== ws && duel.guestSocket !== ws) return;
+      const other = duel.hostSocket === ws ? duel.guestSocket : duel.hostSocket;
+      sendJson(other, {
+        t: 'duel_msg',
+        duelId,
+        payload: msg.payload,
+      });
+      return;
+    }
+
+    if (msg.t === 'duel_leave') {
+      const duelId = sanitizeText(String(msg.duelId || ''), 64);
+      const duel = activeDuels.get(duelId);
+      if (!duel) return;
+      if (duel.hostSocket !== ws && duel.guestSocket !== ws) return;
+      activeDuels.delete(duelId);
+      const other = duel.hostSocket === ws ? duel.guestSocket : duel.hostSocket;
+      sendJson(other, { t: 'duel_ended', duelId });
     }
   });
 
@@ -367,7 +579,6 @@ wss.on('connection', (ws) => {
   ws.on('error', () => removeSocketFromRoom(ws));
 });
 
-// Limpieza automática de conexiones móviles muertas cada 30s
 const heartbeatTimer = setInterval(() => {
   for (const ws of wss.clients) {
     if (ws.isAlive === false) {
@@ -393,4 +604,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, wss, rooms, MAX_PETS_PER_ROOM };
+module.exports = { server, wss, rooms, pendingInvites, activeDuels, MAX_PETS_PER_ROOM };
