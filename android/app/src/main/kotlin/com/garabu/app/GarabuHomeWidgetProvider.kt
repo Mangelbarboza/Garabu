@@ -7,8 +7,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.view.View
 import android.widget.RemoteViews
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class GarabuHomeWidgetProvider : AppWidgetProvider() {
 
@@ -34,6 +39,10 @@ class GarabuHomeWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        private fun todayIsoDate(): String {
+            return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        }
+
         private fun updateSingleWidget(
             context: Context,
             manager: AppWidgetManager,
@@ -42,23 +51,66 @@ class GarabuHomeWidgetProvider : AppWidgetProvider() {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val petName = prefs.getString("pet_name", "Garabu") ?: "Garabu"
             val streak = prefs.getInt("streak", 1)
-            val hunger = prefs.getInt("hunger", 100)
-            val thirst = prefs.getInt("thirst", 100)
-            val energy = prefs.getInt("energy", 100)
-            val happiness = prefs.getInt("happiness", 100)
+            val streakLitDate = prefs.getString("streak_lit_date", "") ?: ""
+            val isStreakFrozen = prefs.getBoolean("is_streak_frozen", false)
+            val hunger = prefs.getInt("hunger", 100).coerceIn(0, 100)
+            val thirst = prefs.getInt("thirst", 100).coerceIn(0, 100)
+            val energy = prefs.getInt("energy", 100).coerceIn(0, 100)
+            val happiness = prefs.getInt("happiness", 100).coerceIn(0, 100)
             val isSleeping = prefs.getBoolean("is_sleeping", false)
+
+            val isLitToday = !isStreakFrozen && streakLitDate == todayIsoDate()
 
             val views = RemoteViews(context.packageName, R.layout.garabu_home_widget)
             views.setTextViewText(R.id.widget_pet_name, petName)
-            views.setTextViewText(R.id.widget_streak, "Racha ${streak}d")
-            views.setTextViewText(
-                R.id.widget_status_line1,
-                "Comida $hunger%  ·  Sed $thirst%"
-            )
-            views.setTextViewText(
-                R.id.widget_status_line2,
-                if (isSleeping) "Durmiendo Zzz... $energy%" else "Sueño $energy%  ·  Ánimo $happiness%"
-            )
+            views.setTextViewText(R.id.widget_streak_count, "$streak")
+
+            when {
+                isStreakFrozen -> {
+                    views.setImageViewResource(R.id.widget_streak_icon, R.drawable.ic_widget_frozen)
+                    views.setTextColor(R.id.widget_streak_count, Color.parseColor("#0277BD"))
+                    views.setInt(
+                        R.id.widget_streak_pill,
+                        "setBackgroundResource",
+                        R.drawable.garabu_widget_streak_inactive_bg
+                    )
+                }
+                isLitToday -> {
+                    views.setImageViewResource(R.id.widget_streak_icon, R.drawable.ic_widget_flame_active)
+                    views.setTextColor(R.id.widget_streak_count, Color.parseColor("#2C2420"))
+                    views.setInt(
+                        R.id.widget_streak_pill,
+                        "setBackgroundResource",
+                        R.drawable.garabu_widget_streak_active_bg
+                    )
+                }
+                else -> {
+                    views.setImageViewResource(R.id.widget_streak_icon, R.drawable.ic_widget_flame_inactive)
+                    views.setTextColor(R.id.widget_streak_count, Color.parseColor("#9E9E9E"))
+                    views.setInt(
+                        R.id.widget_streak_pill,
+                        "setBackgroundResource",
+                        R.drawable.garabu_widget_streak_inactive_bg
+                    )
+                }
+            }
+
+            // Barras de estadísticas idénticas a las del juego
+            views.setProgressBar(R.id.widget_bar_food, 100, hunger, false)
+            views.setProgressBar(R.id.widget_bar_water, 100, thirst, false)
+            views.setProgressBar(R.id.widget_bar_heart, 100, happiness, false)
+
+            if (isSleeping) {
+                views.setImageViewResource(R.id.widget_sleep_icon, R.drawable.ic_widget_bolt)
+                views.setViewVisibility(R.id.widget_bar_sleep, View.GONE)
+                views.setViewVisibility(R.id.widget_bar_sleep_charging, View.VISIBLE)
+                views.setProgressBar(R.id.widget_bar_sleep_charging, 100, energy, false)
+            } else {
+                views.setImageViewResource(R.id.widget_sleep_icon, R.drawable.ic_widget_sleep)
+                views.setViewVisibility(R.id.widget_bar_sleep, View.VISIBLE)
+                views.setViewVisibility(R.id.widget_bar_sleep_charging, View.GONE)
+                views.setProgressBar(R.id.widget_bar_sleep, 100, energy, false)
+            }
 
             try {
                 val imgFile = File(context.filesDir, "garabu_widget_pet.png")

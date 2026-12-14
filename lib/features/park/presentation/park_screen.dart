@@ -519,6 +519,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => screen))
         .then((_) {
+      ParkDuelBridge.clear();
       if (_activeDuelSession == session) {
         session.leave();
         _activeDuelSession = null;

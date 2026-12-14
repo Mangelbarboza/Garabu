@@ -1,4 +1,6 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:garabu/features/minigames/widgets/p2p_game_shell.dart';
 import 'package:garabu/features/park/data/park_duel_repository.dart';
 import 'package:garabu/features/park/data/park_socket_service.dart';
 import 'package:garabu/features/park/domain/park_pet.dart';
@@ -171,6 +173,48 @@ void main() {
         parkWebSocketUriFromHttp('http://127.0.0.1:8080').toString(),
         'ws://127.0.0.1:8080/',
       );
+    });
+
+    testWidgets('5 reacciones garabato renderizan y P2PResultOverlay ya no muestra Revancha', (tester) async {
+      P2PReactionType? picked;
+      bool exited = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                const SizedBox.expand(),
+                P2PReactionPickerPill(onSelect: (r) => picked = r),
+                P2PResultOverlay(
+                  title: '¡Ganaste!',
+                  scoreLine: '7 — 4',
+                  iWon: true,
+                  onExit: () => exited = true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(P2PReactionType.values.length, 5);
+      expect(parseP2PReaction('angry'), P2PReactionType.angry);
+      expect(find.text('Revancha'), findsNothing);
+      expect(find.text('Volver'), findsOneWidget);
+
+      await tester.tap(find.text('Volver'));
+      expect(exited, isTrue);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: P2PReactionPickerPill(onSelect: (r) => picked = r),
+          ),
+        ),
+      );
+      await tester.tap(find.byType(GarabuReactionFace).at(1));
+      expect(picked, P2PReactionType.angry);
     });
   });
 }

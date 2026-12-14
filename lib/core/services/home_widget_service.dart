@@ -7,9 +7,15 @@ import '../../features/pet/domain/pet_model.dart';
 class HomeWidgetService {
   static const MethodChannel _channel = MethodChannel('com.garabu.app/widget');
   static String? _lastSyncedSig;
+  static Uint8List? _lastRenderedAvatarBytes;
 
   static bool get isSupported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  static String _todayIsoDate([DateTime? now]) {
+    final t = now ?? DateTime.now();
+    return '${t.year}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}';
+  }
 
   static Uint8List? _decodeBodyPng(String url) {
     if (!url.contains('base64,')) return null;
@@ -21,15 +27,29 @@ class HomeWidgetService {
     }
   }
 
-  /// Sincroniza el estado actual de Garabu con el widget de pantalla de inicio en Android.
+  /// Sincroniza el estado actual de Garabu (incluyendo retrato completo con rostro y ropa)
+  /// con el widget de pantalla de inicio en Android.
   static Future<void> syncPetWidget({
     required PetModel pet,
     required CoupleModel couple,
+    Uint8List? renderedAvatarBytes,
     bool force = false,
   }) async {
     if (!isSupported) return;
+
+    if (renderedAvatarBytes != null && renderedAvatarBytes.isNotEmpty) {
+      _lastRenderedAvatarBytes = renderedAvatarBytes;
+    }
+
+    final streakLitDate =
+        (!couple.isStreakFrozen && couple.hasBothInteractedToday()) ? _todayIsoDate() : '';
+    final avatarBytes = _lastRenderedAvatarBytes ?? _decodeBodyPng(pet.bodyImageUrl);
+    final hasComposite = _lastRenderedAvatarBytes != null ? 1 : 0;
+
     final sig =
-        '${pet.id}|${pet.name}|${couple.streak}|${pet.hungerPercent}|${pet.thirstPercent}|${pet.energyPercent}|${pet.happinessPercent}|${pet.isSleeping}|${pet.bodyImageUrl.length}';
+        '${pet.id}|${pet.name}|${couple.streak}|$streakLitDate|${couple.isStreakFrozen}|'
+        '${pet.hungerPercent}|${pet.thirstPercent}|${pet.energyPercent}|${pet.happinessPercent}|'
+        '${pet.isSleeping}|$hasComposite|${avatarBytes?.length ?? 0}';
     if (!force && sig == _lastSyncedSig) return;
     _lastSyncedSig = sig;
 
@@ -37,12 +57,14 @@ class HomeWidgetService {
       await _channel.invokeMethod<bool>('updateWidget', {
         'petName': pet.name,
         'streak': couple.streak,
+        'streakLitDate': streakLitDate,
+        'isStreakFrozen': couple.isStreakFrozen,
         'hunger': pet.hungerPercent,
         'thirst': pet.thirstPercent,
         'energy': pet.energyPercent,
         'happiness': pet.happinessPercent,
         'isSleeping': pet.isSleeping,
-        'imageBytes': _decodeBodyPng(pet.bodyImageUrl),
+        'imageBytes': avatarBytes,
       });
     } catch (_) {}
   }

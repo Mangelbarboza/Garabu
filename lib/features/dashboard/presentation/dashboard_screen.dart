@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/services/audio_service.dart';
 import '../../../core/services/home_widget_service.dart';
@@ -90,6 +92,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   bool _isFeedingMouthHovered = false;
   bool _isChewing = false;
   final GlobalKey _petContainerKey = GlobalKey();
+  final GlobalKey _widgetAvatarCaptureKey = GlobalKey();
+  String? _lastWidgetAvatarSig;
+  bool _isCapturingWidgetAvatar = false;
 
   // Edición directa 1:1 de prendas sobre la mascota real
   GarmentItem? _editingGarment;
@@ -207,6 +212,55 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               );
         }
       }
+    });
+  }
+
+  void _scheduleWidgetFullAvatarCapture(PetModel pet, CoupleModel couple) {
+    if (!HomeWidgetService.isSupported || _isCapturingWidgetAvatar) return;
+
+    final equipped = pet.resolvedEquippedGarmentIds;
+    final clothesSig = equipped.map((id) {
+      final match = pet.closet.where((g) => g.id == id);
+      if (match.isEmpty) return id;
+      final g = match.first;
+      return '${g.id}:${g.offsetX.toStringAsFixed(2)},${g.offsetY.toStringAsFixed(2)},'
+          '${g.scale.toStringAsFixed(2)},${g.rotation.toStringAsFixed(2)},${g.imageUrl.length}';
+    }).join(';');
+    final emotion = _resolvePetEmotion(pet);
+    final visualSig =
+        '${pet.id}|${pet.bodyImageUrl.length}|${emotion.name}|${pet.isSleeping}|$clothesSig';
+
+    if (visualSig == _lastWidgetAvatarSig) return;
+    _lastWidgetAvatarSig = visualSig;
+    _isCapturingWidgetAvatar = true;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future.delayed(const Duration(milliseconds: 280), () async {
+        try {
+          if (!mounted) return;
+          final boundary = _widgetAvatarCaptureKey.currentContext?.findRenderObject()
+              as RenderRepaintBoundary?;
+          if (boundary == null) {
+            _lastWidgetAvatarSig = null;
+            return;
+          }
+          final image = await boundary.toImage(pixelRatio: 1.5);
+          final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+          if (byteData != null) {
+            final pngBytes = byteData.buffer.asUint8List();
+            await HomeWidgetService.syncPetWidget(
+              pet: pet,
+              couple: couple,
+              renderedAvatarBytes: pngBytes,
+              force: true,
+            );
+          }
+        } catch (_) {
+          _lastWidgetAvatarSig = null;
+        } finally {
+          _isCapturingWidgetAvatar = false;
+        }
+      });
     });
   }
 
@@ -1718,8 +1772,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     });
 
     if (petAsync.value != null) {
-      _maybeSyncVitalNotifications(petAsync.value!);
-      HomeWidgetService.syncPetWidget(pet: petAsync.value!, couple: currentCouple);
+      final livePet = petAsync.value!;
+      _maybeSyncVitalNotifications(livePet);
+      HomeWidgetService.syncPetWidget(pet: livePet, couple: currentCouple);
+      _scheduleWidgetFullAvatarCapture(livePet, currentCouple);
     }
 
     final unreadLettersCount = lettersAsync.value
@@ -2039,6 +2095,30 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     },
                     child: Stack(
                       children: [
+                        // Capturador ligero del Garabu completo (cuerpo + rostro + ropa) para el Widget de Android
+                        if (HomeWidgetService.isSupported)
+                          Positioned(
+                            left: 0,
+                            top: 0,
+                            child: IgnorePointer(
+                              child: Opacity(
+                                opacity: 0.005,
+                                child: RepaintBoundary(
+                                  key: _widgetAvatarCaptureKey,
+                                  child: SizedBox(
+                                    width: 144,
+                                    height: 144,
+                                    child: GarabuPetAvatar(
+                                      pet: pet,
+                                      size: 144,
+                                      emotion: petEmotion,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+
                         // Contenido Principal Nativo (Sin scroll de página web en móvil)
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10.0),

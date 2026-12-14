@@ -85,9 +85,13 @@ class ParkDuelSession {
 /// sin duplicar lógica ni alterar los constructores de cada pantalla.
 class ParkDuelBridge {
   static ParkDuelSession? _pending;
+  static bool _inParkDuel = false;
+
+  static bool get isInParkDuel => _inParkDuel;
 
   static void stage(ParkDuelSession session) {
     _pending = session;
+    _inParkDuel = true;
   }
 
   static ParkDuelSession? consumeForGame(String gameKey) {
@@ -101,5 +105,6 @@ class ParkDuelBridge {
 
   static void clear() {
     _pending = null;
+    _inParkDuel = false;
   }
 }

@@ -26,6 +26,12 @@ class MainActivity : FlutterActivity() {
                             val editor = prefs.edit()
                             (call.argument<String>("petName"))?.let { editor.putString("pet_name", it) }
                             (call.argument<Int>("streak"))?.let { editor.putInt("streak", it) }
+                            (call.argument<String>("streakLitDate"))?.let {
+                                editor.putString("streak_lit_date", it)
+                            }
+                            (call.argument<Boolean>("isStreakFrozen"))?.let {
+                                editor.putBoolean("is_streak_frozen", it)
+                            }
                             (call.argument<Int>("hunger"))?.let { editor.putInt("hunger", it) }
                             (call.argument<Int>("thirst"))?.let { editor.putInt("thirst", it) }
                             (call.argument<Int>("energy"))?.let { editor.putInt("energy", it) }

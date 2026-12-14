@@ -15,6 +15,7 @@ import '../park/data/park_duel_session.dart';
 import '../pet/data/pet_repository.dart';
 import '../pet/domain/pet_model.dart';
 import 'widgets/garabu_minigame_widgets.dart';
+import 'widgets/p2p_game_shell.dart';
 
 /// Estado físico normalizado de Garabu Hockey (coordenadas 0..1 en la cancha del Host).
 class AirHockeyState {
@@ -251,6 +252,45 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   Timer? _loop;
   int _frameCount = 0;
 
+  // Reacciones garabato en vivo
+  bool _reactionPickerOpen = false;
+  P2PReactionType? _myReaction;
+  P2PReactionType? _rivalReaction;
+  Timer? _myReactionTimer;
+  Timer? _rivalReactionTimer;
+  Timer? _botReactionTimer;
+
+  void _sendReaction(P2PReactionType type) {
+    ref.read(audioServiceProvider).playTap();
+    _myReactionTimer?.cancel();
+    setState(() {
+      _reactionPickerOpen = false;
+      _myReaction = type;
+    });
+    _myReactionTimer = Timer(const Duration(milliseconds: 2400), () {
+      if (mounted) setState(() => _myReaction = null);
+    });
+    if (_isLiveP2P) {
+      _sendLivePayload({'t': 'react', 'r': type.name});
+    } else if (_isBotPractice) {
+      _botReactionTimer?.cancel();
+      _botReactionTimer = Timer(const Duration(milliseconds: 700), () {
+        if (!mounted) return;
+        const choices = P2PReactionType.values;
+        _showRivalReaction(choices[_random.nextInt(choices.length)]);
+      });
+    }
+  }
+
+  void _showRivalReaction(P2PReactionType type) {
+    _rivalReactionTimer?.cancel();
+    ref.read(audioServiceProvider).playTap();
+    setState(() => _rivalReaction = type);
+    _rivalReactionTimer = Timer(const Duration(milliseconds: 2400), () {
+      if (mounted) setState(() => _rivalReaction = null);
+    });
+  }
+
   // Posición objetivo suavizada para el invitado (siempre se controla desde abajo)
   double _myLocalX = 0.5;
   double _myLocalY = 0.82;
@@ -297,6 +337,9 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   @override
   void dispose() {
     _loop?.cancel();
+    _myReactionTimer?.cancel();
+    _rivalReactionTimer?.cancel();
+    _botReactionTimer?.cancel();
     _parkDuelMsgSub?.cancel();
     _parkDuelEndSub?.cancel();
     _parkDuel?.leave();
@@ -376,6 +419,12 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   void _handleP2PMessage(Map<String, dynamic> msg) {
     if (!mounted) return;
     final type = msg['t'];
+
+    if (type == 'react') {
+      final parsed = parseP2PReaction(msg['r']);
+      if (parsed != null) _showRivalReaction(parsed);
+      return;
+    }
 
     if (type == 'p' && _isHostRole) {
       // Posición del invitado recibida directamente por P2P (ya espejada al lado superior)
@@ -564,21 +613,6 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
     }
   }
 
-  void _requestRematch() {
-    final nextFruit = _randomFruitKey();
-    setState(() {
-      _matchFinished = false;
-      _rewardClaimedForMatch = false;
-      _myLocalX = 0.5;
-      _myLocalY = 0.82;
-      _state.resetMatch(nextFruit);
-    });
-    if (_isLiveP2P) {
-      _sendLivePayload({'t': 'r', 'f': nextFruit});
-    }
-    ref.read(audioServiceProvider).playTap();
-  }
-
   void _onPointerUpdate(Offset localPos, double w, double h) {
     if (_matchFinished || (!_isLiveP2P && !_isBotPractice)) return;
     final nx = (localPos.dx / w).clamp(0.09, 0.91);
@@ -682,6 +716,12 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                     ),
                   ),
                   const Spacer(),
+                  if (_isLiveP2P || _isBotPractice) ...[
+                    P2PReactionTriggerButton(
+                      onTap: () => setState(() => _reactionPickerOpen = !_reactionPickerOpen),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   // Pill de estado P2P / 0 Firebase
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
@@ -712,7 +752,9 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                         const SizedBox(width: 5),
                         Text(
                           _isLiveP2P
-                              ? 'P2P${_pingMs != null ? ' ${_pingMs}ms' : ''}'
+                              ? (_parkDuel != null
+                                  ? 'Vivo'
+                                  : 'P2P${_pingMs != null ? ' ${_pingMs}ms' : ''}')
                               : (_isBotPractice ? 'Bot' : 'P2P'),
                           style: TextStyle(
                             fontSize: 11,
@@ -843,6 +885,31 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                                   ),
                                 ),
 
+                                // Reacciones flotantes + selector en la parte superior de la cancha
+                                if (_myReaction != null || _rivalReaction != null)
+                                  Positioned(
+                                    top: 10,
+                                    left: 0,
+                                    right: 0,
+                                    child: IgnorePointer(
+                                      child: Center(
+                                        child: P2PReactionFloatingRow(
+                                          rivalName: rivalLabel,
+                                          rivalReaction: _rivalReaction,
+                                          myReaction: _myReaction,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                if (_reactionPickerOpen)
+                                  Positioned(
+                                    top: 10,
+                                    right: 10,
+                                    child: P2PReactionPickerPill(
+                                      onSelect: _sendReaction,
+                                    ),
+                                  ),
+
                                 // Overlay de espera P2P (con opción instantánea de practicar vs Bot)
                                 if (!_isLiveP2P && !_isBotPractice)
                                   Positioned.fill(
@@ -900,39 +967,53 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                                               Row(
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  if (_p2pState == P2PConnectionState.error ||
-                                                      _p2pState == P2PConnectionState.disconnected) ...[
-                                                    OutlinedButton(
-                                                      onPressed: _startP2PConnection,
-                                                      style: OutlinedButton.styleFrom(
-                                                        foregroundColor: GarabuTheme.primaryBrown,
-                                                        side: const BorderSide(color: GarabuTheme.primaryBrown),
+                                                  if (_parkDuel != null)
+                                                    ElevatedButton(
+                                                      onPressed: () => Navigator.of(context).pop(),
+                                                      style: ElevatedButton.styleFrom(
+                                                        backgroundColor: GarabuTheme.primaryBrown,
+                                                        foregroundColor: Colors.white,
                                                         shape: RoundedRectangleBorder(
                                                           borderRadius: BorderRadius.circular(14),
                                                         ),
                                                       ),
-                                                      child: const Text('Reintentar'),
-                                                    ),
-                                                    const SizedBox(width: 8),
-                                                  ],
-                                                  ElevatedButton(
-                                                    onPressed: () {
-                                                      ref.read(audioServiceProvider).playTap();
-                                                      setState(() {
-                                                        _isBotPractice = true;
-                                                        _matchFinished = false;
-                                                        _state.resetMatch(_randomFruitKey());
-                                                      });
-                                                    },
-                                                    style: ElevatedButton.styleFrom(
-                                                      backgroundColor: GarabuTheme.primaryBrown,
-                                                      foregroundColor: Colors.white,
-                                                      shape: RoundedRectangleBorder(
-                                                        borderRadius: BorderRadius.circular(14),
+                                                      child: const Text('Volver al parquecito'),
+                                                    )
+                                                  else ...[
+                                                    if (_p2pState == P2PConnectionState.error ||
+                                                        _p2pState == P2PConnectionState.disconnected) ...[
+                                                      OutlinedButton(
+                                                        onPressed: _startP2PConnection,
+                                                        style: OutlinedButton.styleFrom(
+                                                          foregroundColor: GarabuTheme.primaryBrown,
+                                                          side: const BorderSide(color: GarabuTheme.primaryBrown),
+                                                          shape: RoundedRectangleBorder(
+                                                            borderRadius: BorderRadius.circular(14),
+                                                          ),
+                                                        ),
+                                                        child: const Text('Reintentar'),
                                                       ),
+                                                      const SizedBox(width: 8),
+                                                    ],
+                                                    ElevatedButton(
+                                                      onPressed: () {
+                                                        ref.read(audioServiceProvider).playTap();
+                                                        setState(() {
+                                                          _isBotPractice = true;
+                                                          _matchFinished = false;
+                                                          _state.resetMatch(_randomFruitKey());
+                                                        });
+                                                      },
+                                                      style: ElevatedButton.styleFrom(
+                                                        backgroundColor: GarabuTheme.primaryBrown,
+                                                        foregroundColor: Colors.white,
+                                                        shape: RoundedRectangleBorder(
+                                                          borderRadius: BorderRadius.circular(14),
+                                                        ),
+                                                      ),
+                                                      child: const Text('Practicar vs Bot'),
                                                     ),
-                                                    child: const Text('Practicar vs Bot'),
-                                                  ),
+                                                  ],
                                                 ],
                                               ),
                                             ],
@@ -942,81 +1023,13 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                                     ),
                                   ),
 
-                                // Overlay de fin de partido (primero en 7 goles)
+                                // Overlay de fin de partido (sin revancha; vuelve al parquecito si viene de un reto)
                                 if (_matchFinished)
-                                  Positioned.fill(
-                                    child: Container(
-                                      color: Colors.black.withValues(alpha: 0.32),
-                                      padding: const EdgeInsets.all(24),
-                                      child: Center(
-                                        child: Container(
-                                          padding: const EdgeInsets.all(22),
-                                          decoration: BoxDecoration(
-                                            color: GarabuTheme.paperWhite,
-                                            borderRadius: BorderRadius.circular(26),
-                                            border: Border.all(color: GarabuTheme.warmSand, width: 2),
-                                          ),
-                                          child: Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(
-                                                myScore > rivalScore
-                                                    ? Icons.emoji_events_rounded
-                                                    : Icons.favorite_rounded,
-                                                size: 40,
-                                                color: myScore > rivalScore
-                                                    ? const Color(0xFFFFA000)
-                                                    : const Color(0xFFE91E63),
-                                              ),
-                                              const SizedBox(height: 8),
-                                              Text(
-                                                myScore > rivalScore ? '¡Ganaste!' : '¡Ganó $rivalLabel!',
-                                                style: const TextStyle(
-                                                  fontSize: 20,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: GarabuTheme.deepEspresso,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 4),
-                                              Text(
-                                                '$myScore — $rivalScore',
-                                                style: const TextStyle(
-                                                  fontSize: 28,
-                                                  fontWeight: FontWeight.w900,
-                                                  color: GarabuTheme.primaryBrown,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 16),
-                                              Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  TextButton(
-                                                    onPressed: () => Navigator.of(context).pop(),
-                                                    child: const Text(
-                                                      'Salir',
-                                                      style: TextStyle(color: GarabuTheme.textSecondary),
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 8),
-                                                  ElevatedButton.icon(
-                                                    onPressed: _requestRematch,
-                                                    icon: const Icon(Icons.replay_rounded, size: 18),
-                                                    label: const Text('Revancha'),
-                                                    style: ElevatedButton.styleFrom(
-                                                      backgroundColor: GarabuTheme.primaryBrown,
-                                                      foregroundColor: Colors.white,
-                                                      shape: RoundedRectangleBorder(
-                                                        borderRadius: BorderRadius.circular(14),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
+                                  P2PResultOverlay(
+                                    title: myScore > rivalScore ? '¡Ganaste!' : '¡Ganó $rivalLabel!',
+                                    scoreLine: '$myScore — $rivalScore',
+                                    iWon: myScore > rivalScore,
+                                    onExit: () => Navigator.of(context).pop(),
                                   ),
                               ],
                             ),
