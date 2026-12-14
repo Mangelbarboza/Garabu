@@ -520,9 +520,56 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
     final isSoloNoGuest =
         liveCouple != null && liveCouple.isSoloMode && !liveCouple.hasActiveGuestVisit();
 
+    void showNoPartnerDialog() {
+      ref.read(audioServiceProvider).playTap();
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: GarabuTheme.paperWhite,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: const Row(
+            children: [
+              Icon(Icons.people_outline_rounded, color: GarabuTheme.primaryBrown),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'No tienes con quién jugar',
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.bold,
+                    color: GarabuTheme.deepEspresso,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: const Text(
+            'Los juegos de pareja requieren otra persona real (sin bots). Puedes enlazar una pareja o enviar un pase de visita de 24 h desde Ajustes, o entrar al Parquecito para jugar con otros jugadores.',
+            style: TextStyle(
+              fontSize: 13.5,
+              color: GarabuTheme.textSecondary,
+              height: 1.4,
+            ),
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: GarabuTheme.primaryBrown,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+              child: const Text('Entendido'),
+            ),
+          ],
+        ),
+      );
+    }
+
     String? winsRecord(String key) {
       if (liveCouple == null) return null;
-      if (isSoloNoGuest) return 'Modo Bot disponible';
+      if (isSoloNoGuest) return 'Requiere pareja o visita 24 h';
       final r1 = liveCouple.gameRecords['${key}_${liveCouple.user1Id}'] ?? 0;
       final r2 = liveCouple.gameRecords['${key}_${liveCouple.user2Id}'] ?? 0;
       return '$u1 $r1 · $u2 $r2';
@@ -606,18 +653,18 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
             padding: const EdgeInsets.all(12),
             margin: const EdgeInsets.only(bottom: 10),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFF8E1),
+              color: const Color(0xFFFFF3E0),
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFFFD54F)),
+              border: Border.all(color: const Color(0xFFFFCC80)),
             ),
             child: const Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.smart_toy_rounded, size: 19, color: Color(0xFFE65100)),
+                Icon(Icons.people_outline_rounded, size: 19, color: Color(0xFFE65100)),
                 SizedBox(width: 9),
                 Expanded(
                   child: Text(
-                    'Para jugar en vivo necesitas enlazar una pareja o enviar un pase de visita de 24 h desde Ajustes. Mientras tanto, ¡puedes jugar contra el Bot en todos los duelos!',
+                    'No tienes con quién jugar en pareja todavía. Enlaza una pareja o envía un pase de visita de 24 h en Ajustes, o entra al Parquecito para retar a otras personas.',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -657,15 +704,18 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
             recordText: winsRecord(entry.id),
             howToPlay: entry.howToPlay,
             showDotAlert: !isSoloNoGuest && isPartnerWaitingP2P(entry.id),
-            onPlay: ((isOnline || isSoloNoGuest) && liveCouple != null)
-                ? () {
-                    ref.read(audioServiceProvider).playTap();
-                    Navigator.of(context).pop();
-                    Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => entry.builder()),
-                    );
-                  }
-                : null,
+            isLocked: isSoloNoGuest,
+            onPlay: isSoloNoGuest
+                ? showNoPartnerDialog
+                : ((isOnline && liveCouple != null)
+                    ? () {
+                        ref.read(audioServiceProvider).playTap();
+                        Navigator.of(context).pop();
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => entry.builder()),
+                        );
+                      }
+                    : null),
           ),
           const SizedBox(height: 10),
         ],
@@ -675,17 +725,20 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
           recordText: isSoloNoGuest ? 'Requiere pareja o visita 24 h' : winsRecord('tic_tac_toe'),
           howToPlay: 'Gato clásico 3×3 por turnos con tu pareja.',
           showDotAlert: !isSoloNoGuest && isMyTttTurn,
-          onPlay: (isOnline && !isSoloNoGuest && liveCouple != null)
-              ? () {
-                  ref.read(audioServiceProvider).playTap();
-                  Navigator.of(context).pop();
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => TicTacToeScreen(pet: livePet, couple: liveCouple),
-                    ),
-                  );
-                }
-              : null,
+          isLocked: isSoloNoGuest,
+          onPlay: isSoloNoGuest
+              ? showNoPartnerDialog
+              : ((isOnline && liveCouple != null)
+                  ? () {
+                      ref.read(audioServiceProvider).playTap();
+                      Navigator.of(context).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => TicTacToeScreen(pet: livePet, couple: liveCouple),
+                        ),
+                      );
+                    }
+                  : null),
         ),
         const SizedBox(height: 10),
         _buildMinimalGameTile(
@@ -693,17 +746,20 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
           title: 'Trivia de Pareja',
           recordText: isSoloNoGuest ? 'Requiere pareja o visita 24 h' : winsRecord('trivia_pareja'),
           howToPlay: 'Responde preguntas y descubre cuántos match logran juntos.',
-          onPlay: (isOnline && !isSoloNoGuest)
-              ? () {
-                  ref.read(audioServiceProvider).playTap();
-                  Navigator.of(context).pop();
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => TriviaParejaScreen(pet: livePet, couple: liveCouple),
-                    ),
-                  );
-                }
-              : null,
+          isLocked: isSoloNoGuest,
+          onPlay: isSoloNoGuest
+              ? showNoPartnerDialog
+              : (isOnline
+                  ? () {
+                      ref.read(audioServiceProvider).playTap();
+                      Navigator.of(context).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => TriviaParejaScreen(pet: livePet, couple: liveCouple),
+                        ),
+                      );
+                    }
+                  : null),
         ),
         const SizedBox(height: 10),
         _buildMinimalGameTile(
@@ -711,17 +767,20 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
           title: 'Dibuja y Adivina',
           recordText: isSoloNoGuest ? 'Requiere pareja o visita 24 h' : winsRecord('dibuja_adivina'),
           howToPlay: 'Dibuja una palabra secreta para que tu pareja la adivine.',
-          onPlay: (isOnline && !isSoloNoGuest)
-              ? () {
-                  ref.read(audioServiceProvider).playTap();
-                  Navigator.of(context).pop();
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => DibujaAdivinaScreen(pet: livePet, couple: liveCouple),
-                    ),
-                  );
-                }
-              : null,
+          isLocked: isSoloNoGuest,
+          onPlay: isSoloNoGuest
+              ? showNoPartnerDialog
+              : (isOnline
+                  ? () {
+                      ref.read(audioServiceProvider).playTap();
+                      Navigator.of(context).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => DibujaAdivinaScreen(pet: livePet, couple: liveCouple),
+                        ),
+                      );
+                    }
+                  : null),
         ),
       ],
     );
@@ -787,6 +846,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
     required String howToPlay,
     bool needsDrawingHint = false,
     bool showDotAlert = false,
+    bool isLocked = false,
     required VoidCallback? onPlay,
   }) {
     return Container(
@@ -891,9 +951,9 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
           ),
           const SizedBox(width: 8),
 
-          // Botón minimalista solo de Play (▶)
+          // Botón minimalista solo de Play (▶) o Candado si no tiene pareja
           Material(
-            color: onPlay != null
+            color: (onPlay != null && !isLocked)
                 ? (needsDrawingHint ? const Color(0xFFEF6C00) : GarabuTheme.primaryBrown)
                 : GarabuTheme.warmSand,
             shape: const CircleBorder(),
@@ -904,11 +964,13 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
                 width: 40,
                 height: 40,
                 child: Icon(
-                  onPlay == null
-                      ? Icons.wifi_off_rounded
-                      : (needsDrawingHint ? Icons.brush_rounded : Icons.play_arrow_rounded),
+                  isLocked
+                      ? Icons.lock_outline_rounded
+                      : (onPlay == null
+                          ? Icons.wifi_off_rounded
+                          : (needsDrawingHint ? Icons.brush_rounded : Icons.play_arrow_rounded)),
                   color: Colors.white,
-                  size: onPlay == null || needsDrawingHint ? 19 : 24,
+                  size: isLocked || onPlay == null || needsDrawingHint ? 19 : 24,
                 ),
               ),
             ),

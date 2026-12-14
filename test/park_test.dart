@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:garabu/core/l10n/app_strings.dart';
 import 'package:garabu/features/minigames/widgets/p2p_game_shell.dart';
@@ -7,6 +8,8 @@ import 'package:garabu/features/park/data/park_duel_repository.dart';
 import 'package:garabu/features/park/data/park_friends_repository.dart';
 import 'package:garabu/features/park/data/park_socket_service.dart';
 import 'package:garabu/features/park/domain/park_pet.dart';
+import 'package:garabu/features/park/presentation/widgets/park_2v2_lobby_overlay.dart';
+import 'package:garabu/features/park/presentation/widgets/park_friends_drawer.dart';
 import 'package:garabu/features/settings/data/park_chat_color_provider.dart';
 
 void main() {
@@ -271,6 +274,73 @@ void main() {
         targetPetName: 'Saguate',
       );
       expect(accepted.isAccepted, isTrue);
+    });
+
+    test('Park2v2LobbyState exige 4/4 jugadores reales para iniciar y permite invitar espacios vacíos', () {
+      final partial = Park2v2LobbyState.fromServerMap({
+        'lobbyId': 'lob_1',
+        'gameKey': 'p2p_2v2_hockey',
+        'mySlot': 0,
+        'isHost': true,
+        'filledCount': 2,
+        'canStart': false,
+        'slots': [
+          {'slot': 0, 'petId': 'p1', 'petName': 'Saguate', 'userId': 'u1', 'userName': 'Angel', 'isMe': true},
+          null,
+          {'slot': 2, 'petId': 'p2', 'petName': 'Michi', 'userId': 'u2', 'userName': 'Sofi', 'isMe': false},
+          null,
+        ],
+        'pendingBySlot': {},
+      });
+      expect(partial.canStart, isFalse);
+      expect(partial.canInviteSlot(1), isTrue);
+      expect(partial.canInviteSlot(3), isTrue);
+      expect(partial.canInviteSlot(2), isFalse);
+    });
+
+    testWidgets('ParkFriendsDrawer permite eliminar amigos aceptados con confirmación', (tester) async {
+      ParkFriendship? removed;
+      const friend = ParkFriendship(
+        pairKey: 'pet_a__pet_b',
+        petAId: 'pet_a',
+        petAName: 'Saguate',
+        petBId: 'pet_b',
+        petBName: 'Michi',
+        status: 'accepted',
+        requestedByPetId: 'pet_a',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: ParkFriendsDrawer(
+                myPetId: 'pet_a',
+                currentRoomNumber: 1,
+                friendships: const [friend],
+                onlineMap: const {},
+                loading: false,
+                onRefresh: () {},
+                onJoinRoom: (_) {},
+                onAcceptRequest: (_) async {},
+                onRemoveFriendship: (f) async => removed = f,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Michi'), findsOneWidget);
+      expect(find.byIcon(Icons.person_remove_outlined), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.person_remove_outlined));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Eliminar amigo'), findsOneWidget);
+      await tester.tap(find.text('Eliminar'));
+      await tester.pumpAndSettle();
+
+      expect(removed?.pairKey, 'pet_a__pet_b');
     });
   });
 }

@@ -415,9 +415,12 @@ class P2PRoomController {
       return;
     }
 
-    // En Modo Solitario sin visita de 24h activa, iniciar directamente contra el Bot
+    // Sin modo Bot: en solitario sin visita 24h activa no se puede iniciar juego de pareja
     if (couple.isSoloMode && !couple.hasActiveGuestVisit()) {
-      startBotPractice();
+      isBotMode = false;
+      state = P2PConnectionState.error;
+      errorMessage = 'No tienes con quién jugar todavía. Enlaza una pareja o entra al Parquecito.';
+      onChanged();
       return;
     }
     await _session?.dispose();
@@ -1024,13 +1027,13 @@ class P2PWaitingOverlay extends StatelessWidget {
                           ),
                         ),
                       ElevatedButton(
-                        onPressed: room.startBotPractice,
+                        onPressed: () => Navigator.of(context).pop(),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: GarabuTheme.primaryBrown,
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         ),
-                        child: const Text('Practicar vs Bot'),
+                        child: const Text('Volver'),
                       ),
                     ],
                   ],

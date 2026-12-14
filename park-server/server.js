@@ -18,6 +18,7 @@ const INVITE_TTL_MS = 35000;
 const rooms = new Map();
 const pendingInvites = new Map(); // inviteId -> { inviteId, roomNumber, fromPetId, fromName, fromSocket, targetPetId, gameKey, timer }
 const activeDuels = new Map(); // duelId -> { duelId, gameKey, hostPetId, hostName, hostSocket, guestPetId, guestName, guestSocket }
+const lobbies2v2 = new Map(); // lobbyId -> { lobbyId, roomNumber, gameKey, hostSocket, slots: [slot0..3], pendingInvites: Map }
 
 function clampCoord(value, fallback = 0.5) {
   const n = Number(value);
@@ -149,6 +150,176 @@ function isSocketInActiveDuel(ws) {
   return false;
 }
 
+function isSocketInLobby2v2(ws) {
+  for (const lobby of lobbies2v2.values()) {
+    if (lobby.slots.some((s) => s && s.ws === ws)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSocketBusy(ws) {
+  return isSocketInActiveDuel(ws) || isSocketInLobby2v2(ws);
+}
+
+function countAvailableSocketsInRoom(room) {
+  if (!room) return 0;
+  let count = 0;
+  for (const peer of room.values()) {
+    for (const sock of peer.sockets.values()) {
+      if (sock.readyState === sock.OPEN && !isSocketBusy(sock)) {
+        count += 1;
+      }
+    }
+  }
+  return count;
+}
+
+function clearLobbyInvite(lobby, inviteId, notifyTarget = true) {
+  const inv = lobby.pendingInvites.get(inviteId);
+  if (!inv) return;
+  clearTimeout(inv.timer);
+  lobby.pendingInvites.delete(inviteId);
+  if (notifyTarget) {
+    sendToPet(lobby.roomNumber, inv.targetPetId, {
+      t: 'lobby2v2_invite_cleared',
+      lobbyId: lobby.lobbyId,
+      inviteId,
+    });
+  }
+}
+
+function serializeLobby2v2(lobby, forWs) {
+  let mySlot = -1;
+  let filledCount = 0;
+  const slots = lobby.slots.map((s, idx) => {
+    if (!s) return null;
+    filledCount += 1;
+    if (s.ws === forWs) mySlot = idx;
+    return {
+      slot: idx,
+      petId: s.petId,
+      petName: s.petName,
+      userId: s.userId,
+      userName: s.userName,
+      isMe: s.ws === forWs,
+    };
+  });
+  const pendingBySlot = {};
+  for (const inv of lobby.pendingInvites.values()) {
+    pendingBySlot[String(inv.slotIndex)] = {
+      inviteId: inv.inviteId,
+      targetPetId: inv.targetPetId,
+      targetName: inv.targetName,
+    };
+  }
+  return {
+    lobbyId: lobby.lobbyId,
+    gameKey: lobby.gameKey,
+    mySlot,
+    isHost: forWs === lobby.hostSocket,
+    filledCount,
+    canStart: filledCount === 4,
+    slots,
+    pendingBySlot,
+  };
+}
+
+function broadcastLobby2v2(lobby, notice = null) {
+  for (const s of lobby.slots) {
+    if (!s || s.ws.readyState !== s.ws.OPEN) continue;
+    const payload = {
+      t: 'lobby2v2_state',
+      ...serializeLobby2v2(lobby, s.ws),
+    };
+    if (notice) payload.notice = notice;
+    sendJson(s.ws, payload);
+  }
+}
+
+function closeLobby2v2(lobbyId, reason = 'closed', exceptWs = null) {
+  const lobby = lobbies2v2.get(lobbyId);
+  if (!lobby) return;
+  for (const inviteId of Array.from(lobby.pendingInvites.keys())) {
+    clearLobbyInvite(lobby, inviteId, true);
+  }
+  lobbies2v2.delete(lobbyId);
+  for (const s of lobby.slots) {
+    if (s && s.ws !== exceptWs) {
+      sendJson(s.ws, { t: 'lobby2v2_closed', lobbyId, reason });
+    }
+  }
+}
+
+function sendLobbySlotInvite(lobby, room, slotIndex, targetPetId, fromName, fromPetId) {
+  const targetPeer = room.get(targetPetId);
+  if (!targetPeer) return { ok: false, reason: 'offline' };
+
+  const availableTargets = Array.from(targetPeer.sockets.values()).filter(
+    (sock) => sock.readyState === sock.OPEN && !isSocketBusy(sock)
+  );
+  if (availableTargets.length === 0) {
+    return { ok: false, reason: 'busy' };
+  }
+
+  // Reemplazar invitación previa para ese mismo slot si existía
+  for (const [oldId, oldInv] of lobby.pendingInvites.entries()) {
+    if (oldInv.slotIndex === slotIndex) {
+      clearLobbyInvite(lobby, oldId, true);
+    }
+  }
+
+  const inviteId = `linv_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
+  const timer = setTimeout(() => {
+    const live = lobbies2v2.get(lobby.lobbyId);
+    if (!live) return;
+    if (live.pendingInvites.has(inviteId)) {
+      clearLobbyInvite(live, inviteId, true);
+      broadcastLobby2v2(live, `La invitación a ${targetPeer.name} expiró`);
+    }
+  }, INVITE_TTL_MS);
+  if (timer.unref) timer.unref();
+
+  lobby.pendingInvites.set(inviteId, {
+    inviteId,
+    targetPetId: targetPeer.id,
+    targetName: targetPeer.name,
+    slotIndex,
+    fromName,
+    timer,
+  });
+
+  const payload = {
+    t: 'lobby2v2_incoming',
+    inviteId,
+    lobbyId: lobby.lobbyId,
+    gameKey: lobby.gameKey,
+    slotIndex,
+    team: slotIndex < 2 ? 'A' : 'B',
+    fromPetId,
+    fromName,
+  };
+  for (const sock of availableTargets) {
+    sendJson(sock, payload);
+  }
+  return { ok: true, inviteId };
+}
+
+function cleanupLobbiesForSocket(ws) {
+  for (const [lobbyId, lobby] of lobbies2v2.entries()) {
+    const idx = lobby.slots.findIndex((s) => s && s.ws === ws);
+    if (idx === -1) continue;
+    if (ws === lobby.hostSocket) {
+      closeLobby2v2(lobbyId, 'host_left', ws);
+    } else {
+      const leftName = lobby.slots[idx]?.petName || 'Un jugador';
+      lobby.slots[idx] = null;
+      broadcastLobby2v2(lobby, `${leftName} salió de la sala`);
+    }
+  }
+}
+
 function endDuelAndNotify(duelId, exceptWs = null) {
   const duel = activeDuels.get(duelId);
   if (!duel) return;
@@ -162,6 +333,7 @@ function endDuelAndNotify(duelId, exceptWs = null) {
 }
 
 function cleanupDuelsForSocket(ws) {
+  cleanupLobbiesForSocket(ws);
   for (const [inviteId, inv] of pendingInvites.entries()) {
     if (inv.fromSocket === ws) {
       clearPendingInvite(inviteId, 'cancelled');
@@ -245,6 +417,16 @@ function removeSocketFromRoom(ws) {
       if (inv.targetPetId === id) {
         clearPendingInvite(inviteId, 'expired');
       }
+    }
+    for (const lobby of lobbies2v2.values()) {
+      let changed = false;
+      for (const [linvId, linv] of lobby.pendingInvites.entries()) {
+        if (linv.targetPetId === id) {
+          clearLobbyInvite(lobby, linvId, false);
+          changed = true;
+        }
+      }
+      if (changed) broadcastLobby2v2(lobby);
     }
     room.delete(id);
     broadcastRoom(roomNumber, { t: 'peer_leave', id });
@@ -482,7 +664,7 @@ wss.on('connection', (ws) => {
     // RETOS Y DUELOS EN VIVO EN EL PARQUE (1v1 + ESPECTADOR Y 2v2, 0 FIREBASE)
     // =========================================================================
     if (msg.t === 'duel_invite') {
-      if (isSocketInActiveDuel(ws)) return;
+      if (isSocketBusy(ws)) return;
       const targetPetId = sanitizeText(String(msg.targetPetId || ''), 48);
       const gameKey = sanitizeText(String(msg.gameKey || ''), 40);
       if (!targetPetId || !gameKey || targetPetId === peer.id) return;
@@ -583,27 +765,34 @@ wss.on('connection', (ws) => {
       const spectatorSockets = new Set();
 
       if (is2v2) {
-        // Equipo A (hostPet): slot 0 = retador, slot 1 = pareja del retador (si está conectada)
+        // 2v2 estricto: requiere 4 jugadores reales (sin bots).
+        // Equipo A (hostPet): slot 0 = retador, slot 1 = pareja del retador
         playerSockets.set(inv.fromSocket, 0);
         let teamSizeA = 1;
         if (hostPeer) {
           for (const sock of hostPeer.sockets.values()) {
-            if (sock !== inv.fromSocket && sock.readyState === ws.OPEN && teamSizeA < 2) {
+            if (sock !== inv.fromSocket && sock.readyState === ws.OPEN && !isSocketBusy(sock) && teamSizeA < 2) {
               playerSockets.set(sock, 1);
               teamSizeA++;
             }
           }
         }
-        // Equipo B (guestPet): slot 2 = quien aceptó, slot 3 = su pareja (si está conectada)
+        // Equipo B (guestPet): slot 2 = quien aceptó, slot 3 = su pareja
         playerSockets.set(ws, 2);
         let teamSizeB = 1;
         if (guestPeer) {
           for (const sock of guestPeer.sockets.values()) {
-            if (sock !== ws && sock.readyState === ws.OPEN && teamSizeB < 2) {
+            if (sock !== ws && sock.readyState === ws.OPEN && !isSocketBusy(sock) && teamSizeB < 2) {
               playerSockets.set(sock, 3);
               teamSizeB++;
             }
           }
+        }
+
+        if (teamSizeA < 2 || teamSizeB < 2) {
+          sendJson(inv.fromSocket, { t: 'lobby2v2_error', code: 'need_4_players' });
+          sendJson(ws, { t: 'lobby2v2_error', code: 'need_4_players' });
+          return;
         }
 
         activeDuels.set(duelId, {
@@ -629,6 +818,7 @@ wss.on('connection', (ws) => {
             slot,
             teamSizeA,
             teamSizeB,
+            myTeamName: isTeamA ? inv.fromName : peer.name,
             opponentPetId: isTeamA ? peer.id : inv.fromPetId,
             opponentName: isTeamA ? peer.name : inv.fromName,
           });
@@ -754,6 +944,230 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    // =========================================================================
+    // SALA PREVIA 2 vs 2 (4 JUGADORES REALES SIN BOTS, INVITAR VECINOS DEL PARQUE)
+    // =========================================================================
+    if (msg.t === 'lobby2v2_create') {
+      if (isSocketBusy(ws)) return;
+      const gameKey = sanitizeText(String(msg.gameKey || ''), 40);
+      if (!gameKey.startsWith('p2p_2v2_')) return;
+
+      const available = countAvailableSocketsInRoom(room);
+      if (available < 4) {
+        sendJson(ws, { t: 'lobby2v2_error', code: 'not_enough_players', available });
+        return;
+      }
+
+      const lobbyId = `lob2v2_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
+      const slots = [null, null, null, null];
+      slots[0] = {
+        ws,
+        petId: peer.id,
+        petName: peer.name,
+        userId: meta.userId,
+        userName: meta.userName || peer.name,
+      };
+
+      // Si su pareja también está paseando en el parque, entra directo al slot 1 (Equipo A)
+      for (const [partnerUid, sock] of peer.sockets.entries()) {
+        if (sock !== ws && sock.readyState === ws.OPEN && !isSocketBusy(sock) && !slots[1]) {
+          slots[1] = {
+            ws: sock,
+            petId: peer.id,
+            petName: peer.name,
+            userId: partnerUid,
+            userName: peer.socketNames.get(partnerUid) || peer.name,
+          };
+        }
+      }
+
+      const lobby = {
+        lobbyId,
+        roomNumber: meta.roomNumber,
+        gameKey,
+        hostSocket: ws,
+        slots,
+        pendingInvites: new Map(),
+      };
+      lobbies2v2.set(lobbyId, lobby);
+
+      const targetPetId = sanitizeText(String(msg.targetPetId || ''), 48);
+      if (targetPetId && targetPetId !== peer.id) {
+        sendLobbySlotInvite(lobby, room, 2, targetPetId, peer.name, peer.id);
+      }
+
+      broadcastLobby2v2(lobby);
+      return;
+    }
+
+    if (msg.t === 'lobby2v2_invite') {
+      const lobbyId = sanitizeText(String(msg.lobbyId || ''), 64);
+      const targetPetId = sanitizeText(String(msg.targetPetId || ''), 48);
+      const slotIndex = Number(msg.slotIndex);
+      const lobby = lobbies2v2.get(lobbyId);
+      if (!lobby || lobby.roomNumber !== meta.roomNumber) return;
+      const mySlot = lobby.slots.findIndex((s) => s && s.ws === ws);
+      if (mySlot === -1) return;
+      if (!Number.isInteger(slotIndex) || slotIndex < 1 || slotIndex > 3) return;
+      if (lobby.slots[slotIndex] !== null) return;
+      // El anfitrión puede invitar a cualquier espacio vacío; otros jugadores a su propio equipo
+      const sameTeam = (mySlot < 2 && slotIndex < 2) || (mySlot >= 2 && slotIndex >= 2);
+      if (ws !== lobby.hostSocket && !sameTeam) return;
+
+      const res = sendLobbySlotInvite(lobby, room, slotIndex, targetPetId, peer.name, peer.id);
+      if (!res.ok) {
+        sendJson(ws, { t: 'lobby2v2_error', code: 'target_unavailable' });
+        return;
+      }
+      broadcastLobby2v2(lobby);
+      return;
+    }
+
+    if (msg.t === 'lobby2v2_cancel_invite') {
+      const lobbyId = sanitizeText(String(msg.lobbyId || ''), 64);
+      const inviteId = sanitizeText(String(msg.inviteId || ''), 64);
+      const lobby = lobbies2v2.get(lobbyId);
+      if (!lobby) return;
+      if (ws !== lobby.hostSocket && !lobby.slots.some((s) => s && s.ws === ws)) return;
+      clearLobbyInvite(lobby, inviteId, true);
+      broadcastLobby2v2(lobby);
+      return;
+    }
+
+    if (msg.t === 'lobby2v2_respond') {
+      const lobbyId = sanitizeText(String(msg.lobbyId || ''), 64);
+      const inviteId = sanitizeText(String(msg.inviteId || ''), 64);
+      const accept = Boolean(msg.accept);
+      const lobby = lobbies2v2.get(lobbyId);
+      if (!lobby) {
+        sendJson(ws, { t: 'lobby2v2_invite_cleared', lobbyId, inviteId });
+        return;
+      }
+      const inv = lobby.pendingInvites.get(inviteId);
+      if (!inv || inv.targetPetId !== peer.id) return;
+
+      clearLobbyInvite(lobby, inviteId, true);
+
+      if (!accept) {
+        broadcastLobby2v2(lobby, `${peer.name} rechazó la invitación`);
+        return;
+      }
+
+      if (isSocketBusy(ws)) {
+        sendJson(ws, { t: 'lobby2v2_error', code: 'already_busy' });
+        return;
+      }
+
+      // Buscar el espacio invitado o el otro espacio libre del mismo equipo
+      let chosenSlot = lobby.slots[inv.slotIndex] === null ? inv.slotIndex : -1;
+      if (chosenSlot === -1) {
+        const teamIndices = inv.slotIndex < 2 ? [0, 1] : [2, 3];
+        chosenSlot = teamIndices.find((i) => lobby.slots[i] === null) ?? -1;
+      }
+      if (chosenSlot === -1) {
+        sendJson(ws, { t: 'lobby2v2_error', code: 'slot_full' });
+        return;
+      }
+
+      lobby.slots[chosenSlot] = {
+        ws,
+        petId: peer.id,
+        petName: peer.name,
+        userId: meta.userId,
+        userName: meta.userName || peer.name,
+      };
+
+      // Si su pareja está paseando con él/ella y hay espacio libre en el mismo equipo, entra también
+      const mateSlot = chosenSlot < 2 ? (chosenSlot === 0 ? 1 : 0) : (chosenSlot === 2 ? 3 : 2);
+      if (lobby.slots[mateSlot] === null) {
+        for (const [partnerUid, sock] of peer.sockets.entries()) {
+          if (sock !== ws && sock.readyState === ws.OPEN && !isSocketBusy(sock)) {
+            lobby.slots[mateSlot] = {
+              ws: sock,
+              petId: peer.id,
+              petName: peer.name,
+              userId: partnerUid,
+              userName: peer.socketNames.get(partnerUid) || peer.name,
+            };
+            // Cancelar invitación pendiente en mateSlot si existía
+            for (const [oldId, oldInv] of lobby.pendingInvites.entries()) {
+              if (oldInv.slotIndex === mateSlot) {
+                clearLobbyInvite(lobby, oldId, true);
+              }
+            }
+            break;
+          }
+        }
+      }
+
+      broadcastLobby2v2(lobby, `${peer.name} se unió a la sala`);
+      return;
+    }
+
+    if (msg.t === 'lobby2v2_start') {
+      const lobbyId = sanitizeText(String(msg.lobbyId || ''), 64);
+      const lobby = lobbies2v2.get(lobbyId);
+      if (!lobby || ws !== lobby.hostSocket) return;
+
+      const allReady = lobby.slots.every((s) => s && s.ws.readyState === ws.OPEN);
+      if (!allReady) {
+        sendJson(ws, { t: 'lobby2v2_error', code: 'need_4_players' });
+        return;
+      }
+
+      const [s0, s1, s2, s3] = lobby.slots;
+      const duelId = `duel_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
+      const playerSockets = new Map([
+        [s0.ws, 0],
+        [s1.ws, 1],
+        [s2.ws, 2],
+        [s3.ws, 3],
+      ]);
+
+      const teamALabel = s0.petId === s1.petId ? s0.petName : `${s0.petName} + ${s1.petName}`;
+      const teamBLabel = s2.petId === s3.petId ? s2.petName : `${s2.petName} + ${s3.petName}`;
+
+      for (const inviteId of Array.from(lobby.pendingInvites.keys())) {
+        clearLobbyInvite(lobby, inviteId, true);
+      }
+      lobbies2v2.delete(lobbyId);
+
+      activeDuels.set(duelId, {
+        duelId,
+        mode: '2v2',
+        gameKey: lobby.gameKey,
+        hostPetId: s0.petId,
+        hostName: teamALabel,
+        guestPetId: s2.petId,
+        guestName: teamBLabel,
+        playerSockets,
+        spectatorSockets: new Set(),
+      });
+
+      for (const [sock, slot] of playerSockets.entries()) {
+        const isTeamA = slot < 2;
+        sendJson(sock, {
+          t: 'duel_start',
+          duelId,
+          mode: '2v2',
+          gameKey: lobby.gameKey,
+          isHost: slot === 0,
+          slot,
+          teamSizeA: 2,
+          teamSizeB: 2,
+          myTeamName: isTeamA ? teamALabel : teamBLabel,
+          opponentPetId: isTeamA ? s2.petId : s0.petId,
+          opponentName: isTeamA ? teamBLabel : teamALabel,
+        });
+      }
+      return;
+    }
+
+    if (msg.t === 'lobby2v2_leave') {
+      cleanupLobbiesForSocket(ws);
+      return;
+    }
+
     if (msg.t === 'duel_leave') {
       const duelId = sanitizeText(String(msg.duelId || ''), 64);
       const duel = activeDuels.get(duelId);
@@ -796,4 +1210,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, wss, rooms, pendingInvites, activeDuels, MAX_PETS_PER_ROOM };
+module.exports = { server, wss, rooms, pendingInvites, activeDuels, lobbies2v2, MAX_PETS_PER_ROOM };

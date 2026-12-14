@@ -281,6 +281,70 @@ class ParkFriendsDrawer extends ConsumerWidget {
                 style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
               ),
             ),
+          IconButton(
+            tooltip: s.removeFriend,
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.all(4),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            icon: const Icon(
+              Icons.person_remove_outlined,
+              size: 18,
+              color: Color(0xFFD32F2F),
+            ),
+            onPressed: () => _confirmRemoveFriend(context, ref, f, otherName, s),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmRemoveFriend(
+    BuildContext context,
+    WidgetRef ref,
+    ParkFriendship friendship,
+    String friendName,
+    AppStrings s,
+  ) {
+    ref.read(audioServiceProvider).playTap();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: GarabuTheme.paperWhite,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: Text(
+          s.removeFriend,
+          style: const TextStyle(
+            fontSize: 16.5,
+            fontWeight: FontWeight.bold,
+            color: GarabuTheme.deepEspresso,
+          ),
+        ),
+        content: Text(
+          s.tr(
+            '¿Quieres eliminar a $friendName de tu lista de amigos?',
+            'Do you want to remove $friendName from your friends list?',
+          ),
+          style: const TextStyle(fontSize: 13.5, color: GarabuTheme.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel, style: const TextStyle(color: GarabuTheme.textSecondary)),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              ref.read(audioServiceProvider).playTap();
+              onRemoveFriendship(friendship);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFD32F2F),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            child: Text(s.remove),
+          ),
         ],
       ),
     );

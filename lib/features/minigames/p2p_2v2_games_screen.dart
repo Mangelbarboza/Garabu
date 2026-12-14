@@ -392,23 +392,7 @@ class _P2P2v2TiraCuerdaScreenState extends ConsumerState<P2P2v2TiraCuerdaScreen>
   void _onTick() {
     if (!mounted || !_isHost || _finished || _disconnected) return;
     _frame++;
-    // Si algún equipo solo tiene 1 persona conectada, su compañero Bot ayuda con tirones suaves
-    final teamA = _session?.teamSizeA ?? 1;
-    final teamB = _session?.teamSizeB ?? 1;
-    if (_frame % 11 == 0) {
-      if (teamA < 2) _ropePos += 0.036;
-      if (teamB < 2) _ropePos -= 0.036;
-      if (_ropePos >= 1.0) {
-        _roundsA++;
-        _ropePos = 0.0;
-      } else if (_ropePos <= -1.0) {
-        _roundsB++;
-        _ropePos = 0.0;
-      }
-      if (_roundsA >= 2 || _roundsB >= 2) {
-        _finishMatch();
-      }
-    }
+    // Solo 4 jugadores reales (sin compañeros Bot)
     if (_frame % 2 == 0) {
       _broadcastState();
       setState(() {});
@@ -489,7 +473,7 @@ class _P2P2v2TiraCuerdaScreenState extends ConsumerState<P2P2v2TiraCuerdaScreen>
               Column(
                 children: [
                   _Park2v2TopBar(
-                    myTeamName: widget.pet.name,
+                    myTeamName: _session?.resolvedMyTeamName ?? widget.pet.name,
                     oppTeamName: oppName,
                     myScore: myRounds,
                     oppScore: oppRounds,
@@ -810,18 +794,6 @@ class _P2P2v2GuerraFrutasScreenState extends ConsumerState<P2P2v2GuerraFrutasScr
   void _onTick() {
     if (!mounted || !_isHost || _finished || _disconnected) return;
     _frame++;
-    final teamA = _session?.teamSizeA ?? 1;
-    final teamB = _session?.teamSizeB ?? 1;
-
-    // Compañeros bot suaves si falta alguien para completar 2v2
-    if (teamA < 2) {
-      _px[1] = (0.5 + sin(_frame * 0.05) * 0.32).clamp(0.14, 0.86);
-      if (_frame % 42 == 0) _spawnShot(1);
-    }
-    if (teamB < 2) {
-      _px[3] = (0.5 + cos(_frame * 0.055) * 0.32).clamp(0.14, 0.86);
-      if (_frame % 44 == 0) _spawnShot(3);
-    }
 
     for (final s in _shots) {
       s.y += s.vy;
@@ -946,7 +918,7 @@ class _P2P2v2GuerraFrutasScreenState extends ConsumerState<P2P2v2GuerraFrutasScr
               Column(
                 children: [
                   _Park2v2TopBar(
-                    myTeamName: widget.pet.name,
+                    myTeamName: _session?.resolvedMyTeamName ?? widget.pet.name,
                     oppTeamName: oppName,
                     myScore: myScore,
                     oppScore: oppScore,
@@ -1202,26 +1174,9 @@ class _P2P2v2HockeyDoblesScreenState extends ConsumerState<P2P2v2HockeyDoblesScr
     }
   }
 
-  void _stepPartnerAI(int slot, bool isBottom) {
-    final targetX = _puckX.clamp(0.18, 0.82);
-    final homeY = isBottom ? 0.84 : 0.16;
-    final activeHalf = isBottom ? _puckY > 0.50 : _puckY < 0.50;
-    final targetY = activeHalf
-        ? (_puckY + (isBottom ? 0.05 : -0.05)).clamp(isBottom ? 0.56 : 0.10, isBottom ? 0.90 : 0.44)
-        : homeY;
-    final dx = (targetX - _mx[slot]).clamp(-0.018, 0.018);
-    final dy = (targetY - _my[slot]).clamp(-0.018, 0.018);
-    _mvx[slot] = dx;
-    _mvy[slot] = dy;
-    _mx[slot] += dx;
-    _my[slot] += dy;
-  }
-
   void _onTick() {
     if (!mounted || !_isHost || _finished || _disconnected) return;
     _frame++;
-    if ((_session?.teamSizeA ?? 1) < 2) _stepPartnerAI(1, true);
-    if ((_session?.teamSizeB ?? 1) < 2) _stepPartnerAI(3, false);
 
     _puckX += _puckVx;
     _puckY += _puckVy;
@@ -1374,7 +1329,7 @@ class _P2P2v2HockeyDoblesScreenState extends ConsumerState<P2P2v2HockeyDoblesScr
               Column(
                 children: [
                   _Park2v2TopBar(
-                    myTeamName: widget.pet.name,
+                    myTeamName: _session?.resolvedMyTeamName ?? widget.pet.name,
                     oppTeamName: oppName,
                     myScore: myScore,
                     oppScore: oppScore,

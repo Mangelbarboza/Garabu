@@ -273,6 +273,59 @@ class ParkSocketService {
     send({'t': 'duel_leave', 'duelId': duelId});
   }
 
+  void sendLobby2v2Create({required String gameKey, String? targetPetId}) {
+    send({
+      't': 'lobby2v2_create',
+      'gameKey': gameKey,
+      if (targetPetId != null && targetPetId.isNotEmpty) 'targetPetId': targetPetId,
+    });
+  }
+
+  void sendLobby2v2Invite({
+    required String lobbyId,
+    required String targetPetId,
+    required int slotIndex,
+  }) {
+    send({
+      't': 'lobby2v2_invite',
+      'lobbyId': lobbyId,
+      'targetPetId': targetPetId,
+      'slotIndex': slotIndex,
+    });
+  }
+
+  void sendLobby2v2CancelInvite({
+    required String lobbyId,
+    required String inviteId,
+  }) {
+    send({
+      't': 'lobby2v2_cancel_invite',
+      'lobbyId': lobbyId,
+      'inviteId': inviteId,
+    });
+  }
+
+  void sendLobby2v2Respond({
+    required String lobbyId,
+    required String inviteId,
+    required bool accept,
+  }) {
+    send({
+      't': 'lobby2v2_respond',
+      'lobbyId': lobbyId,
+      'inviteId': inviteId,
+      'accept': accept,
+    });
+  }
+
+  void sendLobby2v2Start(String lobbyId) {
+    send({'t': 'lobby2v2_start', 'lobbyId': lobbyId});
+  }
+
+  void sendLobby2v2Leave() {
+    send({'t': 'lobby2v2_leave'});
+  }
+
   void sendFriendsStatus(List<String> petIds) {
     if (petIds.isEmpty) return;
     send({'t': 'friends_status', 'petIds': petIds});

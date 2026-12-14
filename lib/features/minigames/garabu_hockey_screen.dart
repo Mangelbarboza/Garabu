@@ -374,9 +374,10 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           setState(() {
-            _isBotPractice = true;
-            _matchFinished = false;
-            _rewardClaimedForMatch = false;
+            _isBotPractice = false;
+            _p2pState = P2PConnectionState.error;
+            _p2pError =
+                'No tienes con quién jugar todavía. Enlaza una pareja o entra al Parquecito.';
           });
         }
       });
@@ -996,14 +997,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                                                       const SizedBox(width: 8),
                                                     ],
                                                     ElevatedButton(
-                                                      onPressed: () {
-                                                        ref.read(audioServiceProvider).playTap();
-                                                        setState(() {
-                                                          _isBotPractice = true;
-                                                          _matchFinished = false;
-                                                          _state.resetMatch(_randomFruitKey());
-                                                        });
-                                                      },
+                                                      onPressed: () => Navigator.of(context).pop(),
                                                       style: ElevatedButton.styleFrom(
                                                         backgroundColor: GarabuTheme.primaryBrown,
                                                         foregroundColor: Colors.white,
@@ -1011,7 +1005,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                                                           borderRadius: BorderRadius.circular(14),
                                                         ),
                                                       ),
-                                                      child: const Text('Practicar vs Bot'),
+                                                      child: const Text('Volver'),
                                                     ),
                                                   ],
                                                 ],

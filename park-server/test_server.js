@@ -147,18 +147,68 @@ async function run() {
   wsAngel.send(JSON.stringify({ t: 'duel_leave', duelId: hostStart.duelId }));
   await specEndP;
 
-  // Test 2v2: Angel + Nicole vs Michi -> Nicole recibe duel_start con slot 1 (jugadora activa!)
-  const inc2v2P = waitForMessage(wsNeighbor, (m) => m.t === 'duel_incoming');
-  wsAngel.send(JSON.stringify({ t: 'duel_invite', targetPetId: 'pet_michi', gameKey: 'p2p_2v2_tira_cuerda' }));
-  const inc2v2 = await inc2v2P;
-  const nicole2v2P = waitForMessage(wsNicole, (m) => m.t === 'duel_start');
-  const angel2v2P = waitForMessage(wsAngel, (m) => m.t === 'duel_start');
-  wsNeighbor.send(JSON.stringify({ t: 'duel_response', inviteId: inc2v2.inviteId, accept: true }));
-  const [nicole2v2, angel2v2] = await Promise.all([nicole2v2P, angel2v2P]);
-  assert.strictEqual(nicole2v2.mode, '2v2');
-  assert.strictEqual(nicole2v2.slot, 1);
-  assert.strictEqual(angel2v2.slot, 0);
-  wsAngel.send(JSON.stringify({ t: 'duel_leave', duelId: angel2v2.duelId }));
+  // Test 2v2 sin bots: con solo 3 personas en la sala, crear sala 2v2 debe fallar
+  const notEnoughP = waitForMessage(wsAngel, (m) => m.t === 'lobby2v2_error');
+  wsAngel.send(JSON.stringify({ t: 'lobby2v2_create', gameKey: 'p2p_2v2_tira_cuerda', targetPetId: 'pet_michi' }));
+  const notEnough = await notEnoughP;
+  assert.strictEqual(notEnough.code, 'not_enough_players');
+
+  // Entra una 4ta persona (Luna, soltera) al parquecito -> ahora sí se puede armar sala 2v2 (4/4 reales)
+  const wsLuna = new WebSocket(`ws://127.0.0.1:${port}`);
+  await new Promise((r) => wsLuna.once('open', r));
+  const wLunaP = waitForMessage(wsLuna, (m) => m.t === 'welcome');
+  wsLuna.send(JSON.stringify({
+    t: 'join', id: 'pet_luna', userId: 'u_mateo', userName: 'Mateo',
+    isCouple: false, name: 'Luna', owners: 'Mateo', level: 3, streak: 5, x: 0.4, y: 0.7,
+  }));
+  await wLunaP;
+
+  // Angel abre sala 2v2 retando a Michi -> Angel (slot 0) y Nicole (slot 1) entran automático, Michi recibe invitación
+  const angelLobP = waitForMessage(wsAngel, (m) => m.t === 'lobby2v2_state');
+  const nicoleLobP = waitForMessage(wsNicole, (m) => m.t === 'lobby2v2_state');
+  const michiInvP = waitForMessage(wsNeighbor, (m) => m.t === 'lobby2v2_incoming');
+  wsAngel.send(JSON.stringify({ t: 'lobby2v2_create', gameKey: 'p2p_2v2_tira_cuerda', targetPetId: 'pet_michi' }));
+  const [angelLob, nicoleLob, michiInv] = await Promise.all([angelLobP, nicoleLobP, michiInvP]);
+  assert.strictEqual(angelLob.filledCount, 2);
+  assert.strictEqual(angelLob.canStart, false);
+  assert.strictEqual(nicoleLob.mySlot, 1);
+
+  // Michi acepta -> entra a slot 2 (3/4). Intentar iniciar con 3/4 debe fallar (sin bots!)
+  const lob3P = waitForMessage(wsAngel, (m) => m.t === 'lobby2v2_state' && m.filledCount === 3);
+  wsNeighbor.send(JSON.stringify({ t: 'lobby2v2_respond', lobbyId: michiInv.lobbyId, inviteId: michiInv.inviteId, accept: true }));
+  const lob3 = await lob3P;
+  assert.strictEqual(lob3.canStart, false);
+
+  const need4P = waitForMessage(wsAngel, (m) => m.t === 'lobby2v2_error');
+  wsAngel.send(JSON.stringify({ t: 'lobby2v2_start', lobbyId: angelLob.lobbyId }));
+  const need4 = await need4P;
+  assert.strictEqual(need4.code, 'need_4_players');
+
+  // Angel invita a Luna del mismo parquecito al slot 3 -> Luna acepta -> 4/4 listos!
+  const lunaInvP = waitForMessage(wsLuna, (m) => m.t === 'lobby2v2_incoming');
+  wsAngel.send(JSON.stringify({ t: 'lobby2v2_invite', lobbyId: angelLob.lobbyId, targetPetId: 'pet_luna', slotIndex: 3 }));
+  const lunaInv = await lunaInvP;
+
+  const lob4P = waitForMessage(wsAngel, (m) => m.t === 'lobby2v2_state' && m.filledCount === 4);
+  wsLuna.send(JSON.stringify({ t: 'lobby2v2_respond', lobbyId: lunaInv.lobbyId, inviteId: lunaInv.inviteId, accept: true }));
+  const lob4 = await lob4P;
+  assert.strictEqual(lob4.canStart, true);
+
+  // Iniciar partida 2v2 -> los 4 jugadores reales reciben duel_start con slots 0,1,2,3
+  const s0P = waitForMessage(wsAngel, (m) => m.t === 'duel_start');
+  const s1P = waitForMessage(wsNicole, (m) => m.t === 'duel_start');
+  const s2P = waitForMessage(wsNeighbor, (m) => m.t === 'duel_start');
+  const s3P = waitForMessage(wsLuna, (m) => m.t === 'duel_start');
+  wsAngel.send(JSON.stringify({ t: 'lobby2v2_start', lobbyId: angelLob.lobbyId }));
+  const [s0, s1, s2, s3] = await Promise.all([s0P, s1P, s2P, s3P]);
+  assert.strictEqual(s0.slot, 0);
+  assert.strictEqual(s1.slot, 1);
+  assert.strictEqual(s2.slot, 2);
+  assert.strictEqual(s3.slot, 3);
+  assert.strictEqual(s0.opponentName, 'Michi + Luna');
+  assert.strictEqual(s2.myTeamName, 'Michi + Luna');
+  wsAngel.send(JSON.stringify({ t: 'duel_leave', duelId: s0.duelId }));
+  wsLuna.close();
 
   // Angel sale -> Saguate SIGUE en el parque porque Nicole sigue adentro (onlineOwners baja a 1)
   const nicoleDownP = waitForMessage(wsNicole, (m) => m.t === 'peer_update' && m.id === 'pet_saguate');

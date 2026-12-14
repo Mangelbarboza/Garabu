@@ -127,6 +127,8 @@ class AppStrings {
   String get addFriend => tr('Agregar amigo', 'Add friend');
   String get friendRequestSent => tr('Solicitud enviada', 'Request sent');
   String get alreadyFriends => tr('Son amigos', 'Friends');
+  String get removeFriend => tr('Eliminar amigo', 'Remove friend');
+  String get remove => tr('Eliminar', 'Remove');
   String get joinParkRoom => tr('Unirse', 'Join');
   String get inParkNow => tr('En el parque', 'In the park');
   String get offlineLabel => tr('Desconectado', 'Offline');

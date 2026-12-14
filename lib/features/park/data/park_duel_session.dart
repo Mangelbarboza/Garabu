@@ -14,6 +14,7 @@ class ParkDuelSession {
   final int teamSizeB;
   final String myPetId;
   final String myPetName;
+  final String? myTeamLabel;
   final String opponentPetId;
   final String opponentName;
   final void Function(String duelId, Map<String, dynamic> payload) _sendRelay;
@@ -34,6 +35,7 @@ class ParkDuelSession {
     this.teamSizeB = 1,
     required this.myPetId,
     required this.myPetName,
+    this.myTeamLabel,
     required this.opponentPetId,
     required this.opponentName,
     required void Function(String duelId, Map<String, dynamic> payload) sendRelay,
@@ -45,6 +47,8 @@ class ParkDuelSession {
 
   bool get is2v2 => gameKey.startsWith('p2p_2v2_');
   bool get isTeamA => slot < 2;
+  String get resolvedMyTeamName =>
+      (myTeamLabel != null && myTeamLabel!.isNotEmpty) ? myTeamLabel! : myPetName;
 
   Stream<Map<String, dynamic>> get incomingMessages => _messageController.stream;
   Stream<void> get onEnded => _endedController.stream;

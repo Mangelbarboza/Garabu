@@ -35,6 +35,7 @@ import '../data/park_quick_phrases_provider.dart';
 import '../data/park_socket_service.dart';
 import '../domain/park_pet.dart';
 import 'widgets/beauty_contest_sheet.dart';
+import 'widgets/park_2v2_lobby_overlay.dart';
 import 'widgets/park_friends_drawer.dart';
 
 class ParkScreen extends ConsumerStatefulWidget {
@@ -82,11 +83,16 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
 
   // Retos en vivo del Parquecito (solo juegos P2P, 0 Firebase en partida)
   final Map<String, _IncomingParkInvite> _incomingInvites = {};
+  final Map<String, IncomingLobby2v2Invite> _incomingLobbyInvites = {};
+  Park2v2LobbyState? _activeLobby2v2;
   String? _outgoingInviteId;
   String? _outgoingTargetPetId;
   String? _outgoingTargetName;
   String? _outgoingGameKey;
   ParkDuelSession? _activeDuelSession;
+
+  int get _totalPeopleInRoom =>
+      _pets.values.fold<int>(0, (sum, p) => sum + max(1, p.onlineOwners));
 
   static const List<String> _parkDuel2v2Keys = [
     'p2p_2v2_hockey',
@@ -507,6 +513,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
         final slot = (msg['slot'] as num?)?.toInt() ?? (isHost ? 0 : 1);
         final teamSizeA = (msg['teamSizeA'] as num?)?.toInt() ?? 1;
         final teamSizeB = (msg['teamSizeB'] as num?)?.toInt() ?? 1;
+        final myTeamName = msg['myTeamName'] as String?;
         final opponentPetId = msg['opponentPetId'] as String?;
         final opponentName = (msg['opponentName'] as String?) ?? 'Rival';
         if (duelId != null && gameKey != null && opponentPetId != null) {
@@ -517,9 +524,84 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
             slot: slot,
             teamSizeA: teamSizeA,
             teamSizeB: teamSizeB,
+            myTeamLabel: myTeamName,
             opponentPetId: opponentPetId,
             opponentName: opponentName,
           );
+        }
+        break;
+
+      case 'lobby2v2_state':
+        final nextLobby = Park2v2LobbyState.fromServerMap(msg);
+        final notice = msg['notice'] as String?;
+        setState(() {
+          _activeLobby2v2 = nextLobby;
+          _incomingLobbyInvites.removeWhere((_, v) => v.lobbyId == nextLobby.lobbyId);
+        });
+        if (notice != null && notice.isNotEmpty) {
+          _showCoopNotice(notice);
+        }
+        break;
+
+      case 'lobby2v2_closed':
+        final closedId = msg['lobbyId'] as String?;
+        final reason = msg['reason'] as String?;
+        setState(() {
+          if (closedId == null || _activeLobby2v2?.lobbyId == closedId) {
+            _activeLobby2v2 = null;
+          }
+          if (closedId != null) {
+            _incomingLobbyInvites.removeWhere((_, v) => v.lobbyId == closedId);
+          }
+        });
+        if (reason == 'host_left') {
+          _showCoopNotice('El anfitrión cerró la sala 2 vs 2');
+        }
+        break;
+
+      case 'lobby2v2_incoming':
+        final inviteId = msg['inviteId'] as String?;
+        final lobbyId = msg['lobbyId'] as String?;
+        final gameKey = msg['gameKey'] as String?;
+        final slotIndex = (msg['slotIndex'] as num?)?.toInt() ?? 2;
+        final team = (msg['team'] as String?) ?? (slotIndex < 2 ? 'A' : 'B');
+        final fromPetId = (msg['fromPetId'] as String?) ?? '';
+        final fromName = (msg['fromName'] as String?) ?? 'Vecino';
+        if (inviteId != null && lobbyId != null && gameKey != null) {
+          setState(() {
+            _incomingLobbyInvites[inviteId] = IncomingLobby2v2Invite(
+              inviteId: inviteId,
+              lobbyId: lobbyId,
+              gameKey: gameKey,
+              slotIndex: slotIndex,
+              team: team,
+              fromPetId: fromPetId,
+              fromName: fromName,
+            );
+          });
+          ref.read(audioServiceProvider).playTap();
+          ref.read(audioServiceProvider).hapticMedium();
+        }
+        break;
+
+      case 'lobby2v2_invite_cleared':
+        final inviteId = msg['inviteId'] as String?;
+        if (inviteId != null) {
+          setState(() => _incomingLobbyInvites.remove(inviteId));
+        }
+        break;
+
+      case 'lobby2v2_error':
+        final code = msg['code'] as String?;
+        if (code == 'not_enough_players') {
+          final avail = (msg['available'] as num?)?.toInt() ?? _totalPeopleInRoom;
+          _showNotEnoughFor2v2Dialog(available: avail);
+        } else if (code == 'need_4_players') {
+          _showCoopNotice('Se necesitan 4 jugadores reales para jugar 2 vs 2 (sin bots)');
+        } else if (code == 'slot_full') {
+          _showCoopNotice('Ese espacio de la sala ya se llenó');
+        } else if (code == 'target_unavailable') {
+          _showCoopNotice('Esa persona no está disponible ahora');
         }
         break;
 
@@ -626,6 +708,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     required int slot,
     required int teamSizeA,
     required int teamSizeB,
+    String? myTeamLabel,
     required String opponentPetId,
     required String opponentName,
   }) {
@@ -633,6 +716,8 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     if (screen == null) return;
 
     setState(() {
+      _activeLobby2v2 = null;
+      _incomingLobbyInvites.clear();
       _outgoingInviteId = null;
       _outgoingTargetPetId = null;
       _outgoingTargetName = null;
@@ -649,6 +734,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
       teamSizeB: teamSizeB,
       myPetId: widget.pet.id,
       myPetName: widget.pet.name,
+      myTeamLabel: myTeamLabel,
       opponentPetId: opponentPetId,
       opponentName: opponentName,
       sendRelay: (id, payload) => _socket?.sendDuelMessage(id, payload),
@@ -987,10 +1073,105 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
             final isOutgoing = rel?.isOutgoingFor(widget.pet.id) == true;
             final isIncoming = rel?.isIncomingFor(widget.pet.id) == true;
 
+            if (isFriend && rel != null) {
+              return Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: null,
+                      icon: const Icon(Icons.check_rounded, size: 18),
+                      label: Text(
+                        s.alreadyFriends,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: GarabuTheme.deepEspresso,
+                        side: const BorderSide(color: GarabuTheme.warmSand, width: 1.4),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      ref.read(audioServiceProvider).playTap();
+                      showDialog(
+                        context: context,
+                        builder: (dCtx) => AlertDialog(
+                          backgroundColor: GarabuTheme.paperWhite,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+                          title: Text(
+                            s.removeFriend,
+                            style: const TextStyle(
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.bold,
+                              color: GarabuTheme.deepEspresso,
+                            ),
+                          ),
+                          content: Text(
+                            s.tr(
+                              '¿Quieres eliminar a ${target.name} de tu lista de amigos?',
+                              'Do you want to remove ${target.name} from your friends list?',
+                            ),
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              color: GarabuTheme.textSecondary,
+                            ),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.of(dCtx).pop(),
+                              child: Text(s.cancel,
+                                  style: const TextStyle(color: GarabuTheme.textSecondary)),
+                            ),
+                            ElevatedButton(
+                              onPressed: () async {
+                                Navigator.of(dCtx).pop();
+                                await ref
+                                    .read(parkFriendsRepositoryProvider)
+                                    .removeFriendship(rel.pairKey);
+                                setLocal(() {});
+                                _loadFriendsList();
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFD32F2F),
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12)),
+                              ),
+                              child: Text(s.remove),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.person_remove_outlined,
+                        size: 18, color: Color(0xFFD32F2F)),
+                    label: Text(
+                      s.remove,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                        color: Color(0xFFD32F2F),
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFD32F2F),
+                      side: const BorderSide(color: Color(0xFFEF9A9A), width: 1.4),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                  ),
+                ],
+              );
+            }
+
             return SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
-                onPressed: (isFriend || isOutgoing)
+                onPressed: isOutgoing
                     ? null
                     : () async {
                         ref.read(audioServiceProvider).playTap();
@@ -1006,19 +1187,11 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                         _loadFriendsList();
                       },
                 icon: Icon(
-                  isFriend
-                      ? Icons.check_rounded
-                      : (isOutgoing
-                          ? Icons.schedule_rounded
-                          : Icons.person_add_alt_1_rounded),
+                  isOutgoing ? Icons.schedule_rounded : Icons.person_add_alt_1_rounded,
                   size: 18,
                 ),
                 label: Text(
-                  isFriend
-                      ? s.alreadyFriends
-                      : (isOutgoing
-                          ? s.friendRequestSent
-                          : (isIncoming ? s.accept : s.addFriend)),
+                  isOutgoing ? s.friendRequestSent : (isIncoming ? s.accept : s.addFriend),
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                 ),
                 style: OutlinedButton.styleFrom(
@@ -1035,9 +1208,61 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     );
   }
 
+  void _showNotEnoughFor2v2Dialog({required int available}) {
+    final s = ref.read(appStringsProvider);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: GarabuTheme.paperWhite,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Row(
+          children: [
+            const Icon(Icons.groups_outlined, color: Color(0xFFE65100)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                s.tr('No hay suficientes jugadores', 'Not enough players'),
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: GarabuTheme.deepEspresso,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          s.tr(
+            'Los juegos dobles (2 vs 2) requieren 4 jugadores reales (sin bots). Ahora hay $available/4 personas en este parquecito.\n\nCuando entren más personas o pasees con tu pareja, podrás abrir la sala e invitar a otros vecinos del parque para completar los 4 lugares.',
+            '2 vs 2 games require 4 real players (no bots). There are currently $available/4 people in this park.\n\nOnce more people join, you can open the 2 vs 2 room and invite neighbors from the park to fill all 4 slots.',
+          ),
+          style: const TextStyle(
+            fontSize: 13,
+            color: GarabuTheme.textSecondary,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: GarabuTheme.primaryBrown,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+            child: Text(s.tr('Entendido', 'Got it')),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showDuelGamePickerSheet(ParkPet target) {
     final s = ref.read(appStringsProvider);
     ref.read(audioServiceProvider).hapticSelection();
+    final myOnline = _pets[widget.pet.id]?.onlineOwners ?? 1;
+    final totalPeople = _totalPeopleInRoom;
 
     Widget buildGameCard(BuildContext ctx, String gameKey, {bool highlight2v2 = false}) {
       return Material(
@@ -1048,10 +1273,30 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
           onTap: () {
             ref.read(audioServiceProvider).playTap();
             Navigator.of(ctx).pop();
-            _socket?.sendDuelInvite(
-              targetPetId: target.id,
-              gameKey: gameKey,
-            );
+            if (highlight2v2) {
+              if (totalPeople < 4) {
+                _showNotEnoughFor2v2Dialog(available: totalPeople);
+                return;
+              }
+              if (myOnline >= 2 && target.onlineOwners >= 2) {
+                // Ambas parejas están completas (4/4): reto directo
+                _socket?.sendDuelInvite(
+                  targetPetId: target.id,
+                  gameKey: gameKey,
+                );
+              } else {
+                // Alguno anda solo o sin pareja conectada: abrir Sala 2 vs 2 para invitar del parque
+                _socket?.sendLobby2v2Create(
+                  gameKey: gameKey,
+                  targetPetId: target.id,
+                );
+              }
+            } else {
+              _socket?.sendDuelInvite(
+                targetPetId: target.id,
+                gameKey: gameKey,
+              );
+            }
           },
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -1393,6 +1638,9 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     if (_outgoingInviteId != null) {
       _socket?.sendDuelCancel(_outgoingInviteId!);
     }
+    if (_activeLobby2v2 != null) {
+      _socket?.sendLobby2v2Leave();
+    }
     _activeDuelSession?.leave();
     ParkDuelBridge.clear();
     _socket?.dispose();
@@ -1419,7 +1667,15 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     final pendingFriendReqs =
         _friendships.where((f) => f.isIncomingFor(widget.pet.id)).length;
 
-    return Scaffold(
+    return PopScope(
+      canPop: _activeLobby2v2 == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _activeLobby2v2 != null) {
+          _socket?.sendLobby2v2Leave();
+          setState(() => _activeLobby2v2 = null);
+        }
+      },
+      child: Scaffold(
       key: _scaffoldKey,
       backgroundColor: GarabuTheme.background,
       resizeToAvoidBottomInset: true,
@@ -1801,6 +2057,119 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                                 ),
                               ),
 
+                            // Invitación entrante para completar una Sala 2 vs 2 en el parquecito
+                            if (_incomingLobbyInvites.isNotEmpty &&
+                                _activeLobby2v2 == null &&
+                                isParkInteractive)
+                              Positioned(
+                                top: (_coopBannerText != null ? 48 : 10) +
+                                    (_outgoingInviteId != null ? 44 : 0),
+                                left: 12,
+                                right: 12,
+                                child: Builder(
+                                  builder: (_) {
+                                    final inv = _incomingLobbyInvites.values.first;
+                                    return Container(
+                                      padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFFF8E1),
+                                        borderRadius: BorderRadius.circular(18),
+                                        border: Border.all(
+                                          color: const Color(0xFFE65100),
+                                          width: 1.7,
+                                        ),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(alpha: 0.14),
+                                            blurRadius: 10,
+                                          ),
+                                        ],
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          GameCustomIcon(gameId: inv.gameKey, size: 34),
+                                          const SizedBox(width: 9),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  '${inv.fromName} · ${p2pGameDisplayTitle(inv.gameKey)}',
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w900,
+                                                    color: GarabuTheme.deepEspresso,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  s.tr(
+                                                    'Te invita a completar el Equipo ${inv.team}',
+                                                    'Invites you to join Team ${inv.team}',
+                                                  ),
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: GarabuTheme.textSecondary,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          IconButton(
+                                            visualDensity: VisualDensity.compact,
+                                            icon: const Icon(Icons.close_rounded,
+                                                size: 19, color: GarabuTheme.textSecondary),
+                                            onPressed: () {
+                                              ref.read(audioServiceProvider).playTap();
+                                              setState(() =>
+                                                  _incomingLobbyInvites.remove(inv.inviteId));
+                                              _socket?.sendLobby2v2Respond(
+                                                lobbyId: inv.lobbyId,
+                                                inviteId: inv.inviteId,
+                                                accept: false,
+                                              );
+                                            },
+                                          ),
+                                          ElevatedButton(
+                                            onPressed: () {
+                                              ref.read(audioServiceProvider).playTap();
+                                              setState(() =>
+                                                  _incomingLobbyInvites.remove(inv.inviteId));
+                                              _socket?.sendLobby2v2Respond(
+                                                lobbyId: inv.lobbyId,
+                                                inviteId: inv.inviteId,
+                                                accept: true,
+                                              );
+                                            },
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: const Color(0xFF2E7D32),
+                                              foregroundColor: Colors.white,
+                                              elevation: 0,
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 10, vertical: 6),
+                                              minimumSize: const Size(0, 32),
+                                              shape: RoundedRectangleBorder(
+                                                  borderRadius: BorderRadius.circular(11)),
+                                            ),
+                                            child: Text(
+                                              s.joinParkRoom,
+                                              style: const TextStyle(
+                                                  fontSize: 11.5, fontWeight: FontWeight.bold),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+
                             if (!isParkInteractive) _buildWakeupOrOfflineOverlay(),
                           ],
                         ),
@@ -1813,9 +2182,45 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                 if (isParkInteractive) _buildClubPenguinChatBar(myBubbleColor),
               ],
             ),
+
+            // Overlay de Sala Previa 2 vs 2 (4 jugadores reales sin bots)
+            if (_activeLobby2v2 != null)
+              Park2v2LobbyOverlay(
+                lobby: _activeLobby2v2!,
+                roomPets: _pets.values.toList(),
+                onInviteNeighbor: (slotIndex, neighbor) {
+                  final lob = _activeLobby2v2;
+                  if (lob == null) return;
+                  _socket?.sendLobby2v2Invite(
+                    lobbyId: lob.lobbyId,
+                    targetPetId: neighbor.id,
+                    slotIndex: slotIndex,
+                  );
+                },
+                onCancelSlotInvite: (inviteId) {
+                  final lob = _activeLobby2v2;
+                  if (lob == null) return;
+                  _socket?.sendLobby2v2CancelInvite(
+                    lobbyId: lob.lobbyId,
+                    inviteId: inviteId,
+                  );
+                },
+                onStartMatch: () {
+                  final lob = _activeLobby2v2;
+                  if (lob == null || !lob.canStart) return;
+                  ref.read(audioServiceProvider).playTap();
+                  _socket?.sendLobby2v2Start(lob.lobbyId);
+                },
+                onLeaveLobby: () {
+                  ref.read(audioServiceProvider).playTap();
+                  _socket?.sendLobby2v2Leave();
+                  setState(() => _activeLobby2v2 = null);
+                },
+              ),
           ],
         ),
       ),
+    ),
     );
   }
 
