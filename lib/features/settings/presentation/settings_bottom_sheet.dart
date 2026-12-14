@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/l10n/app_strings.dart';
 import '../../../core/services/home_widget_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/theme/garabu_theme.dart';
@@ -44,6 +45,8 @@ class SettingsBottomSheet extends ConsumerWidget {
     final notifSettings = ref.watch(notificationSettingsProvider);
     final notifNotifier = ref.read(notificationSettingsProvider.notifier);
     final currentUser = ref.watch(currentUserProvider);
+    final s = ref.watch(appStringsProvider);
+    final currentLang = ref.watch(appLanguageProvider);
     final liveCouple = couple != null
         ? (ref.watch(currentCoupleProvider(couple!.id)).value ?? couple!)
         : null;
@@ -113,10 +116,10 @@ class SettingsBottomSheet extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(width: 12),
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Ajustes',
-                    style: TextStyle(
+                    s.settings,
+                    style: const TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.bold,
                       color: GarabuTheme.deepEspresso,
@@ -130,6 +133,84 @@ class SettingsBottomSheet extends ConsumerWidget {
                 ),
               ],
             ),
+            const SizedBox(height: 18),
+
+            // ==========================================
+            // SECCIÓN 0: IDIOMA (CAMBIO INSTANTÁNEO)
+            // ==========================================
+            _buildSectionHeader(
+              icon: Icons.language_rounded,
+              title: s.language,
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: GarabuTheme.paperWhite,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: GarabuTheme.warmSand),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () => ref
+                          .read(appLanguageProvider.notifier)
+                          .setLanguage(AppLanguage.es),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        decoration: BoxDecoration(
+                          color: currentLang == AppLanguage.es
+                              ? GarabuTheme.primaryBrown
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(13),
+                        ),
+                        child: Text(
+                          'Español',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.bold,
+                            color: currentLang == AppLanguage.es
+                                ? Colors.white
+                                : GarabuTheme.deepEspresso,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () => ref
+                          .read(appLanguageProvider.notifier)
+                          .setLanguage(AppLanguage.en),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        decoration: BoxDecoration(
+                          color: currentLang == AppLanguage.en
+                              ? GarabuTheme.primaryBrown
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(13),
+                        ),
+                        child: Text(
+                          'English',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.bold,
+                            color: currentLang == AppLanguage.en
+                                ? Colors.white
+                                : GarabuTheme.deepEspresso,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: 20),
 
             // ==========================================
@@ -137,7 +218,7 @@ class SettingsBottomSheet extends ConsumerWidget {
             // ==========================================
             _buildSectionHeader(
               icon: Icons.volume_up_rounded,
-              title: 'Volumen y Sonido',
+              title: s.volumeAndSound,
             ),
             const SizedBox(height: 8),
 
@@ -158,7 +239,7 @@ class SettingsBottomSheet extends ConsumerWidget {
               child: Column(
                 children: [
                   _buildVolumeRow(
-                    label: 'Música de fondo',
+                    label: s.backgroundMusic,
                     icon: audioSettings.isMusicMuted || audioSettings.effectiveMusicVolume == 0
                         ? Icons.music_off_rounded
                         : Icons.music_note_rounded,
@@ -172,7 +253,7 @@ class SettingsBottomSheet extends ConsumerWidget {
                     child: Divider(color: GarabuTheme.warmSand, height: 1),
                   ),
                   _buildVolumeRow(
-                    label: 'Efectos de sonido',
+                    label: s.soundEffects,
                     icon: audioSettings.isSoundMuted || audioSettings.effectiveSoundVolume == 0
                         ? Icons.volume_off_rounded
                         : Icons.volume_up_rounded,
@@ -188,7 +269,7 @@ class SettingsBottomSheet extends ConsumerWidget {
                   // Control de Vibración Sutil
                   _buildNotificationToggleRow(
                     icon: Icons.vibration_rounded,
-                    label: 'Vibración sutil',
+                    label: s.subtleVibration,
                     value: audioSettings.hapticsEnabled,
                     onChanged: audioNotifier.setHapticsEnabled,
                   ),
@@ -202,7 +283,7 @@ class SettingsBottomSheet extends ConsumerWidget {
             // ==========================================
             _buildSectionHeader(
               icon: Icons.notifications_active_outlined,
-              title: 'Notificaciones',
+              title: s.notifications,
             ),
             const SizedBox(height: 8),
 
@@ -217,7 +298,7 @@ class SettingsBottomSheet extends ConsumerWidget {
                 children: [
                   _buildNotificationToggleRow(
                     icon: Icons.restaurant_rounded,
-                    label: 'Hambre',
+                    label: s.hunger,
                     value: notifSettings.hungerEnabled,
                     onChanged: (v) {
                       notifNotifier.setHunger(v);
@@ -227,7 +308,7 @@ class SettingsBottomSheet extends ConsumerWidget {
                   const Divider(color: GarabuTheme.warmSand, height: 1),
                   _buildNotificationToggleRow(
                     icon: Icons.water_drop_rounded,
-                    label: 'Sed',
+                    label: s.thirst,
                     value: notifSettings.thirstEnabled,
                     onChanged: (v) {
                       notifNotifier.setThirst(v);
@@ -237,7 +318,7 @@ class SettingsBottomSheet extends ConsumerWidget {
                   const Divider(color: GarabuTheme.warmSand, height: 1),
                   _buildNotificationToggleRow(
                     icon: Icons.bedtime_rounded,
-                    label: 'Sueño',
+                    label: s.sleep,
                     value: notifSettings.sleepEnabled,
                     onChanged: (v) {
                       notifNotifier.setSleep(v);
@@ -247,7 +328,7 @@ class SettingsBottomSheet extends ConsumerWidget {
                   const Divider(color: GarabuTheme.warmSand, height: 1),
                   _buildNotificationToggleRow(
                     icon: Icons.favorite_outline_rounded,
-                    label: 'Aburrimiento / Cariño',
+                    label: s.boredomAffection,
                     value: notifSettings.boredomEnabled,
                     onChanged: (v) {
                       notifNotifier.setBoredom(v);
@@ -257,21 +338,21 @@ class SettingsBottomSheet extends ConsumerWidget {
                   const Divider(color: GarabuTheme.warmSand, height: 1),
                   _buildNotificationToggleRow(
                     icon: Icons.mail_outline_rounded,
-                    label: 'Cartas del buzón',
+                    label: s.mailboxLetters,
                     value: notifSettings.lettersEnabled,
                     onChanged: notifNotifier.setLetters,
                   ),
                   const Divider(color: GarabuTheme.warmSand, height: 1),
                   _buildNotificationToggleRow(
                     icon: Icons.sports_esports_outlined,
-                    label: 'Juegos en pareja',
+                    label: s.coupleGames,
                     value: notifSettings.coupleGamesEnabled,
                     onChanged: notifNotifier.setCoupleGames,
                   ),
                   const Divider(color: GarabuTheme.warmSand, height: 1),
                   _buildNotificationToggleRow(
                     icon: Icons.people_outline_rounded,
-                    label: 'Actividad de tu pareja',
+                    label: s.partnerActivity,
                     value: notifSettings.partnerActivityEnabled,
                     onChanged: notifNotifier.setPartnerActivity,
                   ),
@@ -285,7 +366,7 @@ class SettingsBottomSheet extends ConsumerWidget {
             // ==========================================
             _buildSectionHeader(
               icon: Icons.park_outlined,
-              title: 'Parquecito Comunal',
+              title: s.communalPark,
             ),
             const SizedBox(height: 8),
 
@@ -302,10 +383,10 @@ class SettingsBottomSheet extends ConsumerWidget {
                 children: [
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          'Color de tu burbuja de chat',
-                          style: TextStyle(
+                          s.chatBubbleColor,
+                          style: const TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w700,
                             color: GarabuTheme.deepEspresso,
@@ -323,9 +404,9 @@ class SettingsBottomSheet extends ConsumerWidget {
                             width: 1.8,
                           ),
                         ),
-                        child: const Text(
-                          '¡Hola!',
-                          style: TextStyle(
+                        child: Text(
+                          s.tr('¡Hola!', 'Hi!'),
+                          style: const TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.bold,
                             color: GarabuTheme.deepEspresso,
@@ -378,7 +459,7 @@ class SettingsBottomSheet extends ConsumerWidget {
               const SizedBox(height: 20),
               _buildSectionHeader(
                 icon: Icons.widgets_outlined,
-                title: 'Widget de inicio',
+                title: s.homeWidget,
               ),
               const SizedBox(height: 8),
               SizedBox(
@@ -394,16 +475,22 @@ class SettingsBottomSheet extends ConsumerWidget {
                       SnackBar(
                         content: Text(
                           pinned
-                              ? '¡Listo! Confirma en la ventana para agregar el widget de Garabu.'
-                              : 'Puedes agregar el widget manteniendo presionada tu pantalla de inicio → Widgets → Garabu.',
+                              ? s.tr(
+                                  '¡Listo! Confirma en la ventana para agregar el widget de Garabu.',
+                                  'Done! Confirm the prompt to pin the Garabu widget.',
+                                )
+                              : s.tr(
+                                  'Puedes agregar el widget manteniendo presionada tu pantalla de inicio → Widgets → Garabu.',
+                                  'Long-press your home screen → Widgets → Garabu to add it.',
+                                ),
                         ),
                       ),
                     );
                   },
                   icon: const Icon(Icons.add_to_home_screen_rounded, size: 19),
-                  label: const Text(
-                    'Agregar widget a la pantalla',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                  label: Text(
+                    s.addHomeWidget,
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                   ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: GarabuTheme.deepEspresso,
@@ -424,8 +511,10 @@ class SettingsBottomSheet extends ConsumerWidget {
               _buildSectionHeader(
                 icon: Icons.favorite_border_rounded,
                 title: isGuest
-                    ? 'Visita Temporal'
-                    : (liveCouple.isSoloMode ? 'Vínculo y Visitas' : 'Gestión de Pareja y Custodia'),
+                    ? s.tr('Visita Temporal', 'Temporary Visit')
+                    : (liveCouple.isSoloMode
+                        ? s.tr('Vínculo y Visitas', 'Partner & Visits')
+                        : s.tr('Gestión de Pareja y Custodia', 'Partner & Custody')),
               ),
               const SizedBox(height: 8),
               if (isGuest)
@@ -444,7 +533,7 @@ class SettingsBottomSheet extends ConsumerWidget {
             // ==========================================
             _buildSectionHeader(
               icon: Icons.shield_outlined,
-              title: 'Cuenta y Seguridad',
+              title: s.accountAndSecurity,
             ),
             const SizedBox(height: 8),
 
@@ -462,16 +551,16 @@ class SettingsBottomSheet extends ConsumerWidget {
                       MaterialPageRoute<void>(builder: (_) => const PrivacyScreen()),
                     ),
                     icon: const Icon(Icons.privacy_tip_outlined),
-                    label: const Text('Privacidad y eliminación de datos'),
+                    label: Text(s.privacyLink),
                   ),
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
                       onPressed: () => _showSignOutConfirmDialog(context, ref),
                       icon: const Icon(Icons.logout_rounded, size: 19),
-                      label: const Text(
-                        'Cerrar Sesión',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                      label: Text(
+                        s.signOut,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                       ),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: GarabuTheme.primaryBrown,
@@ -488,9 +577,9 @@ class SettingsBottomSheet extends ConsumerWidget {
                       child: ElevatedButton.icon(
                         onPressed: () => _showDeleteAccountConfirmDialog(context, ref),
                         icon: const Icon(Icons.delete_forever_rounded, size: 19),
-                        label: const Text(
-                          'Eliminar Cuenta',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                        label: Text(
+                          s.deleteAccount,
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                         ),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFFD32F2F),

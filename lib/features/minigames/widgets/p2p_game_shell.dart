@@ -255,6 +255,12 @@ String p2pGameDisplayTitle(String gameKey) {
       return 'Duelo de Reflejos';
     case 'p2p_futbol_chapas':
       return 'Fútbol Chapas';
+    case 'p2p_2v2_hockey':
+      return 'Hockey Dobles 2v2';
+    case 'p2p_2v2_guerra_frutas':
+      return 'Guerra Frutal 2v2';
+    case 'p2p_2v2_tira_cuerda':
+      return 'Tira y Afloja 2v2';
     default:
       return 'Juego P2P';
   }
@@ -356,6 +362,7 @@ class P2PRoomController {
   }) : _parkDuel = ParkDuelBridge.consumeForGame(gameKey);
 
   bool get isParkDuel => _parkDuel != null;
+  bool get isSpectator => _parkDuel?.isSpectator ?? false;
 
   String get myUid =>
       ref.read(currentUserProvider)?.id ??
@@ -453,6 +460,7 @@ class P2PRoomController {
   }
 
   void send(Map<String, dynamic> payload) {
+    if (isSpectator) return;
     if (isLiveP2P) {
       if (_parkDuel != null) {
         _parkDuel!.send(payload);
@@ -467,7 +475,7 @@ class P2PRoomController {
   }
 
   Future<void> claimMatchReward({required bool iWon, bool isDraw = false}) async {
-    if (_rewardClaimed) return;
+    if (_rewardClaimed || isSpectator) return;
     _rewardClaimed = true;
 
     final coins = iWon ? 30 : (isDraw ? 18 : 12);

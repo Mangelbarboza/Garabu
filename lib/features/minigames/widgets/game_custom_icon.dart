@@ -87,6 +87,12 @@ class GameCustomIcon extends StatelessWidget {
         return const Color(0xFFFF8F00);
       case 'p2p_futbol_chapas':
         return const Color(0xFF388E3C);
+      case 'p2p_2v2_hockey':
+        return const Color(0xFF00897B);
+      case 'p2p_2v2_guerra_frutas':
+        return const Color(0xFFE53935);
+      case 'p2p_2v2_tira_cuerda':
+        return const Color(0xFFF57C00);
       case 'trivia_pareja':
         return const Color(0xFFD81B60);
       case 'dibuja_adivina':
@@ -461,6 +467,40 @@ class _GameIconPainter extends CustomPainter {
         canvas.drawCircle(Offset(w * 0.70, h * 0.68), w * 0.12, softFill);
         canvas.drawCircle(Offset(w * 0.70, h * 0.68), w * 0.12, stroke);
         canvas.drawCircle(Offset(w * 0.50, h * 0.34), w * 0.11, fill);
+        break;
+
+      case 'p2p_2v2_hockey':
+        // 4 mazos (2 arriba, 2 abajo) + disco al centro
+        for (final pos in [
+          Offset(w * 0.30, h * 0.28),
+          Offset(w * 0.70, h * 0.28),
+          Offset(w * 0.30, h * 0.72),
+          Offset(w * 0.70, h * 0.72),
+        ]) {
+          canvas.drawCircle(pos, w * 0.11, softFill);
+          canvas.drawCircle(pos, w * 0.11, stroke);
+        }
+        canvas.drawCircle(Offset(w * 0.50, h * 0.50), w * 0.09, fill);
+        break;
+
+      case 'p2p_2v2_guerra_frutas':
+        // Dos proyectiles cruzando la arena
+        canvas.drawLine(Offset(w * 0.18, h * 0.50), Offset(w * 0.82, h * 0.50), stroke);
+        canvas.drawCircle(Offset(w * 0.34, h * 0.32), w * 0.13, fill);
+        canvas.drawCircle(Offset(w * 0.66, h * 0.68), w * 0.13, softFill);
+        canvas.drawCircle(Offset(w * 0.66, h * 0.68), w * 0.13, stroke);
+        break;
+
+      case 'p2p_2v2_tira_cuerda':
+        // Cuerda horizontal con banderín al centro
+        canvas.drawLine(Offset(w * 0.16, h * 0.54), Offset(w * 0.84, h * 0.54), stroke..strokeWidth = 3.2);
+        final flag = Path()
+          ..moveTo(w * 0.50, h * 0.26)
+          ..lineTo(w * 0.66, h * 0.36)
+          ..lineTo(w * 0.50, h * 0.48)
+          ..close();
+        canvas.drawPath(flag, fill);
+        canvas.drawLine(Offset(w * 0.50, h * 0.24), Offset(w * 0.50, h * 0.62), stroke);
         break;
 
       case 'tic_tac_toe':

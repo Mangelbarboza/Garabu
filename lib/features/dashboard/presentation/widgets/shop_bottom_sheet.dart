@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/l10n/app_strings.dart';
 import '../../../../core/services/audio_service.dart';
 import '../../../../core/theme/garabu_theme.dart';
 import '../../../../core/widgets/garabu_image.dart';
@@ -234,12 +235,199 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
     );
   }
 
+  Future<void> _showCoinPacksModal(BuildContext context, AppStrings s) async {
+    ref.read(audioServiceProvider).playTap();
+    final packs = [
+      (
+        title: s.tr('Puñado de Monedas', 'Handful of Coins'),
+        coins: 500,
+        price: '\$0.99',
+        tag: null,
+        color: const Color(0xFFFFF8E1),
+      ),
+      (
+        title: s.tr('Bolsa Garabu', 'Garabu Pouch'),
+        coins: 1500,
+        price: '\$2.49',
+        tag: s.tr('Popular', 'Popular'),
+        color: const Color(0xFFFFECB3),
+      ),
+      (
+        title: s.tr('Cofre de Tesoro', 'Treasure Chest'),
+        coins: 4000,
+        price: '\$4.99',
+        tag: s.tr('Mejor valor', 'Best value'),
+        color: const Color(0xFFFFE082),
+      ),
+    ];
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFDF8EE),
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: GarabuTheme.primaryBrown, width: 1.8),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.monetization_on_rounded, color: Color(0xFFFFA000), size: 22),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      s.getCoins,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                        color: GarabuTheme.deepEspresso,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.close_rounded, color: GarabuTheme.textSecondary),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              for (final p in packs) ...[
+                Material(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(18),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: () {
+                      ref.read(audioServiceProvider).playTap();
+                      Navigator.of(ctx).pop();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(s.coinsComingSoon),
+                          duration: const Duration(seconds: 3),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: GarabuTheme.warmSand, width: 1.3),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: p.color,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: const Color(0xFFFFB300)),
+                            ),
+                            child: const Icon(
+                              Icons.monetization_on_rounded,
+                              color: Color(0xFFFF8F00),
+                              size: 22,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      '+${p.coins}',
+                                      style: const TextStyle(
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w900,
+                                        color: GarabuTheme.deepEspresso,
+                                      ),
+                                    ),
+                                    if (p.tag != null) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFFF3E0),
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(color: const Color(0xFFFFB74D)),
+                                        ),
+                                        child: Text(
+                                          p.tag!,
+                                          style: const TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.bold,
+                                            color: Color(0xFFE65100),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                Text(
+                                  p.title,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: GarabuTheme.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: GarabuTheme.primaryBrown,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              p.price,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              const SizedBox(height: 2),
+              Text(
+                s.comingSoon,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: GarabuTheme.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final petAsync = ref.watch(currentPetProvider(widget.pet.id));
     final pet = petAsync.value ?? widget.pet;
     final drawnFruits = pet.drawnFruits;
     final inventory = pet.foodInventory;
+    final s = ref.watch(appStringsProvider);
 
     return Container(
       constraints: BoxConstraints(
@@ -279,13 +467,14 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
               Row(
                 children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    padding: const EdgeInsets.fromLTRB(10, 4, 5, 4),
                     decoration: BoxDecoration(
                       color: const Color(0xFFFFF8E1),
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(18),
                       border: Border.all(color: const Color(0xFFFFD54F)),
                     ),
                     child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         const Icon(Icons.monetization_on_rounded, color: Color(0xFFFFA000), size: 18),
                         const SizedBox(width: 5),
@@ -295,6 +484,24 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
                             fontSize: 14,
                             fontWeight: FontWeight.bold,
                             color: GarabuTheme.deepEspresso,
+                          ),
+                        ),
+                        const SizedBox(width: 7),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => _showCoinPacksModal(context, s),
+                          child: Container(
+                            width: 22,
+                            height: 22,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFFFA000),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.add_rounded,
+                              size: 16,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                       ],

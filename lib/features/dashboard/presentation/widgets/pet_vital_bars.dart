@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/l10n/app_strings.dart';
 import '../../../../core/theme/garabu_theme.dart';
 import '../../../pet/domain/pet_model.dart';
 
-class PetVitalBars extends StatefulWidget {
+class PetVitalBars extends ConsumerStatefulWidget {
   final PetModel pet;
   final bool isCompact;
 
@@ -13,10 +15,10 @@ class PetVitalBars extends StatefulWidget {
   });
 
   @override
-  State<PetVitalBars> createState() => _PetVitalBarsState();
+  ConsumerState<PetVitalBars> createState() => _PetVitalBarsState();
 }
 
-class _PetVitalBarsState extends State<PetVitalBars>
+class _PetVitalBarsState extends ConsumerState<PetVitalBars>
     with SingleTickerProviderStateMixin {
   late AnimationController _chargeAnimController;
 
@@ -38,6 +40,7 @@ class _PetVitalBarsState extends State<PetVitalBars>
   @override
   Widget build(BuildContext context) {
     final pet = widget.pet;
+    final s = ref.watch(appStringsProvider);
     final hunger = pet.hunger;
     final thirst = pet.thirst;
     final energy = pet.energy;
@@ -106,7 +109,7 @@ class _PetVitalBarsState extends State<PetVitalBars>
                   const Icon(Icons.stars_rounded, color: Color(0xFFFFA000), size: 16),
                   const SizedBox(width: 4),
                   Text(
-                    'Nvl. ${pet.level}',
+                    '${s.levelShort} ${pet.level}',
                     style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.bold,
@@ -141,21 +144,21 @@ class _PetVitalBarsState extends State<PetVitalBars>
 
           // Barras de vitalidad
           _buildStatRow(
-            label: 'Hambre',
+            label: s.hunger,
             icon: Icons.restaurant_rounded,
             value: hunger,
             barColor: const Color(0xFFE57373),
           ),
           const SizedBox(height: 7),
           _buildStatRow(
-            label: 'Sed',
+            label: s.thirst,
             icon: Icons.water_drop_rounded,
             value: thirst,
             barColor: const Color(0xFF64B5F6),
           ),
           const SizedBox(height: 7),
           _buildStatRow(
-            label: 'Energía',
+            label: s.energy,
             icon: pet.isSleeping ? Icons.bolt_rounded : Icons.bedtime_rounded,
             value: energy,
             barColor: pet.isSleeping ? const Color(0xFFFFD54F) : const Color(0xFFFFB74D),
@@ -163,7 +166,7 @@ class _PetVitalBarsState extends State<PetVitalBars>
           ),
           const SizedBox(height: 7),
           _buildStatRow(
-            label: 'Ánimo',
+            label: s.mood,
             icon: Icons.favorite_rounded,
             value: happiness,
             barColor: const Color(0xFFF06292),

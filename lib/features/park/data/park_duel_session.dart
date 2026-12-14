@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'park_duel_repository.dart';
 
-/// Sesión de duelo en vivo iniciada desde el Parquecito Comunal.
+/// Sesión de duelo en vivo iniciada desde el Parquecito Comunal (1v1, espectador o 2v2).
 /// Reutiliza el WebSocket del parque (0 Firebase en partida, <50ms, sin bloqueos NAT)
 /// y registra el marcador permanente no reiniciable al finalizar.
 class ParkDuelSession {
   final String duelId;
   final String gameKey;
   final bool isHost;
+  final bool isSpectator;
+  final int slot; // 1v1: 0/1 · 2v2: 0,1 = Equipo A · 2,3 = Equipo B
+  final int teamSizeA;
+  final int teamSizeB;
   final String myPetId;
   final String myPetName;
   final String opponentPetId;
@@ -24,6 +28,10 @@ class ParkDuelSession {
     required this.duelId,
     required this.gameKey,
     required this.isHost,
+    this.isSpectator = false,
+    this.slot = 0,
+    this.teamSizeA = 1,
+    this.teamSizeB = 1,
     required this.myPetId,
     required this.myPetName,
     required this.opponentPetId,
@@ -34,6 +42,9 @@ class ParkDuelSession {
   })  : _sendRelay = sendRelay,
         _sendLeave = sendLeave,
         _duelRepo = duelRepo;
+
+  bool get is2v2 => gameKey.startsWith('p2p_2v2_');
+  bool get isTeamA => slot < 2;
 
   Stream<Map<String, dynamic>> get incomingMessages => _messageController.stream;
   Stream<void> get onEnded => _endedController.stream;
@@ -54,11 +65,14 @@ class ParkDuelSession {
   }
 
   void send(Map<String, dynamic> payload) {
-    if (_closed) return;
+    if (_closed || isSpectator) return;
     _sendRelay(duelId, payload);
   }
 
   Future<void> recordResult({required bool iWon, bool isDraw = false}) async {
+    if (isSpectator) return;
+    // En 2v2 solo el líder de cada equipo (slot 0 o slot 2) escribe para garantizar 1 escritura/duelo
+    if (is2v2 && slot != 0 && slot != 2) return;
     try {
       await _duelRepo.recordDuelOutcome(
         myPetId: myPetId,
@@ -81,8 +95,7 @@ class ParkDuelSession {
   }
 }
 
-/// Puente ligero para inyectar una sesión de duelo del Parque en cualquiera de los 11 juegos P2P
-/// sin duplicar lógica ni alterar los constructores de cada pantalla.
+/// Puente ligero para inyectar una sesión de duelo del Parque en cualquiera de los juegos P2P / 2v2.
 class ParkDuelBridge {
   static ParkDuelSession? _pending;
   static bool _inParkDuel = false;

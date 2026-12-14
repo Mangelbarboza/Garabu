@@ -5,12 +5,14 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/l10n/app_strings.dart';
 import '../../../core/services/audio_service.dart';
 import '../../../core/theme/garabu_theme.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../canvas/presentation/widgets/eye_widget.dart';
 import '../../lobby/domain/couple_model.dart';
 import '../../minigames/garabu_hockey_screen.dart';
+import '../../minigames/p2p_2v2_games_screen.dart';
 import '../../minigames/p2p_batalla_naval_screen.dart';
 import '../../minigames/p2p_conecta4_screen.dart';
 import '../../minigames/p2p_duelo_reflejos_screen.dart';
@@ -28,8 +30,12 @@ import '../../pet/domain/pet_model.dart';
 import '../../settings/data/park_chat_color_provider.dart';
 import '../data/park_duel_repository.dart';
 import '../data/park_duel_session.dart';
+import '../data/park_friends_repository.dart';
+import '../data/park_quick_phrases_provider.dart';
 import '../data/park_socket_service.dart';
 import '../domain/park_pet.dart';
+import 'widgets/beauty_contest_sheet.dart';
+import 'widgets/park_friends_drawer.dart';
 
 class ParkScreen extends ConsumerStatefulWidget {
   final PetModel pet;
@@ -46,9 +52,15 @@ class ParkScreen extends ConsumerStatefulWidget {
 }
 
 class _ParkScreenState extends ConsumerState<ParkScreen> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final GlobalKey _spriteCaptureKey = GlobalKey();
   final TextEditingController _chatController = TextEditingController();
   final FocusNode _chatFocusNode = FocusNode();
+
+  // Lista lateral de amigos del Parquecito
+  List<ParkFriendship> _friendships = const [];
+  Map<String, ParkFriendOnlineInfo> _friendsOnline = const {};
+  bool _loadingFriends = false;
 
   ParkSocketService? _socket;
   ParkConnectionState _connState = ParkConnectionState.connecting;
@@ -76,6 +88,12 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
   String? _outgoingGameKey;
   ParkDuelSession? _activeDuelSession;
 
+  static const List<String> _parkDuel2v2Keys = [
+    'p2p_2v2_hockey',
+    'p2p_2v2_guerra_frutas',
+    'p2p_2v2_tira_cuerda',
+  ];
+
   static const List<String> _parkDuelGameKeys = [
     'garabu_hockey',
     'p2p_uno_frutal',
@@ -88,14 +106,6 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     'p2p_tiro_blanco',
     'p2p_duelo_reflejos',
     'p2p_memorama_duelo',
-  ];
-
-  static const List<String> _quickPhrases = [
-    '¡Hola!',
-    '♥',
-    'Jaja',
-    '¡Qué lindo!',
-    '★',
   ];
 
   bool get _hasPartnerOrGuest =>
@@ -206,7 +216,31 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     });
   }
 
-  Future<void> _startParkConnection() async {
+  Future<void> _loadFriendsList() async {
+    if (_loadingFriends) return;
+    setState(() => _loadingFriends = true);
+    try {
+      final list = await ref
+          .read(parkFriendsRepositoryProvider)
+          .getFriendships(widget.pet.id);
+      if (!mounted) return;
+      setState(() {
+        _friendships = list;
+        _loadingFriends = false;
+      });
+      final friendPetIds = list
+          .where((f) => f.isAccepted)
+          .map((f) => f.otherPetId(widget.pet.id))
+          .toList();
+      if (_connState == ParkConnectionState.connected && friendPetIds.isNotEmpty) {
+        _socket?.sendFriendsStatus(friendPetIds);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingFriends = false);
+    }
+  }
+
+  Future<void> _startParkConnection({int? preferredRoomNumber}) async {
     await _socket?.dispose();
     final me = _pets[widget.pet.id]!;
     setState(() {
@@ -244,6 +278,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
       'sprite': _capturedSpriteBase64,
       'x': me.x,
       'y': me.y,
+      if (preferredRoomNumber != null) 'preferredRoomNumber': preferredRoomNumber,
     });
   }
 
@@ -285,6 +320,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
           _showCoopNotice('¡Te uniste al paseo con $joinedPartner!');
         }
         ref.read(audioServiceProvider).playWin();
+        _loadFriendsList();
         break;
 
       case 'peer_join':
@@ -447,10 +483,30 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
         }
         break;
 
+      case 'friends_status':
+        final rawOnline = msg['online'];
+        if (rawOnline is Map) {
+          final parsed = <String, ParkFriendOnlineInfo>{};
+          rawOnline.forEach((key, val) {
+            if (val is Map) {
+              parsed[key.toString()] = ParkFriendOnlineInfo(
+                roomNumber: (val['roomNumber'] as num?)?.toInt() ?? 1,
+                name: (val['name'] as String?) ?? 'Garabu',
+                onlineOwners: (val['onlineOwners'] as num?)?.toInt() ?? 1,
+              );
+            }
+          });
+          setState(() => _friendsOnline = parsed);
+        }
+        break;
+
       case 'duel_start':
         final duelId = msg['duelId'] as String?;
         final gameKey = msg['gameKey'] as String?;
         final isHost = msg['isHost'] == true;
+        final slot = (msg['slot'] as num?)?.toInt() ?? (isHost ? 0 : 1);
+        final teamSizeA = (msg['teamSizeA'] as num?)?.toInt() ?? 1;
+        final teamSizeB = (msg['teamSizeB'] as num?)?.toInt() ?? 1;
         final opponentPetId = msg['opponentPetId'] as String?;
         final opponentName = (msg['opponentName'] as String?) ?? 'Rival';
         if (duelId != null && gameKey != null && opponentPetId != null) {
@@ -458,8 +514,32 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
             duelId: duelId,
             gameKey: gameKey,
             isHost: isHost,
+            slot: slot,
+            teamSizeA: teamSizeA,
+            teamSizeB: teamSizeB,
             opponentPetId: opponentPetId,
             opponentName: opponentName,
+          );
+        }
+        break;
+
+      case 'duel_spectate':
+        final duelId = msg['duelId'] as String?;
+        final gameKey = msg['gameKey'] as String?;
+        final watchAsHost = msg['watchAsHost'] == true;
+        final hostPetId = (msg['hostPetId'] as String?) ?? '';
+        final hostName = (msg['hostName'] as String?) ?? 'Garabu';
+        final guestPetId = (msg['guestPetId'] as String?) ?? '';
+        final guestName = (msg['guestName'] as String?) ?? 'Garabu';
+        if (duelId != null && gameKey != null) {
+          _launchSpectatorDuel(
+            duelId: duelId,
+            gameKey: gameKey,
+            watchAsHost: watchAsHost,
+            hostPetId: hostPetId,
+            hostName: hostName,
+            guestPetId: guestPetId,
+            guestName: guestName,
           );
         }
         break;
@@ -483,10 +563,69 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     }
   }
 
+  void _launchSpectatorDuel({
+    required String duelId,
+    required String gameKey,
+    required bool watchAsHost,
+    required String hostPetId,
+    required String hostName,
+    required String guestPetId,
+    required String guestName,
+  }) {
+    final gameScreen = _buildParkDuelGameScreen(gameKey);
+    if (gameScreen == null) return;
+
+    setState(() {
+      _outgoingInviteId = null;
+      _outgoingTargetPetId = null;
+      _outgoingTargetName = null;
+      _outgoingGameKey = null;
+      _incomingInvites.clear();
+    });
+
+    final session = ParkDuelSession(
+      duelId: duelId,
+      gameKey: gameKey,
+      isHost: watchAsHost,
+      isSpectator: true,
+      myPetId: widget.pet.id,
+      myPetName: widget.pet.name,
+      opponentPetId: watchAsHost ? guestPetId : hostPetId,
+      opponentName: watchAsHost ? guestName : hostName,
+      sendRelay: (_, __) {},
+      sendLeave: (id) => _socket?.sendDuelLeave(id),
+      duelRepo: ref.read(parkDuelRepositoryProvider),
+    );
+    _activeDuelSession = session;
+    ParkDuelBridge.stage(session);
+
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute(
+            builder: (_) => ParkSpectatorGameScreen(
+              session: session,
+              hostName: hostName,
+              guestName: guestName,
+              child: gameScreen,
+            ),
+          ),
+        )
+        .then((_) {
+      ParkDuelBridge.clear();
+      if (_activeDuelSession == session) {
+        session.leave();
+        _activeDuelSession = null;
+      }
+    });
+  }
+
   void _launchParkDuel({
     required String duelId,
     required String gameKey,
     required bool isHost,
+    required int slot,
+    required int teamSizeA,
+    required int teamSizeB,
     required String opponentPetId,
     required String opponentName,
   }) {
@@ -505,6 +644,9 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
       duelId: duelId,
       gameKey: gameKey,
       isHost: isHost,
+      slot: slot,
+      teamSizeA: teamSizeA,
+      teamSizeB: teamSizeB,
       myPetId: widget.pet.id,
       myPetName: widget.pet.name,
       opponentPetId: opponentPetId,
@@ -556,6 +698,12 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
         return P2PDueloReflejosScreen(pet: widget.pet, couple: widget.couple);
       case 'p2p_memorama_duelo':
         return P2PMemoramaDueloScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_2v2_hockey':
+        return P2P2v2HockeyDoblesScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_2v2_guerra_frutas':
+        return P2P2v2GuerraFrutasScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_2v2_tira_cuerda':
+        return P2P2v2TiraCuerdaScreen(pet: widget.pet, couple: widget.couple);
       default:
         return null;
     }
@@ -728,8 +876,10 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
               if (!target.isMe) ...[
                 const SizedBox(height: 12),
                 _buildHeadToHeadScoreStrip(target.id, target.name),
+                const SizedBox(height: 10),
+                _buildFriendActionButton(target),
                 if (_connState == ParkConnectionState.connected) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton(
@@ -760,8 +910,8 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                           const SizedBox(width: 8),
                           Text(
                             _incomingInvites.containsKey(target.id)
-                                ? 'Responder reto'
-                                : 'Retar',
+                                ? ref.read(appStringsProvider).respondChallenge
+                                : ref.read(appStringsProvider).challenge,
                             style: const TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
@@ -823,15 +973,126 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     );
   }
 
+  Widget _buildFriendActionButton(ParkPet target) {
+    final s = ref.read(appStringsProvider);
+    return StatefulBuilder(
+      builder: (ctx, setLocal) {
+        return FutureBuilder<ParkFriendship?>(
+          future: ref
+              .read(parkFriendsRepositoryProvider)
+              .getRelation(widget.pet.id, target.id),
+          builder: (context, snap) {
+            final rel = snap.data;
+            final isFriend = rel?.isAccepted == true;
+            final isOutgoing = rel?.isOutgoingFor(widget.pet.id) == true;
+            final isIncoming = rel?.isIncomingFor(widget.pet.id) == true;
+
+            return SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: (isFriend || isOutgoing)
+                    ? null
+                    : () async {
+                        ref.read(audioServiceProvider).playTap();
+                        await ref
+                            .read(parkFriendsRepositoryProvider)
+                            .sendOrAcceptFriendRequest(
+                              myPetId: widget.pet.id,
+                              myPetName: widget.pet.name,
+                              targetPetId: target.id,
+                              targetPetName: target.name,
+                            );
+                        setLocal(() {});
+                        _loadFriendsList();
+                      },
+                icon: Icon(
+                  isFriend
+                      ? Icons.check_rounded
+                      : (isOutgoing
+                          ? Icons.schedule_rounded
+                          : Icons.person_add_alt_1_rounded),
+                  size: 18,
+                ),
+                label: Text(
+                  isFriend
+                      ? s.alreadyFriends
+                      : (isOutgoing
+                          ? s.friendRequestSent
+                          : (isIncoming ? s.accept : s.addFriend)),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: GarabuTheme.deepEspresso,
+                  side: const BorderSide(color: GarabuTheme.warmSand, width: 1.4),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   void _showDuelGamePickerSheet(ParkPet target) {
+    final s = ref.read(appStringsProvider);
     ref.read(audioServiceProvider).hapticSelection();
+
+    Widget buildGameCard(BuildContext ctx, String gameKey, {bool highlight2v2 = false}) {
+      return Material(
+        color: highlight2v2 ? const Color(0xFFFFF8E1) : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () {
+            ref.read(audioServiceProvider).playTap();
+            Navigator.of(ctx).pop();
+            _socket?.sendDuelInvite(
+              targetPetId: target.id,
+              gameKey: gameKey,
+            );
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: highlight2v2 ? const Color(0xFFFFB74D) : GarabuTheme.warmSand,
+                width: 1.3,
+              ),
+            ),
+            child: Row(
+              children: [
+                GameCustomIcon(gameId: gameKey, size: 38),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    p2pGameDisplayTitle(gameKey),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: GarabuTheme.deepEspresso,
+                      height: 1.15,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Container(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(ctx).size.height * 0.72,
+          maxHeight: MediaQuery.of(ctx).size.height * 0.78,
         ),
         padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
         decoration: const BoxDecoration(
@@ -840,13 +1101,16 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: GarabuTheme.warmSand,
-                borderRadius: BorderRadius.circular(4),
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: GarabuTheme.warmSand,
+                  borderRadius: BorderRadius.circular(4),
+                ),
               ),
             ),
             const SizedBox(height: 12),
@@ -856,7 +1120,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Retar a ${target.name}',
+                    s.tr('Retar a ${target.name}', 'Challenge ${target.name}'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -873,61 +1137,58 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Flexible(
-              child: GridView.builder(
-                shrinkWrap: true,
-                itemCount: _parkDuelGameKeys.length,
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: 2.35,
-                ),
-                itemBuilder: (_, i) {
-                  final gameKey = _parkDuelGameKeys[i];
-                  return Material(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () {
-                        ref.read(audioServiceProvider).playTap();
-                        Navigator.of(ctx).pop();
-                        _socket?.sendDuelInvite(
-                          targetPetId: target.id,
-                          gameKey: gameKey,
-                        );
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: GarabuTheme.warmSand, width: 1.3),
-                        ),
-                        child: Row(
-                          children: [
-                            GameCustomIcon(gameId: gameKey, size: 38),
-                            const SizedBox(width: 9),
-                            Expanded(
-                              child: Text(
-                                p2pGameDisplayTitle(gameKey),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: GarabuTheme.deepEspresso,
-                                  height: 1.15,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.tr('Parejas 2 vs 2', 'Couples 2 vs 2'),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFFE65100),
                       ),
                     ),
-                  );
-                },
+                    const SizedBox(height: 6),
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: _parkDuel2v2Keys.length,
+                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        childAspectRatio: 2.35,
+                      ),
+                      itemBuilder: (_, i) =>
+                          buildGameCard(ctx, _parkDuel2v2Keys[i], highlight2v2: true),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      '1 vs 1',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: GarabuTheme.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: _parkDuelGameKeys.length,
+                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        childAspectRatio: 2.35,
+                      ),
+                      itemBuilder: (_, i) => buildGameCard(ctx, _parkDuelGameKeys[i]),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -1154,10 +1415,31 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     );
 
     final sortedPets = _pets.values.toList()..sort((a, b) => a.y.compareTo(b.y));
+    final s = ref.watch(appStringsProvider);
+    final pendingFriendReqs =
+        _friendships.where((f) => f.isIncomingFor(widget.pet.id)).length;
 
     return Scaffold(
+      key: _scaffoldKey,
       backgroundColor: GarabuTheme.background,
       resizeToAvoidBottomInset: true,
+      endDrawer: ParkFriendsDrawer(
+        myPetId: widget.pet.id,
+        currentRoomNumber: _roomNumber,
+        friendships: _friendships,
+        onlineMap: _friendsOnline,
+        loading: _loadingFriends,
+        onRefresh: _loadFriendsList,
+        onJoinRoom: (roomNum) => _startParkConnection(preferredRoomNumber: roomNum),
+        onAcceptRequest: (req) async {
+          await ref.read(parkFriendsRepositoryProvider).acceptRequest(req.pairKey);
+          await _loadFriendsList();
+        },
+        onRemoveFriendship: (req) async {
+          await ref.read(parkFriendsRepositoryProvider).removeFriendship(req.pairKey);
+          await _loadFriendsList();
+        },
+      ),
       body: SafeArea(
         child: Stack(
           children: [
@@ -1186,13 +1468,13 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
 
             Column(
               children: [
-                // 1. Barra superior minimalista del Parquecito
+                // 1. Barra superior ultra minimalista (sin "Parquecito #1" ni subtítulo)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
                   child: Row(
                     children: [
                       IconButton(
-                        tooltip: 'Volver a casa',
+                        tooltip: s.back,
                         icon: const Icon(Icons.arrow_back_ios_new_rounded,
                             size: 19, color: GarabuTheme.deepEspresso),
                         style: IconButton.styleFrom(
@@ -1201,72 +1483,37 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                         ),
                         onPressed: () => Navigator.of(context).pop(),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    _localPreviewMode
-                                        ? 'Parquecito (Paseo solo)'
-                                        : 'Parquecito #$_roomNumber',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 16.5,
-                                      fontWeight: FontWeight.w900,
-                                      color: GarabuTheme.deepEspresso,
-                                    ),
-                                  ),
+                      if (walkingTogether) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFEBEE),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFEF9A9A)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.favorite_rounded,
+                                  size: 11, color: Color(0xFFE55B6E)),
+                              const SizedBox(width: 1.5),
+                              const Icon(Icons.favorite_rounded,
+                                  size: 11, color: Color(0xFFE55B6E)),
+                              const SizedBox(width: 4),
+                              Text(
+                                s.together,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFFC62828),
                                 ),
-                                if (walkingTogether) ...[
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFFFEBEE),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(color: const Color(0xFFEF9A9A)),
-                                    ),
-                                    child: const Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(Icons.favorite_rounded, size: 10, color: Color(0xFFE55B6E)),
-                                        SizedBox(width: 1.5),
-                                        Icon(Icons.favorite_rounded, size: 10, color: Color(0xFFE55B6E)),
-                                        SizedBox(width: 3),
-                                        Text(
-                                          'Juntos',
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.bold,
-                                            color: Color(0xFFC62828),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                            Text(
-                              isParkInteractive
-                                  ? 'Toca el pasto para caminar · Toca una mascota para verla'
-                                  : 'Preparando tu paseo...',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: GarabuTheme.textSecondary,
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
+                      ],
+                      const Spacer(),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         decoration: BoxDecoration(
@@ -1304,6 +1551,41 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                             ),
                           ],
                         ),
+                      ),
+                      const SizedBox(width: 8),
+                      // Ícono temático lateral derecho de Amigos
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          IconButton(
+                            tooltip: s.friends,
+                            icon: const Icon(Icons.people_alt_rounded,
+                                size: 20, color: GarabuTheme.primaryBrown),
+                            style: IconButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              side: const BorderSide(color: GarabuTheme.warmSand),
+                            ),
+                            onPressed: () {
+                              ref.read(audioServiceProvider).playTap();
+                              _loadFriendsList();
+                              _scaffoldKey.currentState?.openEndDrawer();
+                            },
+                          ),
+                          if (pendingFriendReqs > 0)
+                            Positioned(
+                              right: 2,
+                              top: 2,
+                              child: Container(
+                                width: 10,
+                                height: 10,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE53935),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Colors.white, width: 1.4),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   ),
@@ -1349,6 +1631,65 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                                 );
                               },
                             ),
+
+                            // Rótulo en el mapa arriba a la derecha: Concurso de moda / belleza
+                            if (isParkInteractive)
+                              Positioned(
+                                top: 10,
+                                right: 10,
+                                child: GestureDetector(
+                                  onTap: () {
+                                    ref.read(audioServiceProvider).playTap();
+                                    BeautyContestSheet.show(
+                                      context: context,
+                                      pet: widget.pet,
+                                      ownersLabel: _ownersLabel(),
+                                      voterUid: _myUserId,
+                                      capturedSpriteBase64: _capturedSpriteBase64,
+                                    );
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFFF8E1).withValues(alpha: 0.96),
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: const Color(0xFF8D6E63),
+                                        width: 1.7,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withValues(alpha: 0.12),
+                                          blurRadius: 6,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.auto_awesome_rounded,
+                                          size: 14,
+                                          color: Color(0xFFE65100),
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          s.fashionContest,
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w900,
+                                            color: GarabuTheme.deepEspresso,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
 
                             // Aviso sutil cuando tu pareja se une al paseo compartido
                             if (_coopBannerText != null && isParkInteractive)
@@ -1552,12 +1893,12 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                               clashPhase: sin(_parkClock * 8.0),
                             ),
                             const SizedBox(width: 5),
-                            const Flexible(
+                            Flexible(
                               child: Text(
-                                'Te está retando',
+                                ref.watch(appStringsProvider).challengingYou,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
+                                style: const TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w900,
                                   color: Color(0xFFBF360C),
@@ -1896,7 +2237,111 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     );
   }
 
+  void _showEditQuickPhrasesDialog() {
+    final s = ref.read(appStringsProvider);
+    final current = ref.read(parkQuickPhrasesProvider);
+    final controllers = List.generate(
+      5,
+      (i) => TextEditingController(text: i < current.length ? current[i] : ''),
+    );
+
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFDF8EE),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: GarabuTheme.primaryBrown, width: 1.8),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.edit_rounded, size: 19, color: GarabuTheme.primaryBrown),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        s.editQuickPhrases,
+                        style: const TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w900,
+                          color: GarabuTheme.deepEspresso,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.close_rounded, color: GarabuTheme.textSecondary),
+                      onPressed: () => Navigator.of(ctx).pop(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                for (int i = 0; i < controllers.length; i++) ...[
+                  TextField(
+                    controller: controllers[i],
+                    maxLength: 40,
+                    style: const TextStyle(fontSize: 13.5, color: GarabuTheme.deepEspresso),
+                    decoration: InputDecoration(
+                      counterText: '',
+                      isDense: true,
+                      hintText: '${s.tr("Mensaje", "Message")} ${i + 1}',
+                      filled: true,
+                      fillColor: Colors.white,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: GarabuTheme.warmSand),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () {
+                      final edited = controllers.map((c) => c.text.trim()).toList();
+                      ref.read(parkQuickPhrasesProvider.notifier).savePhrases(edited);
+                      ref.read(audioServiceProvider).playTap();
+                      Navigator.of(ctx).pop();
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: GarabuTheme.primaryBrown,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    child: Text(
+                      s.save,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ).then((_) {
+      for (final c in controllers) {
+        c.dispose();
+      }
+    });
+  }
+
   Widget _buildClubPenguinChatBar(Color myBubbleColor) {
+    final s = ref.watch(appStringsProvider);
+    final quickPhrases = ref.watch(parkQuickPhrasesProvider);
+
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
       decoration: BoxDecoration(
@@ -1907,34 +2352,63 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
-            height: 30,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _quickPhrases.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 6),
-              itemBuilder: (_, i) {
-                final phrase = _quickPhrases[i];
-                return InkWell(
+            height: 32,
+            child: Row(
+              children: [
+                Expanded(
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: quickPhrases.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 6),
+                    itemBuilder: (_, i) {
+                      final phrase = quickPhrases[i];
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => _sendChatMessage(phrase),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: GarabuTheme.warmSand),
+                          ),
+                          child: Text(
+                            phrase,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                              color: GarabuTheme.deepEspresso,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: 6),
+                // Lapicito a la derecha para editar los mensajes predeterminados
+                InkWell(
                   borderRadius: BorderRadius.circular(14),
-                  onTap: () => _sendChatMessage(phrase),
+                  onTap: () {
+                    ref.read(audioServiceProvider).playTap();
+                    _showEditQuickPhrasesDialog();
+                  },
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                    width: 32,
+                    height: 32,
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: GarabuTheme.warmSand),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: GarabuTheme.primaryBrown.withValues(alpha: 0.55)),
                     ),
-                    child: Text(
-                      phrase,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.bold,
-                        color: GarabuTheme.deepEspresso,
-                      ),
+                    child: const Icon(
+                      Icons.edit_rounded,
+                      size: 16,
+                      color: GarabuTheme.primaryBrown,
                     ),
                   ),
-                );
-              },
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 7),
@@ -1950,7 +2424,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                   style: const TextStyle(fontSize: 13.5, color: GarabuTheme.deepEspresso),
                   decoration: InputDecoration(
                     counterText: '',
-                    hintText: 'Di algo en el parque...',
+                    hintText: s.saySomethingPark,
                     hintStyle: const TextStyle(fontSize: 13, color: GarabuTheme.textSecondary),
                     isDense: true,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
+import 'core/l10n/app_strings.dart';
 import 'core/services/audio_service.dart';
 import 'core/theme/garabu_theme.dart';
 import 'features/auth/data/auth_repository.dart';
@@ -70,6 +71,7 @@ class _GarabuAppState extends ConsumerState<GarabuApp> with WidgetsBindingObserv
 
   @override
   Widget build(BuildContext context) {
+    final s = ref.watch(appStringsProvider);
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (_) {
@@ -78,6 +80,7 @@ class _GarabuAppState extends ConsumerState<GarabuApp> with WidgetsBindingObserv
       child: MaterialApp(
         title: 'Garabu',
         debugShowCheckedModeBanner: false,
+        locale: s.locale,
         theme: GarabuTheme.lightTheme,
         home: const AppRouter(),
       ),

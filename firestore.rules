@@ -144,6 +144,30 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Amistades del Parquecito Comunal (asociadas por par de mascotas).
+    match /park_friendships/{pairKey} {
+      allow read, create, update, delete: if isSignedIn();
+    }
+
+    // Concurso Semanal de Moda / Belleza (votación a ciegas Like / Dislike).
+    match /beauty_contests/{weekId} {
+      match /entries/{petId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn();
+        allow update: if isSignedIn() &&
+          request.resource.data.get('likes', 0) >= resource.data.get('likes', 0) &&
+          request.resource.data.get('dislikes', 0) >= resource.data.get('dislikes', 0);
+        allow delete: if false;
+      }
+
+      match /votes/{voteId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn() &&
+          request.resource.data.get('voterUid', '') == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+
     // Denegar cualquier otra colección o ruta no declarada explícitamente.
     match /{document=**} {
       allow read, write: if false;

@@ -140,6 +140,27 @@ function clearPendingInvite(inviteId, notifyReason = null) {
   }
 }
 
+function isSocketInActiveDuel(ws) {
+  for (const duel of activeDuels.values()) {
+    if (duel.playerSockets.has(ws) || duel.spectatorSockets.has(ws)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function endDuelAndNotify(duelId, exceptWs = null) {
+  const duel = activeDuels.get(duelId);
+  if (!duel) return;
+  activeDuels.delete(duelId);
+  for (const sock of duel.playerSockets.keys()) {
+    if (sock !== exceptWs) sendJson(sock, { t: 'duel_ended', duelId });
+  }
+  for (const sock of duel.spectatorSockets) {
+    if (sock !== exceptWs) sendJson(sock, { t: 'duel_ended', duelId });
+  }
+}
+
 function cleanupDuelsForSocket(ws) {
   for (const [inviteId, inv] of pendingInvites.entries()) {
     if (inv.fromSocket === ws) {
@@ -147,10 +168,12 @@ function cleanupDuelsForSocket(ws) {
     }
   }
   for (const [duelId, duel] of activeDuels.entries()) {
-    if (duel.hostSocket === ws || duel.guestSocket === ws) {
-      activeDuels.delete(duelId);
-      const other = duel.hostSocket === ws ? duel.guestSocket : duel.hostSocket;
-      sendJson(other, { t: 'duel_ended', duelId });
+    if (duel.spectatorSockets.has(ws)) {
+      duel.spectatorSockets.delete(ws);
+      continue;
+    }
+    if (duel.playerSockets.has(ws)) {
+      endDuelAndNotify(duelId, ws);
     }
   }
 }
@@ -336,7 +359,18 @@ wss.on('connection', (ws) => {
         return;
       }
 
-      const roomNumber = findAvailableRoomNumber();
+      const preferredRoom = Number(msg.preferredRoomNumber);
+      let roomNumber;
+      if (
+        Number.isInteger(preferredRoom) &&
+        preferredRoom >= 1 &&
+        preferredRoom <= 999 &&
+        (!rooms.has(preferredRoom) || rooms.get(preferredRoom).size < MAX_PETS_PER_ROOM)
+      ) {
+        roomNumber = preferredRoom;
+      } else {
+        roomNumber = findAvailableRoomNumber();
+      }
       if (!rooms.has(roomNumber)) {
         rooms.set(roomNumber, new Map());
       }
@@ -389,7 +423,27 @@ wss.on('connection', (ws) => {
     const peer = room.get(meta.id);
     if (!peer) return;
 
+    if (msg.t === 'friends_status') {
+      const petIds = Array.isArray(msg.petIds) ? msg.petIds.slice(0, 60) : [];
+      const online = {};
+      for (const rawId of petIds) {
+        const fid = sanitizeText(String(rawId || ''), 48);
+        if (!fid) continue;
+        const found = findExistingPetRoom(fid);
+        if (found) {
+          online[fid] = {
+            roomNumber: found.roomNumber,
+            name: found.peer.name,
+            onlineOwners: found.peer.sockets.size,
+          };
+        }
+      }
+      sendJson(ws, { t: 'friends_status', online });
+      return;
+    }
+
     if (msg.t === 'move') {
+      if (isSocketInActiveDuel(ws)) return;
       const now = Date.now();
       if (now - peer.lastMoveAt < MIN_MOVE_INTERVAL_MS) return;
       peer.lastMoveAt = now;
@@ -404,6 +458,7 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.t === 'chat') {
+      if (isSocketInActiveDuel(ws)) return;
       const now = Date.now();
       if (now - peer.lastChatAt < MIN_CHAT_INTERVAL_MS) return;
       const text = sanitizeText(msg.text, MAX_CHAT_LENGTH);
@@ -424,9 +479,10 @@ wss.on('connection', (ws) => {
     }
 
     // =========================================================================
-    // RETOS Y DUELOS EN VIVO EN EL PARQUE (0 FIREBASE EN PARTIDA)
+    // RETOS Y DUELOS EN VIVO EN EL PARQUE (1v1 + ESPECTADOR Y 2v2, 0 FIREBASE)
     // =========================================================================
     if (msg.t === 'duel_invite') {
+      if (isSocketInActiveDuel(ws)) return;
       const targetPetId = sanitizeText(String(msg.targetPetId || ''), 48);
       const gameKey = sanitizeText(String(msg.gameKey || ''), 40);
       if (!targetPetId || !gameKey || targetPetId === peer.id) return;
@@ -519,34 +575,148 @@ wss.on('connection', (ws) => {
       }
 
       const duelId = `duel_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
-      activeDuels.set(duelId, {
-        duelId,
-        gameKey: inv.gameKey,
-        hostPetId: inv.fromPetId,
-        hostName: inv.fromName,
-        hostSocket: inv.fromSocket,
-        guestPetId: peer.id,
-        guestName: peer.name,
-        guestSocket: ws,
-      });
+      const is2v2 = inv.gameKey.startsWith('p2p_2v2_');
+      const hostPeer = room.get(inv.fromPetId);
+      const guestPeer = peer;
 
-      sendJson(inv.fromSocket, {
-        t: 'duel_start',
-        duelId,
-        gameKey: inv.gameKey,
-        isHost: true,
-        opponentPetId: peer.id,
-        opponentName: peer.name,
-      });
+      const playerSockets = new Map(); // ws -> slot (0..3)
+      const spectatorSockets = new Set();
 
-      sendJson(ws, {
-        t: 'duel_start',
-        duelId,
-        gameKey: inv.gameKey,
-        isHost: false,
-        opponentPetId: inv.fromPetId,
-        opponentName: inv.fromName,
-      });
+      if (is2v2) {
+        // Equipo A (hostPet): slot 0 = retador, slot 1 = pareja del retador (si está conectada)
+        playerSockets.set(inv.fromSocket, 0);
+        let teamSizeA = 1;
+        if (hostPeer) {
+          for (const sock of hostPeer.sockets.values()) {
+            if (sock !== inv.fromSocket && sock.readyState === ws.OPEN && teamSizeA < 2) {
+              playerSockets.set(sock, 1);
+              teamSizeA++;
+            }
+          }
+        }
+        // Equipo B (guestPet): slot 2 = quien aceptó, slot 3 = su pareja (si está conectada)
+        playerSockets.set(ws, 2);
+        let teamSizeB = 1;
+        if (guestPeer) {
+          for (const sock of guestPeer.sockets.values()) {
+            if (sock !== ws && sock.readyState === ws.OPEN && teamSizeB < 2) {
+              playerSockets.set(sock, 3);
+              teamSizeB++;
+            }
+          }
+        }
+
+        activeDuels.set(duelId, {
+          duelId,
+          mode: '2v2',
+          gameKey: inv.gameKey,
+          hostPetId: inv.fromPetId,
+          hostName: inv.fromName,
+          guestPetId: peer.id,
+          guestName: peer.name,
+          playerSockets,
+          spectatorSockets,
+        });
+
+        for (const [sock, slot] of playerSockets.entries()) {
+          const isTeamA = slot < 2;
+          sendJson(sock, {
+            t: 'duel_start',
+            duelId,
+            mode: '2v2',
+            gameKey: inv.gameKey,
+            isHost: slot === 0,
+            slot,
+            teamSizeA,
+            teamSizeB,
+            opponentPetId: isTeamA ? peer.id : inv.fromPetId,
+            opponentName: isTeamA ? peer.name : inv.fromName,
+          });
+        }
+      } else {
+        // Duelo 1v1: quien mandó el reto (slot 0) vs el primero en aceptar (slot 1).
+        // Cualquier otro dueño conectado de cualquiera de las 2 mascotas entra automáticamente como ESPECTADOR.
+        playerSockets.set(inv.fromSocket, 0);
+        playerSockets.set(ws, 1);
+
+        const hostSpectators = [];
+        if (hostPeer) {
+          for (const sock of hostPeer.sockets.values()) {
+            if (sock !== inv.fromSocket && sock.readyState === ws.OPEN) {
+              spectatorSockets.add(sock);
+              hostSpectators.push(sock);
+            }
+          }
+        }
+        const guestSpectators = [];
+        if (guestPeer) {
+          for (const sock of guestPeer.sockets.values()) {
+            if (sock !== ws && sock.readyState === ws.OPEN) {
+              spectatorSockets.add(sock);
+              guestSpectators.push(sock);
+            }
+          }
+        }
+
+        activeDuels.set(duelId, {
+          duelId,
+          mode: '1v1',
+          gameKey: inv.gameKey,
+          hostPetId: inv.fromPetId,
+          hostName: inv.fromName,
+          guestPetId: peer.id,
+          guestName: peer.name,
+          playerSockets,
+          spectatorSockets,
+        });
+
+        sendJson(inv.fromSocket, {
+          t: 'duel_start',
+          duelId,
+          mode: '1v1',
+          gameKey: inv.gameKey,
+          isHost: true,
+          slot: 0,
+          opponentPetId: peer.id,
+          opponentName: peer.name,
+        });
+
+        sendJson(ws, {
+          t: 'duel_start',
+          duelId,
+          mode: '1v1',
+          gameKey: inv.gameKey,
+          isHost: false,
+          slot: 1,
+          opponentPetId: inv.fromPetId,
+          opponentName: inv.fromName,
+        });
+
+        for (const spec of hostSpectators) {
+          sendJson(spec, {
+            t: 'duel_spectate',
+            duelId,
+            gameKey: inv.gameKey,
+            watchAsHost: true,
+            hostPetId: inv.fromPetId,
+            hostName: inv.fromName,
+            guestPetId: peer.id,
+            guestName: peer.name,
+          });
+        }
+        for (const spec of guestSpectators) {
+          sendJson(spec, {
+            t: 'duel_spectate',
+            duelId,
+            gameKey: inv.gameKey,
+            watchAsHost: false,
+            hostPetId: inv.fromPetId,
+            hostName: inv.fromName,
+            guestPetId: peer.id,
+            guestName: peer.name,
+          });
+        }
+      }
       return;
     }
 
@@ -554,13 +724,33 @@ wss.on('connection', (ws) => {
       const duelId = sanitizeText(String(msg.duelId || ''), 64);
       const duel = activeDuels.get(duelId);
       if (!duel) return;
-      if (duel.hostSocket !== ws && duel.guestSocket !== ws) return;
-      const other = duel.hostSocket === ws ? duel.guestSocket : duel.hostSocket;
-      sendJson(other, {
-        t: 'duel_msg',
-        duelId,
-        payload: msg.payload,
-      });
+      // Los espectadores son solo lectura: nunca pueden inyectar jugadas
+      if (!duel.playerSockets.has(ws)) return;
+      const fromSlot = duel.playerSockets.get(ws);
+
+      const relayedPayload =
+        msg.payload && typeof msg.payload === 'object'
+          ? { ...msg.payload, _slot: fromSlot }
+          : msg.payload;
+
+      for (const sock of duel.playerSockets.keys()) {
+        if (sock !== ws) {
+          sendJson(sock, {
+            t: 'duel_msg',
+            duelId,
+            fromSlot,
+            payload: relayedPayload,
+          });
+        }
+      }
+      for (const spec of duel.spectatorSockets) {
+        sendJson(spec, {
+          t: 'duel_msg',
+          duelId,
+          fromSlot,
+          payload: relayedPayload,
+        });
+      }
       return;
     }
 
@@ -568,10 +758,12 @@ wss.on('connection', (ws) => {
       const duelId = sanitizeText(String(msg.duelId || ''), 64);
       const duel = activeDuels.get(duelId);
       if (!duel) return;
-      if (duel.hostSocket !== ws && duel.guestSocket !== ws) return;
-      activeDuels.delete(duelId);
-      const other = duel.hostSocket === ws ? duel.guestSocket : duel.hostSocket;
-      sendJson(other, { t: 'duel_ended', duelId });
+      if (duel.spectatorSockets.has(ws)) {
+        duel.spectatorSockets.delete(ws);
+        return;
+      }
+      if (!duel.playerSockets.has(ws)) return;
+      endDuelAndNotify(duelId, ws);
     }
   });
 

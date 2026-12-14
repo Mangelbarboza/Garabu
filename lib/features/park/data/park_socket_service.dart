@@ -273,6 +273,11 @@ class ParkSocketService {
     send({'t': 'duel_leave', 'duelId': duelId});
   }
 
+  void sendFriendsStatus(List<String> petIds) {
+    if (petIds.isEmpty) return;
+    send({'t': 'friends_status', 'petIds': petIds});
+  }
+
   void _cancelTimers() {
     _pingTimer?.cancel();
     _wakeupCountdownTimer?.cancel();

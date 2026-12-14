@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:garabu/core/l10n/app_strings.dart';
 import 'package:garabu/features/minigames/widgets/p2p_game_shell.dart';
+import 'package:garabu/features/park/data/beauty_contest_repository.dart';
 import 'package:garabu/features/park/data/park_duel_repository.dart';
+import 'package:garabu/features/park/data/park_friends_repository.dart';
 import 'package:garabu/features/park/data/park_socket_service.dart';
 import 'package:garabu/features/park/domain/park_pet.dart';
 import 'package:garabu/features/settings/data/park_chat_color_provider.dart';
@@ -215,6 +218,59 @@ void main() {
       );
       await tester.tap(find.byType(GarabuReactionFace).at(1));
       expect(picked, P2PReactionType.angry);
+    });
+
+    test('Concurso Semanal, Amigos del Parque y Traducciones ES/EN funcionan correctamente', () async {
+      // 1. Traducciones idiomáticas naturales
+      const es = AppStrings(AppLanguage.es);
+      const en = AppStrings(AppLanguage.en);
+      expect(es.back, 'Volver');
+      expect(en.back, 'Back');
+      expect(en.closet, 'Wardrobe');
+      expect(en.fashionContest, 'Fashion Contest');
+
+      // 2. Concurso semanal (votación a ciegas sin voto duplicado)
+      final contestRepo = BeautyContestRepository();
+      const week = '2026-W99';
+      await contestRepo.submitEntry(
+        weekId: week,
+        petId: 'pet_fashion_1',
+        petName: 'Saguate',
+        owners: 'Angel y Nicole',
+        spriteBase64: '',
+      );
+      await contestRepo.castVote(
+        weekId: week,
+        entryPetId: 'pet_fashion_1',
+        voterUid: 'voter_1',
+        isLike: true,
+      );
+      // Voto duplicado del mismo usuario no debe sumar
+      await contestRepo.castVote(
+        weekId: week,
+        entryPetId: 'pet_fashion_1',
+        voterUid: 'voter_1',
+        isLike: true,
+      );
+      final entries = await contestRepo.getEntries(week);
+      expect(entries.first.likes, 1);
+
+      // 3. Amistades del Parquecito
+      final friendsRepo = ParkFriendsRepository();
+      final pending = await friendsRepo.sendOrAcceptFriendRequest(
+        myPetId: 'pet_f1',
+        myPetName: 'Saguate',
+        targetPetId: 'pet_f2',
+        targetPetName: 'Michi',
+      );
+      expect(pending.isPending, isTrue);
+      final accepted = await friendsRepo.sendOrAcceptFriendRequest(
+        myPetId: 'pet_f2',
+        myPetName: 'Michi',
+        targetPetId: 'pet_f1',
+        targetPetName: 'Saguate',
+      );
+      expect(accepted.isAccepted, isTrue);
     });
   });
 }

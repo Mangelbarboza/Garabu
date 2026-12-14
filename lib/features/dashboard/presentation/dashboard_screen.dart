@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/l10n/app_strings.dart';
 import '../../../core/services/audio_service.dart';
 import '../../../core/services/home_widget_service.dart';
 import '../../../core/services/notification_service.dart';
@@ -994,6 +995,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   Widget _buildParkChip(PetModel pet, CoupleModel couple) {
+    final s = ref.watch(appStringsProvider);
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: () {
@@ -1018,14 +1020,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             ),
           ],
         ),
-        child: const Row(
+        child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.park_rounded, color: Color(0xFF2E7D32), size: 15),
-            SizedBox(width: 4),
+            const Icon(Icons.park_rounded, color: Color(0xFF2E7D32), size: 15),
+            const SizedBox(width: 4),
             Text(
-              'Parque',
-              style: TextStyle(
+              s.park,
+              style: const TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.bold,
                 color: Color(0xFF1B5E20),
@@ -2404,7 +2406,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     // 1. Alimentar / Mochila
                                     _buildDockButton(
                                       icon: Icons.restaurant_rounded,
-                                      label: 'Comida',
+                                      label: ref.watch(appStringsProvider).food,
                                       badgeText: '${pet.foodInventory.values.fold(0, (a, b) => a + b)}',
                                       onTap: () => FeedBottomSheet.show(
                                         context: context,
@@ -2419,14 +2421,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     // 2. Tienda de Alimentos
                                     _buildDockButton(
                                       icon: Icons.storefront_rounded,
-                                      label: 'Tienda',
+                                      label: ref.watch(appStringsProvider).shop,
                                       onTap: () => ShopBottomSheet.show(context: context, pet: pet),
                                     ),
 
                                     // 3. Clóset
                                     _buildDockButton(
                                       icon: Icons.checkroom_rounded,
-                                      label: 'Clóset',
+                                      label: ref.watch(appStringsProvider).closet,
                                       badgeText: '${pet.closet.length}/$kMaxClosetSlots',
                                       onTap: () => ClosetBottomSheet.show(
                                         context,
@@ -2439,7 +2441,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     // 4. Buzón de cartas
                                     _buildDockButton(
                                       icon: Icons.mail_outline_rounded,
-                                      label: 'Buzón',
+                                      label: ref.watch(appStringsProvider).mailbox,
                                       badgeText: unreadLettersCount > 0 ? '$unreadLettersCount' : null,
                                       badgeColor: const Color(0xFFE53935),
                                       onTap: () => MailboxBottomSheet.show(context, currentCouple),
@@ -2448,7 +2450,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     // 5. Fondos
                                     _buildDockButton(
                                       icon: Icons.wallpaper_rounded,
-                                      label: 'Fondo',
+                                      label: ref.watch(appStringsProvider).background,
                                       onTap: () => Navigator.of(context).push(
                                         MaterialPageRoute(
                                           builder: (_) => BackgroundCanvasScreen(pet: pet),
@@ -2459,7 +2461,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     // 6. Minijuegos en pareja
                                     _buildDockButton(
                                       icon: Icons.sports_esports_rounded,
-                                      label: 'Juegos',
+                                      label: ref.watch(appStringsProvider).games,
                                       onTap: () => GameCenterBottomSheet.show(context, pet, currentCouple),
                                     ),
                                   ],

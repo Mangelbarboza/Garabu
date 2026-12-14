@@ -119,6 +119,47 @@ async function run() {
   wsAngel.send(JSON.stringify({ t: 'duel_leave', duelId: startHost.duelId }));
   await endedP;
 
+  // Test friends_status (0 Firebase!)
+  const fStatusP = waitForMessage(wsAngel, (m) => m.t === 'friends_status');
+  wsAngel.send(JSON.stringify({ t: 'friends_status', petIds: ['pet_michi', 'pet_offline'] }));
+  const fStatus = await fStatusP;
+  assert.strictEqual(fStatus.online.pet_michi.roomNumber, 1);
+  assert.strictEqual(fStatus.online.pet_offline, undefined);
+
+  // Test 1v1 con pareja conectada: Angel reta a Michi -> Nicole entra automático en duel_spectate
+  const incSpecP = waitForMessage(wsNeighbor, (m) => m.t === 'duel_incoming');
+  wsAngel.send(JSON.stringify({ t: 'duel_invite', targetPetId: 'pet_michi', gameKey: 'p2p_pong' }));
+  const incSpec = await incSpecP;
+  const specStartP = waitForMessage(wsNicole, (m) => m.t === 'duel_spectate');
+  const hostStartP = waitForMessage(wsAngel, (m) => m.t === 'duel_start');
+  wsNeighbor.send(JSON.stringify({ t: 'duel_response', inviteId: incSpec.inviteId, accept: true }));
+  const [specStart, hostStart] = await Promise.all([specStartP, hostStartP]);
+  assert.strictEqual(specStart.duelId, hostStart.duelId);
+
+  // El espectador recibe duel_msg en vivo
+  const specRelayP = waitForMessage(wsNicole, (m) => m.t === 'duel_msg');
+  wsAngel.send(JSON.stringify({ t: 'duel_msg', duelId: hostStart.duelId, payload: { t: 's', p: 1 } }));
+  const specRelay = await specRelayP;
+  assert.strictEqual(specRelay.payload.p, 1);
+
+  // Al salir el jugador, el espectador también recibe duel_ended
+  const specEndP = waitForMessage(wsNicole, (m) => m.t === 'duel_ended');
+  wsAngel.send(JSON.stringify({ t: 'duel_leave', duelId: hostStart.duelId }));
+  await specEndP;
+
+  // Test 2v2: Angel + Nicole vs Michi -> Nicole recibe duel_start con slot 1 (jugadora activa!)
+  const inc2v2P = waitForMessage(wsNeighbor, (m) => m.t === 'duel_incoming');
+  wsAngel.send(JSON.stringify({ t: 'duel_invite', targetPetId: 'pet_michi', gameKey: 'p2p_2v2_tira_cuerda' }));
+  const inc2v2 = await inc2v2P;
+  const nicole2v2P = waitForMessage(wsNicole, (m) => m.t === 'duel_start');
+  const angel2v2P = waitForMessage(wsAngel, (m) => m.t === 'duel_start');
+  wsNeighbor.send(JSON.stringify({ t: 'duel_response', inviteId: inc2v2.inviteId, accept: true }));
+  const [nicole2v2, angel2v2] = await Promise.all([nicole2v2P, angel2v2P]);
+  assert.strictEqual(nicole2v2.mode, '2v2');
+  assert.strictEqual(nicole2v2.slot, 1);
+  assert.strictEqual(angel2v2.slot, 0);
+  wsAngel.send(JSON.stringify({ t: 'duel_leave', duelId: angel2v2.duelId }));
+
   // Angel sale -> Saguate SIGUE en el parque porque Nicole sigue adentro (onlineOwners baja a 1)
   const nicoleDownP = waitForMessage(wsNicole, (m) => m.t === 'peer_update' && m.id === 'pet_saguate');
   wsAngel.close();
