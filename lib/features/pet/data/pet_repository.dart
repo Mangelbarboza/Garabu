@@ -663,6 +663,44 @@ class PetRepository {
     }
   }
 
+  /// Compra rápida por lote (1 sola escritura en Firestore para múltiples toques / mantener presionado).
+  Future<void> buyFoodBatch({
+    required String petId,
+    required Map<String, int> quantities,
+    required int totalCost,
+  }) async {
+    if (quantities.isEmpty) return;
+    final current = await getPet(petId);
+    final currentCoins = current?.coins ?? 120;
+    final actualCost = totalCost.clamp(0, currentCoins);
+    final inventory = Map<String, int>.from(current?.foodInventory ?? {});
+    quantities.forEach((key, qty) {
+      if (qty > 0) {
+        inventory[key] = (inventory[key] ?? 0) + qty;
+      }
+    });
+    final newCoins = (currentCoins - actualCost).clamp(0, 999999);
+    final now = DateTime.now();
+
+    if (_firestore != null) {
+      await _firestore!.collection('pets').doc(petId).set({
+        'foodInventory': inventory,
+        'coins': newCoins,
+        'updatedAt': now.toIso8601String(),
+      }, SetOptions(merge: true));
+    } else {
+      if (_mockPets.containsKey(petId)) {
+        final updated = _mockPets[petId]!.copyWith(
+          foodInventory: inventory,
+          coins: newCoins,
+          updatedAt: now,
+        );
+        _mockPets[petId] = updated;
+        _mockControllers[petId]?.add(updated);
+      }
+    }
+  }
+
   /// Monedas: Agregar monedas (ganadas en minijuegos)
   Future<void> addCoins({
     required String petId,
@@ -763,23 +801,29 @@ class PetRepository {
     }
     final now = DateTime.now();
     final foodInfo = findFoodInfoByKey(fruitKey);
+    final isEnergyPotion = foodInfo?.isEnergyPotion == true;
     final isDrink = foodInfo?.isDrink ?? (fruitKey == 'agua');
     final boost = foodInfo?.restoreAmount ??
         (isDrink ? PetModel.kWaterThirstBoost : PetModel.kFruitHungerBoost);
 
-    final nextHunger = isDrink
+    final nextHunger = (isDrink || isEnergyPotion)
         ? (current?.hungerValue ?? 1.0)
         : ((current?.hungerAt(now) ?? 0.7) + boost).clamp(0.05, 1.0);
-    final nextThirst = isDrink
+    final nextThirst = (isDrink && !isEnergyPotion)
         ? ((current?.thirstAt(now) ?? 0.65) + boost).clamp(0.05, 1.0)
         : (current?.thirstValue ?? 1.0);
+    final nextEnergy = isEnergyPotion ? 1.0 : (current?.energyValue ?? 1.0);
 
     if (_firestore != null) {
       final updateData = <String, dynamic>{
         'foodInventory': inventory,
         'updatedAt': now.toIso8601String(),
       };
-      if (isDrink) {
+      if (isEnergyPotion) {
+        updateData['energyValue'] = 1.0;
+        updateData['lastSleptAt'] = now.toIso8601String();
+        updateData['isSleeping'] = false;
+      } else if (isDrink) {
         updateData['thirstValue'] = nextThirst;
         updateData['lastWateredAt'] = now.toIso8601String();
       } else {
@@ -791,10 +835,13 @@ class PetRepository {
       if (_mockPets.containsKey(petId)) {
         final updated = _mockPets[petId]!.copyWith(
           foodInventory: inventory,
-          hungerValue: isDrink ? current?.hungerValue : nextHunger,
-          lastFedAt: isDrink ? current?.lastFedAt : now,
-          thirstValue: isDrink ? nextThirst : current?.thirstValue,
-          lastWateredAt: isDrink ? now : current?.lastWateredAt,
+          hungerValue: (isDrink || isEnergyPotion) ? current?.hungerValue : nextHunger,
+          lastFedAt: (isDrink || isEnergyPotion) ? current?.lastFedAt : now,
+          thirstValue: (isDrink && !isEnergyPotion) ? nextThirst : current?.thirstValue,
+          lastWateredAt: (isDrink && !isEnergyPotion) ? now : current?.lastWateredAt,
+          energyValue: isEnergyPotion ? nextEnergy : current?.energyValue,
+          lastSleptAt: isEnergyPotion ? now : current?.lastSleptAt,
+          isSleeping: isEnergyPotion ? false : current?.isSleeping,
           updatedAt: now,
         );
         _mockPets[petId] = updated;

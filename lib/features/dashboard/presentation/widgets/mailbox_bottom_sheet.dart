@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/l10n/app_strings.dart';
 import '../../../../core/theme/garabu_theme.dart';
 import '../../../auth/data/auth_repository.dart';
 import '../../../lobby/domain/couple_model.dart';
@@ -23,6 +24,7 @@ class MailboxBottomSheet extends ConsumerWidget {
   }
 
   void _openWriteLetterDialog(BuildContext context, WidgetRef ref) {
+    final s = ref.read(appStringsProvider);
     final currentUser = ref.read(currentUserProvider);
     final textController = TextEditingController();
 
@@ -31,13 +33,13 @@ class MailboxBottomSheet extends ConsumerWidget {
       builder: (ctx) => AlertDialog(
         backgroundColor: GarabuTheme.cardSurface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.mark_email_unread_outlined, color: GarabuTheme.primaryBrown),
-            SizedBox(width: 8),
+            const Icon(Icons.mark_email_unread_outlined, color: GarabuTheme.primaryBrown),
+            const SizedBox(width: 8),
             Text(
-              'Escribir Carta',
-              style: TextStyle(
+              s.tr('Escribir Carta', 'Write a Letter'),
+              style: const TextStyle(
                 color: GarabuTheme.deepEspresso,
                 fontWeight: FontWeight.bold,
                 fontSize: 18,
@@ -51,8 +53,14 @@ class MailboxBottomSheet extends ConsumerWidget {
           children: [
             Text(
               couple.isSoloMode
-                  ? 'Escribe una nota o recuerdo personal para tu buzón:'
-                  : 'Escríbele una nota especial a tu pareja:',
+                  ? s.tr(
+                      'Escribe una nota o recuerdo personal para tu buzón:',
+                      'Write a personal note or memory for your mailbox:',
+                    )
+                  : s.tr(
+                      'Escríbele una nota especial a tu pareja:',
+                      'Write a special note to your partner:',
+                    ),
               style: const TextStyle(color: GarabuTheme.textSecondary, fontSize: 13),
             ),
             const SizedBox(height: 12),
@@ -67,8 +75,8 @@ class MailboxBottomSheet extends ConsumerWidget {
                 controller: textController,
                 maxLines: 5,
                 autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: 'Querido amor...',
+                decoration: InputDecoration(
+                  hintText: s.tr('Querido amor...', 'Dear love...'),
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
@@ -81,11 +89,11 @@ class MailboxBottomSheet extends ConsumerWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancelar', style: TextStyle(color: GarabuTheme.textSecondary)),
+            child: Text(s.cancel, style: const TextStyle(color: GarabuTheme.textSecondary)),
           ),
           ElevatedButton.icon(
             icon: const Icon(Icons.send_rounded, size: 16),
-            label: const Text('Enviar carta'),
+            label: Text(s.tr('Enviar carta', 'Send letter')),
             onPressed: () async {
               final content = textController.text.trim();
               if (content.isEmpty) return;
@@ -94,15 +102,15 @@ class MailboxBottomSheet extends ConsumerWidget {
               await mailboxRepo.sendLetter(
                 coupleId: couple.id,
                 senderId: currentUser?.id ?? 'user',
-                senderName: currentUser?.name ?? 'Tu pareja',
+                senderName: currentUser?.name ?? s.tr('Tu pareja', 'Your partner'),
                 content: content,
               );
 
               if (context.mounted) {
                 Navigator.of(ctx).pop();
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('¡Carta depositada en el buzón!'),
+                  SnackBar(
+                    content: Text(s.tr('¡Carta depositada en el buzón!', 'Letter dropped in mailbox!')),
                     backgroundColor: GarabuTheme.primaryBrown,
                   ),
                 );
@@ -116,6 +124,7 @@ class MailboxBottomSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(appStringsProvider);
     final lettersAsync = ref.watch(lettersProvider(couple.id));
     final currentUser = ref.watch(currentUserProvider);
 
@@ -154,9 +163,9 @@ class MailboxBottomSheet extends ConsumerWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Buzón de Cartas',
-                    style: TextStyle(
+                  Text(
+                    s.tr('Buzón de Cartas', 'Mailbox'),
+                    style: const TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.bold,
                       color: GarabuTheme.deepEspresso,
@@ -165,8 +174,8 @@ class MailboxBottomSheet extends ConsumerWidget {
                   const SizedBox(height: 2),
                   Text(
                     couple.isSoloMode
-                        ? 'Tu diario de notas y cartas personales'
-                        : 'Notas y mensajes privados entre ustedes',
+                        ? s.tr('Tu diario de notas y cartas personales', 'Your personal journal & notes')
+                        : s.tr('Notas y mensajes privados entre ustedes', 'Private notes and messages between you two'),
                     style: const TextStyle(
                       fontSize: 13,
                       color: GarabuTheme.textSecondary,
@@ -180,7 +189,7 @@ class MailboxBottomSheet extends ConsumerWidget {
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
                 icon: const Icon(Icons.edit_note_rounded, size: 18),
-                label: const Text('Escribir', style: TextStyle(fontSize: 13)),
+                label: Text(s.tr('Escribir', 'Write'), style: const TextStyle(fontSize: 13)),
                 onPressed: () => _openWriteLetterDialog(context, ref),
               ),
             ],
@@ -204,24 +213,27 @@ class MailboxBottomSheet extends ConsumerWidget {
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(color: GarabuTheme.warmSand),
                     ),
-                    child: const Column(
+                    child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.mail_outline_rounded, size: 40, color: GarabuTheme.primaryBrown),
-                        SizedBox(height: 12),
+                        const Icon(Icons.mail_outline_rounded, size: 40, color: GarabuTheme.primaryBrown),
+                        const SizedBox(height: 12),
                         Text(
-                          'El buzón está vacío',
-                          style: TextStyle(
+                          s.tr('El buzón está vacío', 'Mailbox is empty'),
+                          style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
                             color: GarabuTheme.deepEspresso,
                           ),
                         ),
-                        SizedBox(height: 4),
+                        const SizedBox(height: 4),
                         Text(
-                          '¡Sé la primera persona en dejarle una carta de amor a tu pareja!',
+                          s.tr(
+                            '¡Sé la primera persona en dejarle una carta!',
+                            'Be the first to leave a sweet letter!',
+                          ),
                           textAlign: TextAlign.center,
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontSize: 13,
                             color: GarabuTheme.textSecondary,
                           ),
@@ -285,7 +297,9 @@ class MailboxBottomSheet extends ConsumerWidget {
                                     ),
                                     const SizedBox(width: 6),
                                     Text(
-                                      isMyLetter ? 'De ti' : 'De ${letter.senderName}',
+                                      isMyLetter
+                                          ? s.tr('De ti', 'From you')
+                                          : s.tr('De ${letter.senderName}', 'From ${letter.senderName}'),
                                       style: const TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.bold,

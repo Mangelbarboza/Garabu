@@ -388,7 +388,7 @@ class Park2v2LobbyOverlay extends ConsumerWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              p2pGameDisplayTitle(lobby.gameKey),
+                              p2pGameDisplayTitle(lobby.gameKey, isEn: s.isEn),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(

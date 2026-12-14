@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/l10n/app_strings.dart';
 import '../../../../core/services/audio_service.dart';
 import '../../../../core/theme/garabu_theme.dart';
 import '../../../../core/widgets/garabu_image.dart';
@@ -121,6 +122,7 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final s = ref.watch(appStringsProvider);
     final petAsync = ref.watch(currentPetProvider(widget.pet.id));
     final livePet = petAsync.value ?? widget.pet;
     final closet = livePet.closet;
@@ -175,16 +177,19 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Clóset de Garabu',
-                        style: TextStyle(
+                      Text(
+                        s.tr('Clóset de Garabu', "Garabu's Wardrobe"),
+                        style: const TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.bold,
                           color: GarabuTheme.deepEspresso,
                         ),
                       ),
                       Text(
-                        'Equipadas: ${_localEquippedIds.length}/5 · Espacio: ${closet.length}/$kMaxClosetSlots',
+                        s.tr(
+                          'Equipadas: ${_localEquippedIds.length}/5 · Espacio: ${closet.length}/$kMaxClosetSlots',
+                          'Equipped: ${_localEquippedIds.length}/5 · Slots: ${closet.length}/$kMaxClosetSlots',
+                        ),
                         style: const TextStyle(
                           fontSize: 12,
                           color: GarabuTheme.textSecondary,
@@ -204,20 +209,23 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
 
           // Cuadrícula de prendas (hasta 20 slots)
           if (closet.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24.0),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24.0),
               child: Column(
                 children: [
-                  Icon(Icons.dry_cleaning_rounded, size: 48, color: GarabuTheme.warmSand),
-                  SizedBox(height: 8),
+                  const Icon(Icons.dry_cleaning_rounded, size: 48, color: GarabuTheme.warmSand),
+                  const SizedBox(height: 8),
                   Text(
-                    'Tu clóset está vacío.',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: GarabuTheme.deepEspresso),
+                    s.tr('Tu clóset está vacío.', 'Your wardrobe is empty.'),
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: GarabuTheme.deepEspresso),
                   ),
-                  SizedBox(height: 4),
+                  const SizedBox(height: 4),
                   Text(
-                    '¡Dibuja una prenda o visita la tienda de ropa!',
-                    style: TextStyle(fontSize: 12.5, color: GarabuTheme.textSecondary),
+                    s.tr(
+                      '¡Dibuja una prenda o visita la tienda de ropa!',
+                      'Draw an outfit or visit the clothing shop!',
+                    ),
+                    style: const TextStyle(fontSize: 12.5, color: GarabuTheme.textSecondary),
                   ),
                 ],
               ),
@@ -357,7 +365,10 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
                 child: OutlinedButton.icon(
                   onPressed: isFull ? null : () => _openDrawNewGarment(livePet),
                   icon: const Icon(Icons.brush_rounded, size: 17),
-                  label: const Text('Dibujar Prenda', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
+                  label: Text(
+                    s.tr('Dibujar Prenda', 'Draw Outfit'),
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                  ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: GarabuTheme.primaryBrown,
                     side: BorderSide(
@@ -377,7 +388,10 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
                     ShopBottomSheet.show(context: context, pet: livePet, initialTab: 1);
                   },
                   icon: const Icon(Icons.shopping_bag_rounded, size: 17),
-                  label: const Text('Comprar Ropa', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
+                  label: Text(
+                    s.tr('Comprar Ropa', 'Buy Clothes'),
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                  ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: GarabuTheme.primaryBrown,
                     foregroundColor: Colors.white,
@@ -394,16 +408,19 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
           OutlinedButton.icon(
             onPressed: () {
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Ampliar el espacio del clóset estará disponible próximamente.'),
-                  duration: Duration(seconds: 2),
+                SnackBar(
+                  content: Text(s.tr(
+                    'Ampliar el espacio del clóset estará disponible próximamente.',
+                    'Expanding wardrobe space will be available soon.',
+                  )),
+                  duration: const Duration(seconds: 2),
                 ),
               );
             },
             icon: const Icon(Icons.add_box_outlined, size: 17),
-            label: const Text(
-              'Comprar más espacio (Próximamente)',
-              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+            label: Text(
+              s.tr('Comprar más espacio (Próximamente)', 'Buy more slots (Coming soon)'),
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
             ),
             style: OutlinedButton.styleFrom(
               foregroundColor: GarabuTheme.textSecondary,

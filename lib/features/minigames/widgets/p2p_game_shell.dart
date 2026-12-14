@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/l10n/app_strings.dart';
 import '../../../core/services/audio_service.dart';
 import '../../../core/services/p2p_game_service.dart';
 import '../../../core/theme/garabu_theme.dart';
@@ -230,39 +231,39 @@ class _GarabuReactionFacePainter extends CustomPainter {
       oldDelegate.type != type;
 }
 
-/// Mapea gameKey -> título bonito para invitaciones y cabecera P2P.
-String p2pGameDisplayTitle(String gameKey) {
+/// Mapea gameKey -> título bonito (ES / EN) para invitaciones y cabecera P2P.
+String p2pGameDisplayTitle(String gameKey, {bool isEn = false}) {
   switch (gameKey) {
     case 'garabu_hockey':
       return 'Garabu Hockey';
     case 'p2p_uno_frutal':
-      return 'UNO Frutal';
+      return isEn ? 'Fruit UNO' : 'UNO Frutal';
     case 'p2p_conecta4':
-      return 'Conecta 4';
+      return isEn ? 'Connect 4' : 'Conecta 4';
     case 'p2p_batalla_naval':
-      return 'Batalla Naval';
+      return isEn ? 'Battleship' : 'Batalla Naval';
     case 'p2p_othello':
-      return 'Othello Frutal';
+      return isEn ? 'Fruit Othello' : 'Othello Frutal';
     case 'p2p_memorama_duelo':
-      return 'Memorama Duelo';
+      return isEn ? 'Memory Duel' : 'Memorama Duelo';
     case 'p2p_pong':
-      return 'Ping-Pong Garabu';
+      return 'Garabu Pong';
     case 'p2p_penales':
-      return 'Penales Garabu';
+      return isEn ? 'Penalty Kicks' : 'Penales Garabu';
     case 'p2p_tiro_blanco':
-      return 'Tiro al Blanco';
+      return isEn ? 'Bullseye Darts' : 'Tiro al Blanco';
     case 'p2p_duelo_reflejos':
-      return 'Duelo de Reflejos';
+      return isEn ? 'Reflex Duel' : 'Duelo de Reflejos';
     case 'p2p_futbol_chapas':
-      return 'Fútbol Chapas';
+      return isEn ? 'Flick Soccer' : 'Fútbol Chapas';
     case 'p2p_2v2_hockey':
-      return 'Hockey Dobles 2v2';
+      return isEn ? '2v2 Air Hockey' : 'Hockey Dobles 2v2';
     case 'p2p_2v2_guerra_frutas':
-      return 'Guerra Frutal 2v2';
+      return isEn ? '2v2 Fruit War' : 'Guerra Frutal 2v2';
     case 'p2p_2v2_tira_cuerda':
-      return 'Tira y Afloja 2v2';
+      return isEn ? '2v2 Tug of War' : 'Tira y Afloja 2v2';
     default:
-      return 'Juego P2P';
+      return isEn ? 'Live Match' : 'Juego P2P';
   }
 }
 
@@ -502,19 +503,20 @@ class P2PRoomController {
   }
 
   String statusHeadline() {
+    final s = ref.read(appStringsProvider);
     switch (state) {
       case P2PConnectionState.gatheringOffer:
-        return 'Preparando sala P2P...';
+        return s.tr('Preparando sala P2P...', 'Preparing P2P room...');
       case P2PConnectionState.waitingForPartner:
-        return 'Esperando a $partnerName...';
+        return s.tr('Esperando a $partnerName...', 'Waiting for $partnerName...');
       case P2PConnectionState.connecting:
-        return 'Conectando con $partnerName...';
+        return s.tr('Conectando con $partnerName...', 'Connecting with $partnerName...');
       case P2PConnectionState.disconnected:
-        return '$partnerName salió de la sala';
+        return s.tr('$partnerName salió de la sala', '$partnerName left the room');
       case P2PConnectionState.error:
-        return 'Sin conexión P2P';
+        return s.tr('Sin conexión P2P', 'No P2P connection');
       default:
-        return p2pGameDisplayTitle(gameKey);
+        return p2pGameDisplayTitle(gameKey, isEn: s.isEn);
     }
   }
 

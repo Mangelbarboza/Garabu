@@ -198,7 +198,7 @@ class OfflineSyncService {
         petRepo: petRepo,
         lobbyRepo: lobbyRepo,
         reward: reward,
-      );
+      ).timeout(const Duration(seconds: 5));
       return false;
     } catch (e) {
       debugPrint('Fallo al sincronizar recompensa, guardando offline: $e');

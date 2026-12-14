@@ -148,6 +148,25 @@ void main() {
       controller!.commitPendingShape();
       await tester.pump();
       expect(controller!.hasPendingShape, false);
+
+      // Deshacer (undo) y Adelantar (redo) funcionan y restauran trazos
+      expect(controller!.canUndo, true);
+      expect(controller!.canRedo, false);
+      controller!.undo();
+      await tester.pump();
+      expect(controller!.canRedo, true);
+      controller!.redo();
+      await tester.pump();
+      expect(controller!.canRedo, false);
+      expect(controller!.canUndo, true);
+
+      // Incluso tras limpiar el lienzo se puede deshacer y rehacer
+      controller!.clear();
+      await tester.pump();
+      expect(controller!.canUndo, true);
+      controller!.undo();
+      await tester.pump();
+      expect(controller!.canRedo, true);
     });
 
     test('kMaxClosetSlots es 20', () {

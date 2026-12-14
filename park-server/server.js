@@ -8,6 +8,7 @@ const MAX_CHAT_LENGTH = 65;
 const MIN_CHAT_INTERVAL_MS = 850;
 const MIN_MOVE_INTERVAL_MS = 120;
 const INVITE_TTL_MS = 35000;
+const AFK_TIMEOUT_MS = Number(process.env.AFK_TIMEOUT_MS) || 30 * 60 * 1000; // 30 min sin actividad -> desconexión AFK
 
 /**
  * Salas en memoria: roomNumber -> Map<petId, PeerState>
@@ -438,6 +439,7 @@ function removeSocketFromRoom(ws) {
 
 wss.on('connection', (ws) => {
   ws.isAlive = true;
+  ws._lastActivityAt = Date.now();
   ws.on('pong', () => {
     ws.isAlive = true;
   });
@@ -456,6 +458,9 @@ wss.on('connection', (ws) => {
       sendJson(ws, { t: 'pong', ts: msg.ts || Date.now() });
       return;
     }
+
+    // Cualquier interacción real (join, moverse, chatear, retos, sala, etc.) reinicia el reloj AFK
+    ws._lastActivityAt = Date.now();
 
     if (msg.t === 'join') {
       removeSocketFromRoom(ws);
@@ -1186,10 +1191,19 @@ wss.on('connection', (ws) => {
 });
 
 const heartbeatTimer = setInterval(() => {
+  const now = Date.now();
   for (const ws of wss.clients) {
     if (ws.isAlive === false) {
       removeSocketFromRoom(ws);
       ws.terminate();
+      continue;
+    }
+    if (ws._parkMeta && now - (ws._lastActivityAt || now) >= AFK_TIMEOUT_MS) {
+      sendJson(ws, { t: 'afk_disconnect', reason: 'inactivity' });
+      removeSocketFromRoom(ws);
+      try {
+        ws.close(4001, 'afk');
+      } catch (_) {}
       continue;
     }
     ws.isAlive = false;

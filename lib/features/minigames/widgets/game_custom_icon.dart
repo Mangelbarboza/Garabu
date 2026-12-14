@@ -47,6 +47,8 @@ class GameCustomIcon extends StatelessWidget {
         return const Color(0xFF43A047);
       case 'garabu_run':
         return const Color(0xFF6D4C41);
+      case 'garabu_colinas':
+        return const Color(0xFFD84315);
       case 'brinca_nubes':
         return const Color(0xFF00ACC1);
       case 'vibora_frutal':
@@ -501,6 +503,22 @@ class _GameIconPainter extends CustomPainter {
           ..close();
         canvas.drawPath(flag, fill);
         canvas.drawLine(Offset(w * 0.50, h * 0.24), Offset(w * 0.50, h * 0.62), stroke);
+        break;
+
+      case 'garabu_colinas':
+        // Colina curva con carrito doodle encima
+        final hill = Path()
+          ..moveTo(w * 0.12, h * 0.80)
+          ..quadraticBezierTo(w * 0.46, h * 0.54, w * 0.88, h * 0.72);
+        canvas.drawPath(hill, stroke..strokeWidth = 2.4);
+        final carBody = RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.24, h * 0.36, w * 0.48, h * 0.20),
+          const Radius.circular(6),
+        );
+        canvas.drawRRect(carBody, softFill);
+        canvas.drawRRect(carBody, stroke..strokeWidth = 2.0);
+        canvas.drawCircle(Offset(w * 0.35, h * 0.59), w * 0.085, fill);
+        canvas.drawCircle(Offset(w * 0.63, h * 0.59), w * 0.085, fill);
         break;
 
       case 'tic_tac_toe':

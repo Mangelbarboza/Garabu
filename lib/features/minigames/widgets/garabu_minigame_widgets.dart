@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/l10n/app_strings.dart';
 import '../../../core/services/offline_sync_service.dart';
 import '../../../core/theme/garabu_theme.dart';
 import '../../../core/utils/image_utils.dart';
@@ -307,7 +309,8 @@ int balanceSoloGameCoins(int rawCoins) {
   return (16 + min(9, ((rawCoins - 20) / 14.0).round())).clamp(8, 25).toInt();
 }
 
-/// Envía recompensas offline/online y muestra el modal minimalista de fin de partida.
+/// Envía recompensas offline/online en segundo plano y muestra de inmediato el modal de fin de partida
+/// (evita cualquier congelamiento cuando Firestore tarda o está sin red).
 Future<void> finishSoloMinigame({
   required BuildContext context,
   required WidgetRef ref,
@@ -322,21 +325,31 @@ Future<void> finishSoloMinigame({
   final balancedCoins = balanceSoloGameCoins(coins);
   final authUser = ref.read(currentUserProvider);
   final userId = authUser?.id ?? couple?.user1Id;
+  final s = ref.read(appStringsProvider);
 
-  final savedOffline = await ref.read(offlineSyncServiceProvider).submitSoloGameReward(
-        petRepo: ref.read(petRepositoryProvider),
-        lobbyRepo: ref.read(lobbyRepositoryProvider),
-        reward: PendingSoloReward(
-          petId: pet.id,
-          coupleId: couple?.id,
-          userId: userId,
-          gameKey: gameKey,
-          score: score,
-          coins: balancedCoins,
-          exp: exp,
-          createdAt: DateTime.now(),
-        ),
-      );
+  // Sincronizar recompensas en segundo plano sin bloquear jamás el diálogo de Game Over
+  final offlineNotifier = ValueNotifier<bool>(false);
+  unawaited(
+    ref
+        .read(offlineSyncServiceProvider)
+        .submitSoloGameReward(
+          petRepo: ref.read(petRepositoryProvider),
+          lobbyRepo: ref.read(lobbyRepositoryProvider),
+          reward: PendingSoloReward(
+            petId: pet.id,
+            coupleId: couple?.id,
+            userId: userId,
+            gameKey: gameKey,
+            score: score,
+            coins: balancedCoins,
+            exp: exp,
+            createdAt: DateTime.now(),
+          ),
+        )
+        .then((savedOffline) {
+      offlineNotifier.value = savedOffline;
+    }).catchError((_) {}),
+  );
 
   if (!context.mounted) return;
 
@@ -351,7 +364,7 @@ Future<void> finishSoloMinigame({
     userId == couple?.user2Id ? score : 0,
   );
 
-  showDialog(
+  await showDialog(
     context: context,
     barrierDismissible: false,
     builder: (ctx) => AlertDialog(
@@ -411,7 +424,7 @@ Future<void> finishSoloMinigame({
                   const Icon(Icons.emoji_events_rounded, size: 15, color: Color(0xFFFFA000)),
                   const SizedBox(width: 6),
                   Text(
-                    '$u1 $rec1  ·  $u2 $rec2',
+                    couple.isSoloMode ? '$u1 $rec1' : '$u1 $rec1  ·  $u2 $rec2',
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
@@ -422,38 +435,55 @@ Future<void> finishSoloMinigame({
               ),
             ),
           ],
-          if (savedOffline) ...[
-            const SizedBox(height: 8),
-            const Icon(Icons.cloud_queue_rounded, size: 16, color: Color(0xFF0277BD)),
-          ],
+          ValueListenableBuilder<bool>(
+            valueListenable: offlineNotifier,
+            builder: (_, savedOffline, __) {
+              if (!savedOffline) return const SizedBox.shrink();
+              return const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Icon(Icons.cloud_queue_rounded, size: 16, color: Color(0xFF0277BD)),
+              );
+            },
+          ),
           const SizedBox(height: 18),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              IconButton.outlined(
+              OutlinedButton.icon(
                 onPressed: () {
                   Navigator.of(ctx).pop();
                   Navigator.of(context).pop();
                 },
-                icon: const Icon(Icons.home_rounded, color: GarabuTheme.deepEspresso),
-                style: IconButton.styleFrom(
+                icon: const Icon(Icons.home_rounded, size: 18, color: GarabuTheme.deepEspresso),
+                label: Text(
+                  s.tr('Casa', 'Home'),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: GarabuTheme.deepEspresso,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
                   side: const BorderSide(color: GarabuTheme.warmSand),
-                  padding: const EdgeInsets.all(12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 ),
               ),
-              const SizedBox(width: 14),
+              const SizedBox(width: 10),
               ElevatedButton.icon(
                 onPressed: () {
                   Navigator.of(ctx).pop();
                   onReplay();
                 },
-                icon: const Icon(Icons.replay_rounded, size: 20),
-                label: const Text('Otra', style: TextStyle(fontWeight: FontWeight.bold)),
+                icon: const Icon(Icons.replay_rounded, size: 19),
+                label: Text(
+                  s.tr('Reintentar', 'Retry'),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: GarabuTheme.primaryBrown,
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                 ),
               ),
             ],
@@ -462,4 +492,5 @@ Future<void> finishSoloMinigame({
       ),
     ),
   );
+  offlineNotifier.dispose();
 }

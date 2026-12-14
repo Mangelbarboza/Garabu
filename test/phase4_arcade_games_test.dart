@@ -43,8 +43,9 @@ void main() {
       expect(findMatch3Cells(noMatch, 4), isEmpty);
     });
 
-    testWidgets('GameCustomIcon renderiza los 16 íconos vectoriales sin errores', (tester) async {
+    testWidgets('GameCustomIcon renderiza todos los íconos vectoriales sin errores', (tester) async {
       const allIds = [
+        'garabu_colinas',
         'fusion_frutas',
         'atrapa_garabutos',
         'batalla_cosquillas',
@@ -86,7 +87,7 @@ void main() {
         ),
       );
 
-      expect(find.byType(GameCustomIcon), findsNWidgets(27));
+      expect(find.byType(GameCustomIcon), findsNWidgets(28));
       expect(tester.takeException(), isNull);
     });
 
@@ -144,6 +145,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Títulos visibles y botones minimalistas
+      expect(find.text('Garabu Colinas'), findsOneWidget);
       expect(find.text('Fusión de Frutas'), findsOneWidget);
       expect(find.text('Angel 420 · Nicole 380'), findsOneWidget);
       expect(find.text('!'), findsWidgets);
@@ -154,10 +156,10 @@ void main() {
       expect(find.textContaining('+40 EXP'), findsNothing);
       expect(find.textContaining('Jugar Atrapa Garabutos'), findsNothing);
 
-      // Al tocar "!" aparece el recuadro flotante de cómo jugar
+      // Al tocar "!" del primer juego (Garabu Colinas) aparece el recuadro flotante de cómo jugar
       await tester.tap(find.text('!').first);
       await tester.pump();
-      expect(find.textContaining('Deja caer frutas'), findsOneWidget);
+      expect(find.textContaining('colinas'), findsOneWidget);
 
       // Esperamos que el timer de auto-cierre se limpie
       await tester.pump(const Duration(seconds: 5));

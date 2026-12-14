@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/l10n/app_strings.dart';
 import '../../../../core/services/audio_service.dart';
 import '../../../../core/services/offline_sync_service.dart';
 import '../../../../core/services/p2p_game_service.dart';
@@ -17,6 +18,7 @@ import '../../../minigames/dibuja_adivina_screen.dart';
 import '../../../minigames/esquiva_lluvia_screen.dart';
 import '../../../minigames/frutas_match_screen.dart';
 import '../../../minigames/fusion_frutas_screen.dart';
+import '../../../minigames/garabu_colinas_screen.dart';
 import '../../../minigames/garabu_hockey_screen.dart';
 import '../../../minigames/garabu_run_screen.dart';
 import '../../../minigames/memoria_frutal_screen.dart';
@@ -42,20 +44,27 @@ import '../../../pet/domain/pet_model.dart';
 
 class _GameCatalogEntry {
   final String id;
-  final String title;
-  final String howToPlay;
+  final String titleEs;
+  final String titleEn;
+  final String howToPlayEs;
+  final String howToPlayEn;
   final bool requires6Fruits;
   final bool requiresWater;
   final Widget Function(PetModel pet, CoupleModel? couple) builder;
 
   const _GameCatalogEntry({
     required this.id,
-    required this.title,
-    required this.howToPlay,
+    required this.titleEs,
+    required this.titleEn,
+    required this.howToPlayEs,
+    required this.howToPlayEn,
     this.requires6Fruits = false,
     this.requiresWater = false,
     required this.builder,
   });
+
+  String title(AppStrings s) => s.isEn ? titleEn : titleEs;
+  String howToPlay(AppStrings s) => s.isEn ? howToPlayEn : howToPlayEs;
 }
 
 class GameCenterBottomSheet extends ConsumerStatefulWidget {
@@ -88,89 +97,123 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
 
   static final List<_GameCatalogEntry> _soloCatalog = [
     _GameCatalogEntry(
+      id: 'garabu_colinas',
+      titleEs: 'Garabu Colinas',
+      titleEn: 'Garabu Hills',
+      howToPlayEs: 'Conduce tu carrito por colinas, junta gasolina y frutas, y haz vueltas en el aire sin volcarte.',
+      howToPlayEn: 'Drive over hills, collect fuel and fruits, and pull off mid-air flips without flipping over.',
+      builder: (pet, couple) => GarabuColinasScreen(pet: pet, couple: couple),
+    ),
+    _GameCatalogEntry(
       id: 'fusion_frutas',
-      title: 'Fusión de Frutas',
-      howToPlay: 'Deja caer frutas y junta dos iguales para hacerlas crecer hasta crear el Vaso de Agua.',
+      titleEs: 'Fusión de Frutas',
+      titleEn: 'Fruit Merge',
+      howToPlayEs: 'Deja caer frutas y junta dos iguales para hacerlas crecer hasta crear el Vaso de Agua.',
+      howToPlayEn: 'Drop fruits and merge matching ones to grow them all the way to the Water Glass.',
       requires6Fruits: true,
       requiresWater: true,
       builder: (pet, couple) => FusionFrutasScreen(pet: pet, couple: couple),
     ),
     _GameCatalogEntry(
       id: 'atrapa_garabutos',
-      title: 'Atrapa Garabutos',
-      howToPlay: 'Mantén presionado para mover a tu Garabu. Atrapa frutas y corazones, esquiva bombas (3 vidas).',
+      titleEs: 'Atrapa Garabutos',
+      titleEn: 'Fruit Catcher',
+      howToPlayEs: 'Mantén presionado para mover a tu Garabu. Atrapa frutas y corazones, esquiva bombas (3 vidas).',
+      howToPlayEn: 'Hold and drag to move your Garabu. Catch fruits and hearts, dodge bombs (3 lives).',
       requires6Fruits: true,
       builder: (pet, couple) => AtrapaGarabutosScreen(pet: pet, couple: couple),
     ),
     _GameCatalogEntry(
       id: 'batalla_cosquillas',
-      title: 'Batalla de Cosquillas',
-      howToPlay: 'Toca rápido las pulguitas sobre tu Garabu para llenar la barra de risas x2.',
+      titleEs: 'Batalla de Cosquillas',
+      titleEn: 'Tickle Battle',
+      howToPlayEs: 'Toca rápido las pulguitas sobre tu Garabu para llenar la barra de risas x2.',
+      howToPlayEn: 'Tap fleas quickly on your Garabu to fill the x2 giggle fever bar.',
       builder: (pet, couple) => BatallaCosquillasScreen(pet: pet, couple: couple),
     ),
     _GameCatalogEntry(
       id: 'salto_garabu',
-      title: 'Salto Garabu',
-      howToPlay: 'Toca la pantalla para impulsar a tu Garabu entre las columnas y recoger frutas.',
+      titleEs: 'Salto Garabu',
+      titleEn: 'Garabu Flap',
+      howToPlayEs: 'Toca la pantalla para impulsar a tu Garabu entre las columnas y recoger frutas.',
+      howToPlayEn: 'Tap the screen to fly between columns and collect fruits.',
       builder: (pet, couple) => SaltoGarabuScreen(pet: pet, couple: couple),
     ),
     _GameCatalogEntry(
       id: 'garabu_run',
-      title: 'Garabu Run',
-      howToPlay: 'Toca para saltar obstáculos (permite doble salto) y atrapa frutas en el aire.',
+      titleEs: 'Garabu Run',
+      titleEn: 'Garabu Run',
+      howToPlayEs: 'Toca para saltar obstáculos, desliza abajo para agacharte y junta corazones.',
+      howToPlayEn: 'Tap to jump obstacles, swipe down to duck, and grab hearts.',
       builder: (pet, couple) => GarabuRunScreen(pet: pet, couple: couple),
     ),
     _GameCatalogEntry(
       id: 'brinca_nubes',
-      title: 'Brinca Nubes',
-      howToPlay: 'Desliza de lado a lado para guiar a tu Garabu saltando cada vez más alto.',
+      titleEs: 'Brinca Nubes',
+      titleEn: 'Cloud Jumper',
+      howToPlayEs: 'Desliza de lado a lado para guiar a tu Garabu desde el pasto hasta el espacio.',
+      howToPlayEn: 'Slide side to side to bounce your Garabu from the meadow all the way to space.',
       builder: (pet, couple) => BrincaNubesScreen(pet: pet, couple: couple),
     ),
     _GameCatalogEntry(
       id: 'torre_garabu',
-      title: 'Torre Garabu',
-      howToPlay: 'Toca en el instante exacto para apilar cada bloque y subir a tu Garabu lo más alto posible.',
+      titleEs: 'Torre Garabu',
+      titleEn: 'Garabu Tower',
+      howToPlayEs: 'Toca en el instante exacto para apilar cada bloque y subir lo más alto posible.',
+      howToPlayEn: 'Tap at the exact moment to stack blocks and climb as high as possible.',
       builder: (pet, couple) => TorreGarabuScreen(pet: pet, couple: couple),
     ),
     _GameCatalogEntry(
       id: 'esquiva_lluvia',
-      title: 'Esquiva Lluvia',
-      howToPlay: 'Arrastra a tu Garabu libremente por todo el cuaderno esquivando rayos y recogiendo estrellas.',
+      titleEs: 'Esquiva Lluvia',
+      titleEn: 'Storm Dodge',
+      howToPlayEs: 'Arrastra a tu Garabu por el cuaderno esquivando rayos y recogiendo estrellas.',
+      howToPlayEn: 'Drag your Garabu freely to dodge lightning bolts and collect stars.',
       builder: (pet, couple) => EsquivaLluviaScreen(pet: pet, couple: couple),
     ),
     _GameCatalogEntry(
       id: 'vibora_frutal',
-      title: 'Víbora Frutal',
-      howToPlay: 'Desliza para dirigir a tu Garabu comiendo frutas sin chocar contigo ni con los bordes.',
+      titleEs: 'Víbora Frutal',
+      titleEn: 'Fruit Snake',
+      howToPlayEs: 'Desliza para dirigir a tu Garabu comiendo frutas sin chocar contigo ni los bordes.',
+      howToPlayEn: 'Swipe to guide your Garabu eating fruits without hitting walls or yourself.',
       requires6Fruits: true,
       builder: (pet, couple) => ViboraFrutalScreen(pet: pet, couple: couple),
     ),
     _GameCatalogEntry(
       id: 'frutas_match',
-      title: 'Frutas Match-3',
-      howToPlay: 'Intercambia frutas vecinas para alinear 3 o más iguales y crear combos en 20 movimientos.',
+      titleEs: 'Frutas Match-3',
+      titleEn: 'Fruit Match-3',
+      howToPlayEs: 'Desliza frutas vecinas para alinear 3, 4 o 5 iguales y activar poderes.',
+      howToPlayEn: 'Swipe neighboring fruits to match 3, 4, or 5 in a row and unleash power-ups.',
       requires6Fruits: true,
       builder: (pet, couple) => FrutasMatchScreen(pet: pet, couple: couple),
     ),
     _GameCatalogEntry(
       id: 'corta_frutas',
-      title: 'Corta Frutas',
-      howToPlay: 'Desliza el dedo para rebanar las frutas en el aire sin tocar las bombas (3 vidas).',
+      titleEs: 'Corta Frutas',
+      titleEn: 'Fruit Slicer',
+      howToPlayEs: 'Desliza el dedo para rebanar las frutas en el aire sin tocar las bombas (3 vidas).',
+      howToPlayEn: 'Swipe across the screen to slice flying fruits and avoid bombs (3 lives).',
       requires6Fruits: true,
       builder: (pet, couple) => CortaFrutasScreen(pet: pet, couple: couple),
     ),
     _GameCatalogEntry(
       id: 'memoria_frutal',
-      title: 'Memoria Frutal',
-      howToPlay: 'Voltea cartas y encuentra todas las parejas de frutas y a tu Garabu en pocos intentos.',
+      titleEs: 'Memoria Frutal',
+      titleEn: 'Fruit Memory',
+      howToPlayEs: 'Voltea cartas y encuentra todas las parejas de frutas y a tu Garabu.',
+      howToPlayEn: 'Flip cards to match all pairs of fruits and your Garabu.',
       requires6Fruits: true,
       requiresWater: true,
       builder: (pet, couple) => MemoriaFrutalScreen(pet: pet, couple: couple),
     ),
     _GameCatalogEntry(
       id: 'simon_garabu',
-      title: 'Simón Garabu',
-      howToPlay: 'Observa qué frutas ilumina tu Garabu y repite la secuencia en el mismo orden.',
+      titleEs: 'Simón Garabu',
+      titleEn: 'Garabu Simon',
+      howToPlayEs: 'Observa qué frutas ilumina tu Garabu y repite la secuencia en el mismo orden.',
+      howToPlayEn: 'Watch which fruits light up and repeat the sequence in the same order.',
       requires6Fruits: true,
       builder: (pet, couple) => SimonGarabuScreen(pet: pet, couple: couple),
     ),
@@ -266,6 +309,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
     List<FruitInfo> missingFruits,
     String gameTitle,
   ) {
+    final s = ref.read(appStringsProvider);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -291,9 +335,12 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Dibuja primero las frutas que faltan:',
-              style: TextStyle(fontSize: 13, color: GarabuTheme.textSecondary),
+            Text(
+              s.tr(
+                'Dibuja primero las frutas que faltan:',
+                'Draw the missing fruits first:',
+              ),
+              style: const TextStyle(fontSize: 13, color: GarabuTheme.textSecondary),
             ),
             const SizedBox(height: 12),
             Wrap(
@@ -306,7 +353,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
                     child: Icon(Icons.edit_rounded, size: 14, color: fruit.color),
                   ),
                   label: Text(
-                    fruit.name,
+                    fruit.localizedName(isEn: s.isEn),
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
@@ -332,7 +379,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cerrar', style: TextStyle(color: GarabuTheme.primaryBrown)),
+            child: Text(s.close, style: const TextStyle(color: GarabuTheme.primaryBrown)),
           ),
         ],
       ),
@@ -340,11 +387,12 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
   }
 
   void _launchSoloEntry(PetModel livePet, _GameCatalogEntry entry) {
+    final s = ref.read(appStringsProvider);
     ref.read(audioServiceProvider).playTap();
     if (entry.requires6Fruits) {
       final missing = getMissingFruitsForGame(livePet, includeWater: entry.requiresWater);
       if (missing.isNotEmpty) {
-        _showMissingFruitsDialog(context, livePet, missing, entry.title);
+        _showMissingFruitsDialog(context, livePet, missing, entry.title(s));
         return;
       }
     }
@@ -356,6 +404,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final s = ref.watch(appStringsProvider);
     final livePet = ref.watch(currentPetProvider(widget.pet.id)).value ?? widget.pet;
     final liveCouple = widget.couple != null
         ? (ref.watch(currentCoupleProvider(widget.couple!.id)).value ?? widget.couple)
@@ -395,9 +444,9 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
               children: [
                 const Icon(Icons.sports_esports_rounded, size: 24, color: GarabuTheme.primaryBrown),
                 const SizedBox(width: 8),
-                const Text(
-                  'Juegos',
-                  style: TextStyle(
+                Text(
+                  s.games,
+                  style: const TextStyle(
                     fontSize: 19,
                     fontWeight: FontWeight.bold,
                     color: GarabuTheme.deepEspresso,
@@ -422,11 +471,19 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
               child: Row(
                 children: [
                   Expanded(
-                    child: _buildTabButton(index: 0, icon: Icons.person_rounded, title: 'Solitario'),
+                    child: _buildTabButton(
+                      index: 0,
+                      icon: Icons.person_rounded,
+                      title: s.tr('Solitario', 'Solo'),
+                    ),
                   ),
                   const SizedBox(width: 6),
                   Expanded(
-                    child: _buildTabButton(index: 1, icon: Icons.favorite_rounded, title: 'Pareja'),
+                    child: _buildTabButton(
+                      index: 1,
+                      icon: Icons.favorite_rounded,
+                      title: s.tr('Pareja', 'Couple'),
+                    ),
                   ),
                 ],
               ),
@@ -479,15 +536,15 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
 
                         return _buildMinimalGameTile(
                           gameId: entry.id,
-                          title: entry.title,
+                          title: entry.title(s),
                           recordText: recordStr,
-                          howToPlay: entry.howToPlay,
+                          howToPlay: entry.howToPlay(s),
                           needsDrawingHint: hasMissing,
                           onPlay: () => _launchSoloEntry(livePet, entry),
                         );
                       },
                     )
-                  : _buildCoupleList(livePet, liveCouple, u1, u2, isOnline),
+                  : _buildCoupleList(livePet, liveCouple, u1, u2, isOnline, s),
             ),
           ],
         ),
@@ -501,6 +558,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
     String u1,
     String u2,
     bool isOnline,
+    AppStrings s,
   ) {
     final myUid = ref.read(currentUserProvider)?.id ??
         ref.read(authRepositoryProvider).currentUser?.id;
@@ -527,14 +585,14 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         builder: (ctx) => AlertDialog(
           backgroundColor: GarabuTheme.paperWhite,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.people_outline_rounded, color: GarabuTheme.primaryBrown),
-              SizedBox(width: 8),
+              const Icon(Icons.people_outline_rounded, color: GarabuTheme.primaryBrown),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'No tienes con quién jugar',
-                  style: TextStyle(
+                  s.tr('No tienes con quién jugar', 'No one to play with yet'),
+                  style: const TextStyle(
                     fontSize: 16.5,
                     fontWeight: FontWeight.bold,
                     color: GarabuTheme.deepEspresso,
@@ -543,9 +601,12 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
               ),
             ],
           ),
-          content: const Text(
-            'Los juegos de pareja requieren otra persona real (sin bots). Puedes enlazar una pareja o enviar un pase de visita de 24 h desde Ajustes, o entrar al Parquecito para jugar con otros jugadores.',
-            style: TextStyle(
+          content: Text(
+            s.tr(
+              'Los juegos de pareja requieren otra persona real (sin bots). Puedes enlazar una pareja o enviar un pase de visita de 24 h desde Ajustes, o entrar al Parquecito para jugar con otros jugadores.',
+              'Couple games require another real player (no bots). Link a partner or send a 24h guest pass in Settings, or head to the Park to challenge other players.',
+            ),
+            style: const TextStyle(
               fontSize: 13.5,
               color: GarabuTheme.textSecondary,
               height: 1.4,
@@ -560,7 +621,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
                 elevation: 0,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
               ),
-              child: const Text('Entendido'),
+              child: Text(s.tr('Entendido', 'Got it')),
             ),
           ],
         ),
@@ -569,7 +630,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
 
     String? winsRecord(String key) {
       if (liveCouple == null) return null;
-      if (isSoloNoGuest) return 'Requiere pareja o visita 24 h';
+      if (isSoloNoGuest) return s.tr('Requiere pareja o visita 24 h', 'Requires partner or 24h visit');
       final r1 = liveCouple.gameRecords['${key}_${liveCouple.user1Id}'] ?? 0;
       final r2 = liveCouple.gameRecords['${key}_${liveCouple.user2Id}'] ?? 0;
       return '$u1 $r1 · $u2 $r2';
@@ -578,68 +639,101 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
     final p2pEntries = <({String id, String title, String howToPlay, Widget Function() builder})>[
       (
         id: 'garabu_hockey',
-        title: 'Garabu Hockey',
-        howToPlay: 'Air Hockey en vivo P2P (0 Firebase en partida). Primero en llegar a 7 goles gana.',
+        title: s.tr('Garabu Hockey', 'Garabu Hockey'),
+        howToPlay: s.tr(
+          'Air Hockey en vivo P2P. Primero en llegar a 7 goles gana.',
+          'Live P2P Air Hockey. First to 7 goals wins.',
+        ),
         builder: () => GarabuHockeyScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_uno_frutal',
-        title: 'UNO Frutal',
-        howToPlay: 'UNO en vivo con tus frutas, +2, salta y comodines de agua. ¡Queda sin cartas primero!',
+        title: s.tr('UNO Frutal', 'Fruit UNO'),
+        howToPlay: s.tr(
+          'UNO en vivo con tus frutas, +2, salta y comodines de agua. ¡Queda sin cartas primero!',
+          'Live UNO with your fruits, +2, skips, and water wildcards. Empty your hand first!',
+        ),
         builder: () => P2PUnoFrutalScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_conecta4',
-        title: 'Conecta 4',
-        howToPlay: 'Deja caer tus frutas y conecta 4 en línea horizontal, vertical o diagonal.',
+        title: s.tr('Conecta 4', 'Connect 4'),
+        howToPlay: s.tr(
+          'Deja caer tus frutas y conecta 4 en línea horizontal, vertical o diagonal.',
+          'Drop your fruits to connect 4 horizontally, vertically, or diagonally.',
+        ),
         builder: () => P2PConecta4Screen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_futbol_chapas',
-        title: 'Fútbol Chapas',
-        howToPlay: 'Arrastra tus 3 chapas de Garabu como resortera para meter la fruta en el arco rival.',
+        title: s.tr('Fútbol Chapas', 'Flick Soccer'),
+        howToPlay: s.tr(
+          'Arrastra tus 3 chapas de Garabu como resortera para meter la fruta en el arco rival.',
+          'Slingshot your 3 Garabu discs to knock the fruit into your rival goal.',
+        ),
         builder: () => P2PFutbolChapasScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_pong',
-        title: 'Ping-Pong Garabu',
-        howToPlay: 'Desliza tu paleta en vivo y devuelve la fruta cada vez más rápido (a 7 puntos).',
+        title: s.tr('Ping-Pong Garabu', 'Garabu Pong'),
+        howToPlay: s.tr(
+          'Desliza tu paleta en vivo y devuelve la fruta cada vez más rápido (a 7 puntos).',
+          'Slide your paddle live and return the fruit faster and faster (first to 7).',
+        ),
         builder: () => P2PPongScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_penales',
-        title: 'Penales Garabu',
-        howToPlay: 'Alterna entre patear tu fruta y atajar lanzando a tu Garabu portero.',
+        title: s.tr('Penales Garabu', 'Penalty Kicks'),
+        howToPlay: s.tr(
+          'Alterna entre patear tu fruta y atajar lanzando a tu Garabu portero.',
+          'Take turns shooting fruits and diving as the Garabu goalkeeper.',
+        ),
         builder: () => P2PPenalesScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_batalla_naval',
-        title: 'Batalla Naval',
-        howToPlay: 'Acomoda tu flota y hunde los 4 barcos ocultos de tu pareja antes que ella los tuyos.',
+        title: s.tr('Batalla Naval', 'Battleship'),
+        howToPlay: s.tr(
+          'Acomoda tu flota y hunde los 4 barcos ocultos de tu pareja antes que ella los tuyos.',
+          'Place your fleet and sink all 4 hidden ships before your partner sinks yours.',
+        ),
         builder: () => P2PBatallaNavalScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_othello',
-        title: 'Othello Frutal',
-        howToPlay: 'Encierra las frutas rivales entre las tuyas para voltearlas y dominar el tablero 6×6.',
+        title: s.tr('Othello Frutal', 'Fruit Othello'),
+        howToPlay: s.tr(
+          'Encierra las frutas rivales entre las tuyas para voltearlas y dominar el tablero 6×6.',
+          'Trap rival fruits between yours to flip them and dominate the 6×6 board.',
+        ),
         builder: () => P2POthelloScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_tiro_blanco',
-        title: 'Tiro al Blanco',
-        howToPlay: 'Toca cuando la mira pase por el centro para clavar 5 frutas-dardo en la diana.',
+        title: s.tr('Tiro al Blanco', 'Bullseye Darts'),
+        howToPlay: s.tr(
+          'Toca cuando la mira pase por el centro para clavar 5 frutas-dardo en la diana.',
+          'Tap when the crosshair crosses the bullseye to throw 5 fruit darts.',
+        ),
         builder: () => P2PTiroBlancoScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_duelo_reflejos',
-        title: 'Duelo de Reflejos',
-        howToPlay: 'Espera a que aparezca la fruta y toca antes que tu pareja (¡no toques bombas!).',
+        title: s.tr('Duelo de Reflejos', 'Reflex Duel'),
+        howToPlay: s.tr(
+          'Espera a que aparezca la fruta y toca antes que tu pareja (¡no toques bombas!).',
+          'Wait for the fruit to appear and tap before your partner (avoid bombs!).',
+        ),
         builder: () => P2PDueloReflejosScreen(pet: livePet, couple: liveCouple!),
       ),
       (
         id: 'p2p_memorama_duelo',
-        title: 'Memorama Duelo',
-        howToPlay: 'Destapen cartas en vivo por turnos con sus frutas y Garabu. Quien junte más pares gana.',
+        title: s.tr('Memorama Duelo', 'Memory Duel'),
+        howToPlay: s.tr(
+          'Destapen cartas en vivo por turnos con sus frutas y Garabu. Quien junte más pares gana.',
+          'Flip cards turn-by-turn live. Most matched pairs wins.',
+        ),
         builder: () => P2PMemoramaDueloScreen(pet: livePet, couple: liveCouple!),
       ),
     ];
@@ -657,15 +751,18 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: const Color(0xFFFFCC80)),
             ),
-            child: const Row(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.people_outline_rounded, size: 19, color: Color(0xFFE65100)),
-                SizedBox(width: 9),
+                const Icon(Icons.people_outline_rounded, size: 19, color: Color(0xFFE65100)),
+                const SizedBox(width: 9),
                 Expanded(
                   child: Text(
-                    'No tienes con quién jugar en pareja todavía. Enlaza una pareja o envía un pase de visita de 24 h en Ajustes, o entra al Parquecito para retar a otras personas.',
-                    style: TextStyle(
+                    s.tr(
+                      'No tienes con quién jugar en pareja todavía. Enlaza una pareja o envía un pase de visita de 24 h en Ajustes, o entra al Parquecito para retar a otras personas.',
+                      "You don't have a partner to play with yet. Link a partner or send a 24h guest pass in Settings, or visit the Park to challenge others.",
+                    ),
+                    style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: GarabuTheme.deepEspresso,
@@ -684,14 +781,18 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
               color: const Color(0xFFFFEBEE),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: const Row(
+            child: Row(
               children: [
-                Icon(Icons.wifi_off_rounded, size: 17, color: Color(0xFFC62828)),
-                SizedBox(width: 8),
+                const Icon(Icons.wifi_off_rounded, size: 17, color: Color(0xFFC62828)),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Requiere conexión a internet',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFB71C1C)),
+                    s.tr('Requiere conexión a internet', 'Internet connection required'),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFFB71C1C),
+                    ),
                   ),
                 ),
               ],
@@ -722,8 +823,13 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         _buildMinimalGameTile(
           gameId: 'tic_tac_toe',
           title: 'Tic-Tac-Toe',
-          recordText: isSoloNoGuest ? 'Requiere pareja o visita 24 h' : winsRecord('tic_tac_toe'),
-          howToPlay: 'Gato clásico 3×3 por turnos con tu pareja.',
+          recordText: isSoloNoGuest
+              ? s.tr('Requiere pareja o visita 24 h', 'Requires partner or 24h visit')
+              : winsRecord('tic_tac_toe'),
+          howToPlay: s.tr(
+            'Gato clásico 3×3 por turnos con tu pareja.',
+            'Classic 3×3 turn-based Tic-Tac-Toe with your partner.',
+          ),
           showDotAlert: !isSoloNoGuest && isMyTttTurn,
           isLocked: isSoloNoGuest,
           onPlay: isSoloNoGuest
@@ -743,9 +849,14 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         const SizedBox(height: 10),
         _buildMinimalGameTile(
           gameId: 'trivia_pareja',
-          title: 'Trivia de Pareja',
-          recordText: isSoloNoGuest ? 'Requiere pareja o visita 24 h' : winsRecord('trivia_pareja'),
-          howToPlay: 'Responde preguntas y descubre cuántos match logran juntos.',
+          title: s.tr('Trivia de Pareja', 'Couple Trivia'),
+          recordText: isSoloNoGuest
+              ? s.tr('Requiere pareja o visita 24 h', 'Requires partner or 24h visit')
+              : winsRecord('trivia_pareja'),
+          howToPlay: s.tr(
+            'Responde preguntas y descubre cuántos match logran juntos.',
+            'Answer questions and see how many matches you get together.',
+          ),
           isLocked: isSoloNoGuest,
           onPlay: isSoloNoGuest
               ? showNoPartnerDialog
@@ -764,9 +875,14 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         const SizedBox(height: 10),
         _buildMinimalGameTile(
           gameId: 'dibuja_adivina',
-          title: 'Dibuja y Adivina',
-          recordText: isSoloNoGuest ? 'Requiere pareja o visita 24 h' : winsRecord('dibuja_adivina'),
-          howToPlay: 'Dibuja una palabra secreta para que tu pareja la adivine.',
+          title: s.tr('Dibuja y Adivina', 'Draw & Guess'),
+          recordText: isSoloNoGuest
+              ? s.tr('Requiere pareja o visita 24 h', 'Requires partner or 24h visit')
+              : winsRecord('dibuja_adivina'),
+          howToPlay: s.tr(
+            'Dibuja una palabra secreta para que tu pareja la adivine.',
+            'Draw a secret word for your partner to guess.',
+          ),
           isLocked: isSoloNoGuest,
           onPlay: isSoloNoGuest
               ? showNoPartnerDialog

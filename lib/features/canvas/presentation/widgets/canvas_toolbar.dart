@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/l10n/app_strings.dart';
 import '../../../../core/theme/garabu_theme.dart';
 import '../../../../core/utils/flood_fill.dart';
 import 'drawing_canvas.dart';
 
-class CanvasToolbar extends StatefulWidget {
+class CanvasToolbar extends ConsumerStatefulWidget {
   final CanvasTool selectedTool;
   final Color selectedColor;
   final double selectedStrokeWidth;
@@ -18,6 +20,7 @@ class CanvasToolbar extends StatefulWidget {
   final ValueChanged<bool>? onShapeFilledChanged;
   final ValueChanged<CanvasShapeType>? onShapeSelected;
   final VoidCallback onUndo;
+  final VoidCallback? onRedo;
   final VoidCallback onClear;
   final Widget? extraControls; // Por ejemplo controles de ojos en BodyCanvas
 
@@ -37,15 +40,16 @@ class CanvasToolbar extends StatefulWidget {
     this.onShapeFilledChanged,
     this.onShapeSelected,
     required this.onUndo,
+    this.onRedo,
     required this.onClear,
     this.extraControls,
   });
 
   @override
-  State<CanvasToolbar> createState() => _CanvasToolbarState();
+  ConsumerState<CanvasToolbar> createState() => _CanvasToolbarState();
 }
 
-class _CanvasToolbarState extends State<CanvasToolbar> {
+class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   final List<Color> _palette = GarabuTheme.canvasPalette;
   int _lastNonZeroStabilizer = 2;
   bool _showStabilizerPicker = false;
@@ -173,6 +177,7 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
   @override
   Widget build(BuildContext context) {
     final stabilizerActive = widget.stabilizerLevel > 0;
+    final s = ref.watch(appStringsProvider);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -198,7 +203,7 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
               children: [
                 _buildToolButton(
                   icon: Icons.edit_rounded,
-                  label: 'Lápiz',
+                  label: s.tr('Lápiz', 'Pencil'),
                   isSelected: widget.selectedTool == CanvasTool.pencil,
                   onTap: () {
                     setState(() => _showStabilizerPicker = false);
@@ -208,7 +213,7 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
                 const SizedBox(width: 4),
                 _buildToolButton(
                   icon: Icons.format_color_fill_rounded,
-                  label: 'Balde',
+                  label: s.tr('Balde', 'Bucket'),
                   isSelected: widget.selectedTool == CanvasTool.bucket,
                   onTap: () {
                     setState(() => _showStabilizerPicker = false);
@@ -219,7 +224,7 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
                 if (widget.onShapeSelected != null) ...[
                   _buildToolButton(
                     icon: Icons.category_rounded,
-                    label: 'Figuras',
+                    label: s.tr('Figuras', 'Shapes'),
                     isSelected: widget.selectedTool == CanvasTool.shape,
                     onTap: () {
                       setState(() => _showStabilizerPicker = false);
@@ -231,7 +236,9 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
                 if (widget.onStabilizerLevelChanged != null) ...[
                   _buildToolButton(
                     icon: Icons.auto_fix_high_rounded,
-                    label: stabilizerActive ? 'Asist. ${widget.stabilizerLevel}' : 'Asistente',
+                    label: stabilizerActive
+                        ? s.tr('Asist. ${widget.stabilizerLevel}', 'Assist ${widget.stabilizerLevel}')
+                        : s.tr('Asistente', 'Assist'),
                     isSelected: stabilizerActive || _showStabilizerPicker,
                     badge: stabilizerActive ? '${widget.stabilizerLevel}' : null,
                     onTap: _toggleStabilizer,
@@ -243,7 +250,7 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
                 ],
                 _buildToolButton(
                   icon: Icons.colorize_rounded,
-                  label: 'Gotero',
+                  label: s.tr('Gotero', 'Picker'),
                   isSelected: widget.selectedTool == CanvasTool.eyedropper,
                   onTap: () {
                     setState(() => _showStabilizerPicker = false);
@@ -253,14 +260,23 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
                 const SizedBox(width: 4),
                 _buildToolButton(
                   icon: Icons.undo_rounded,
-                  label: 'Deshacer',
+                  label: s.tr('Deshacer', 'Undo'),
                   isSelected: false,
                   onTap: widget.onUndo,
                 ),
+                if (widget.onRedo != null) ...[
+                  const SizedBox(width: 4),
+                  _buildToolButton(
+                    icon: Icons.redo_rounded,
+                    label: s.tr('Adelantar', 'Redo'),
+                    isSelected: false,
+                    onTap: widget.onRedo!,
+                  ),
+                ],
                 const SizedBox(width: 4),
                 _buildToolButton(
                   icon: Icons.delete_outline_rounded,
-                  label: 'Limpiar',
+                  label: s.tr('Limpiar', 'Clear'),
                   isSelected: false,
                   onTap: widget.onClear,
                 ),
@@ -286,9 +302,9 @@ class _CanvasToolbarState extends State<CanvasToolbar> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Text(
-                            'Asistente:',
-                            style: TextStyle(
+                          Text(
+                            s.tr('Asistente:', 'Assist:'),
+                            style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.bold,
                               color: GarabuTheme.deepEspresso,

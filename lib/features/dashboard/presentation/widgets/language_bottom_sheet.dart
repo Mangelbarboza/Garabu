@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/l10n/app_strings.dart';
 import '../../../../core/theme/garabu_theme.dart';
 import '../../../pet/data/pet_repository.dart';
 import '../../../pet/domain/pet_model.dart';
@@ -55,6 +56,7 @@ class _LanguageBottomSheetState extends ConsumerState<LanguageBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final s = ref.watch(appStringsProvider);
     final petAsync = ref.watch(currentPetProvider(widget.pet.id));
     final pet = petAsync.value ?? widget.pet;
     final phrases = pet.customPhrases;
@@ -113,16 +115,19 @@ class _LanguageBottomSheetState extends ConsumerState<LanguageBottomSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Enseñar lenguaje a ${pet.name}',
+                        s.tr('Enseñar lenguaje a ${pet.name}', 'Teach ${pet.name} phrases'),
                         style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
                           color: GarabuTheme.deepEspresso,
                         ),
                       ),
-                      const Text(
-                        'Frases que dirá al comer o ser acariciado',
-                        style: TextStyle(
+                      Text(
+                        s.tr(
+                          'Frases que dirá al comer o ser acariciado',
+                          'Phrases it says when eating or being petted',
+                        ),
+                        style: const TextStyle(
                           fontSize: 12,
                           color: GarabuTheme.textSecondary,
                         ),
@@ -155,9 +160,9 @@ class _LanguageBottomSheetState extends ConsumerState<LanguageBottomSheet> {
                     focusNode: _focusNode,
                     maxLength: 100,
                     style: const TextStyle(fontSize: 13.5, color: GarabuTheme.deepEspresso),
-                    decoration: const InputDecoration(
-                      hintText: 'Escribe una frase tierna...',
-                      hintStyle: TextStyle(fontSize: 13, color: GarabuTheme.textSecondary),
+                    decoration: InputDecoration(
+                      hintText: s.tr('Escribe una frase tierna...', 'Write a cute phrase...'),
+                      hintStyle: const TextStyle(fontSize: 13, color: GarabuTheme.textSecondary),
                       border: InputBorder.none,
                       counterText: '',
                     ),
@@ -193,7 +198,10 @@ class _LanguageBottomSheetState extends ConsumerState<LanguageBottomSheet> {
             child: phrases.isEmpty
                 ? Center(
                     child: Text(
-                      'Aún no le has enseñado frases.\n¡Escribe una arriba!',
+                      s.tr(
+                        'Aún no le has enseñado frases.\n¡Escribe una arriba!',
+                        "You haven't taught any phrases yet.\nType one above!",
+                      ),
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 13, color: GarabuTheme.textSecondary.withValues(alpha: 0.7)),
                     ),

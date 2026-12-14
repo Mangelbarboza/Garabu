@@ -241,6 +241,7 @@ class SettingsBottomSheet extends ConsumerWidget {
                 children: [
                   _buildVolumeRow(
                     label: s.backgroundMusic,
+                    mutedLabel: s.tr('Silenciado', 'Muted'),
                     icon: audioSettings.isMusicMuted || audioSettings.effectiveMusicVolume == 0
                         ? Icons.music_off_rounded
                         : Icons.music_note_rounded,
@@ -255,6 +256,7 @@ class SettingsBottomSheet extends ConsumerWidget {
                   ),
                   _buildVolumeRow(
                     label: s.soundEffects,
+                    mutedLabel: s.tr('Silenciado', 'Muted'),
                     icon: audioSettings.isSoundMuted || audioSettings.effectiveSoundVolume == 0
                         ? Icons.volume_off_rounded
                         : Icons.volume_up_rounded,
@@ -604,9 +606,9 @@ class SettingsBottomSheet extends ConsumerWidget {
                           );
                         },
                         icon: const Icon(Icons.admin_panel_settings_rounded, size: 19),
-                        label: const Text(
-                          'Consola Admin',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                        label: Text(
+                          s.tr('Consola Admin', 'Admin Console'),
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                         ),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: GarabuTheme.deepEspresso,
@@ -630,8 +632,8 @@ class SettingsBottomSheet extends ConsumerWidget {
   // TARJETAS DE PAREJA, MODO SOLTERO, PASE DE VISITA 24H Y CUSTODIA
   // =========================================================================
 
-  String _formatRemainingDuration(Duration? d) {
-    if (d == null || d <= Duration.zero) return 'expirado';
+  String _formatRemainingDuration(Duration? d, AppStrings s) {
+    if (d == null || d <= Duration.zero) return s.tr('expirado', 'expired');
     final hours = d.inHours;
     final mins = d.inMinutes % 60;
     if (hours > 0) return '${hours}h ${mins}m';
@@ -644,8 +646,9 @@ class SettingsBottomSheet extends ConsumerWidget {
     CoupleModel couple,
     String myUid,
   ) {
+    final s = ref.watch(appStringsProvider);
     final petName = pet?.name ?? 'Garabu';
-    final remaining = _formatRemainingDuration(couple.guestVisitRemaining());
+    final remaining = _formatRemainingDuration(couple.guestVisitRemaining(), s);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -673,7 +676,7 @@ class SettingsBottomSheet extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Estás de visita con $petName',
+                      s.tr('Estás de visita con $petName', 'Visiting $petName'),
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
@@ -681,7 +684,10 @@ class SettingsBottomSheet extends ConsumerWidget {
                       ),
                     ),
                     Text(
-                      'Anfitrión: ${couple.user1Name} · Tiempo restante: $remaining',
+                      s.tr(
+                        'Anfitrión: ${couple.user1Name} · Tiempo restante: $remaining',
+                        'Host: ${couple.user1Name} · Time left: $remaining',
+                      ),
                       style: const TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary),
                     ),
                   ],
@@ -690,9 +696,12 @@ class SettingsBottomSheet extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 10),
-          const Text(
-            'Puedes alimentar, acariciar, enviar cartas y jugar en vivo durante 24 horas. Al finalizar volverás automáticamente al inicio.',
-            style: TextStyle(fontSize: 12, color: GarabuTheme.textSecondary, height: 1.35),
+          Text(
+            s.tr(
+              'Puedes alimentar, acariciar, enviar cartas y jugar en vivo durante 24 horas. Al finalizar volverás automáticamente al inicio.',
+              'You can feed, pet, send letters, and play live for 24 hours. When it ends, you return to the start screen automatically.',
+            ),
+            style: const TextStyle(fontSize: 12, color: GarabuTheme.textSecondary, height: 1.35),
           ),
           const SizedBox(height: 12),
           SizedBox(
@@ -701,9 +710,13 @@ class SettingsBottomSheet extends ConsumerWidget {
               onPressed: () async {
                 final confirmed = await _confirmDoubleAction(
                   context,
-                  title: 'Salir de la visita',
-                  message: '¿Deseas terminar tu visita con $petName ahora y volver al inicio?',
-                  confirmLabel: 'Salir de la visita',
+                  s: s,
+                  title: s.tr('Salir de la visita', 'Leave visit'),
+                  message: s.tr(
+                    '¿Deseas terminar tu visita con $petName ahora y volver al inicio?',
+                    'End your visit with $petName now and return to the start screen?',
+                  ),
+                  confirmLabel: s.tr('Salir de la visita', 'Leave visit'),
                 );
                 if (!confirmed) return;
                 await ref.read(lobbyRepositoryProvider).revokeGuestVisit(couple.id);
@@ -716,7 +729,10 @@ class SettingsBottomSheet extends ConsumerWidget {
                 }
               },
               icon: const Icon(Icons.exit_to_app_rounded, size: 18),
-              label: const Text('Salir de la visita', style: TextStyle(fontWeight: FontWeight.bold)),
+              label: Text(
+                s.tr('Salir de la visita', 'Leave visit'),
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
               style: OutlinedButton.styleFrom(
                 foregroundColor: const Color(0xFF0277BD),
                 side: const BorderSide(color: Color(0xFF81D4FA), width: 1.4),
@@ -735,10 +751,11 @@ class SettingsBottomSheet extends ConsumerWidget {
     WidgetRef ref,
     CoupleModel couple,
   ) {
+    final s = ref.watch(appStringsProvider);
     final petName = pet?.name ?? 'Garabu';
     final hasGuest = couple.hasActiveGuestVisit();
     final hasPassCode = couple.hasValidGuestPassCode();
-    final remaining = _formatRemainingDuration(couple.guestVisitRemaining());
+    final remaining = _formatRemainingDuration(couple.guestVisitRemaining(), s);
 
     return Column(
       children: [
@@ -769,16 +786,19 @@ class SettingsBottomSheet extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Enlazar una pareja',
-                          style: TextStyle(
+                        Text(
+                          s.tr('Enlazar una pareja', 'Link a partner'),
+                          style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.bold,
                             color: GarabuTheme.deepEspresso,
                           ),
                         ),
                         Text(
-                          'Comparte a $petName permanentemente. La titularidad siempre seguirá siendo tuya.',
+                          s.tr(
+                            'Comparte a $petName permanentemente. La titularidad siempre seguirá siendo tuya.',
+                            'Share $petName permanently. Ownership always stays with you.',
+                          ),
                           style: const TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary),
                         ),
                       ],
@@ -796,9 +816,9 @@ class SettingsBottomSheet extends ConsumerWidget {
                 ),
                 child: Row(
                   children: [
-                    const Text(
-                      'Código:',
-                      style: TextStyle(fontSize: 12.5, color: GarabuTheme.textSecondary),
+                    Text(
+                      s.tr('Código:', 'Code:'),
+                      style: const TextStyle(fontSize: 12.5, color: GarabuTheme.textSecondary),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -813,18 +833,20 @@ class SettingsBottomSheet extends ConsumerWidget {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Copiar código',
+                      tooltip: s.tr('Copiar código', 'Copy code'),
                       visualDensity: VisualDensity.compact,
                       icon: const Icon(Icons.copy_rounded, size: 18, color: GarabuTheme.primaryBrown),
                       onPressed: () {
                         Clipboard.setData(ClipboardData(text: couple.inviteCode));
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Código de pareja copiado')),
+                          SnackBar(
+                            content: Text(s.tr('Código de pareja copiado', 'Partner code copied')),
+                          ),
                         );
                       },
                     ),
                     IconButton(
-                      tooltip: 'Generar código nuevo',
+                      tooltip: s.tr('Generar código nuevo', 'Generate new code'),
                       visualDensity: VisualDensity.compact,
                       icon: const Icon(Icons.refresh_rounded, size: 19, color: GarabuTheme.textSecondary),
                       onPressed: () async {
@@ -866,16 +888,19 @@ class SettingsBottomSheet extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Pase de visita (24 horas)',
-                          style: TextStyle(
+                        Text(
+                          s.tr('Pase de visita (24 horas)', '24-hour guest pass'),
+                          style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.bold,
                             color: GarabuTheme.deepEspresso,
                           ),
                         ),
                         Text(
-                          'Invita a alguien a cuidar y jugar con $petName por 1 día automáticamente.',
+                          s.tr(
+                            'Invita a alguien a cuidar y jugar con $petName por 1 día automáticamente.',
+                            'Invite someone to care for and play with $petName for 1 day.',
+                          ),
                           style: const TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary),
                         ),
                       ],
@@ -897,7 +922,10 @@ class SettingsBottomSheet extends ConsumerWidget {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '${couple.guestVisitUserName ?? "Invitado"} está de visita · quedan $remaining',
+                          s.tr(
+                            '${couple.guestVisitUserName ?? "Invitado"} está de visita · quedan $remaining',
+                            '${couple.guestVisitUserName ?? "Guest"} is visiting · $remaining left',
+                          ),
                           style: const TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.bold,
@@ -916,7 +944,10 @@ class SettingsBottomSheet extends ConsumerWidget {
                       await ref.read(lobbyRepositoryProvider).revokeGuestVisit(couple.id);
                     },
                     icon: const Icon(Icons.close_rounded, size: 17),
-                    label: const Text('Finalizar visita ahora', style: TextStyle(fontWeight: FontWeight.bold)),
+                    label: Text(
+                      s.tr('Finalizar visita ahora', 'End visit now'),
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: const Color(0xFF0277BD),
                       side: const BorderSide(color: Color(0xFF81D4FA)),
@@ -948,24 +979,26 @@ class SettingsBottomSheet extends ConsumerWidget {
                               ),
                             ),
                             Text(
-                              'Expira en $remaining',
+                              s.tr('Expira en $remaining', 'Expires in $remaining'),
                               style: const TextStyle(fontSize: 11, color: GarabuTheme.textSecondary),
                             ),
                           ],
                         ),
                       ),
                       IconButton(
-                        tooltip: 'Copiar pase',
+                        tooltip: s.tr('Copiar pase', 'Copy pass'),
                         icon: const Icon(Icons.copy_rounded, size: 18, color: Color(0xFF0288D1)),
                         onPressed: () {
                           Clipboard.setData(ClipboardData(text: couple.guestVisitCode!));
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Código de visita 24h copiado')),
+                            SnackBar(
+                              content: Text(s.tr('Código de visita 24h copiado', '24h visit code copied')),
+                            ),
                           );
                         },
                       ),
                       IconButton(
-                        tooltip: 'Cancelar pase',
+                        tooltip: s.tr('Cancelar pase', 'Cancel pass'),
                         icon: const Icon(Icons.delete_outline_rounded, size: 19, color: GarabuTheme.textSecondary),
                         onPressed: () async {
                           await ref.read(lobbyRepositoryProvider).revokeGuestVisit(couple.id);
@@ -983,12 +1016,20 @@ class SettingsBottomSheet extends ConsumerWidget {
                       if (context.mounted) {
                         Clipboard.setData(ClipboardData(text: pass.code));
                         ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Pase 24h creado y copiado: ${pass.code}')),
+                          SnackBar(
+                            content: Text(s.tr(
+                              'Pase 24h creado y copiado: ${pass.code}',
+                              '24h pass created & copied: ${pass.code}',
+                            )),
+                          ),
                         );
                       }
                     },
                     icon: const Icon(Icons.confirmation_number_outlined, size: 18),
-                    label: const Text('Generar pase de visita (24 h)', style: TextStyle(fontWeight: FontWeight.bold)),
+                    label: Text(
+                      s.tr('Generar pase de visita (24 h)', 'Generate 24h guest pass'),
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF0288D1),
                       foregroundColor: Colors.white,
@@ -1012,9 +1053,10 @@ class SettingsBottomSheet extends ConsumerWidget {
     CoupleModel couple,
     String? myUid,
   ) {
+    final s = ref.watch(appStringsProvider);
     final petName = pet?.name ?? 'Garabu';
     final amCreator = myUid == couple.resolvedCreatorUserId;
-    final partnerName = _resolvePartnerName(myUid, couple);
+    final partnerName = _resolvePartnerName(myUid, couple, s);
 
     return Container(
       width: double.infinity,
@@ -1043,7 +1085,9 @@ class SettingsBottomSheet extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      amCreator ? 'Mascota de origen personal' : 'Mascota de $partnerName',
+                      amCreator
+                          ? s.tr('Mascota de origen personal', 'Personal origin pet')
+                          : s.tr('Mascota de $partnerName', "$partnerName's pet"),
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
@@ -1052,8 +1096,14 @@ class SettingsBottomSheet extends ConsumerWidget {
                     ),
                     Text(
                       amCreator
-                          ? 'Como creaste a $petName en modo personal, siempre conservas su custodia.'
-                          : '$partnerName creó a $petName originalmente en modo personal.',
+                          ? s.tr(
+                              'Como creaste a $petName en modo personal, siempre conservas su custodia.',
+                              'Since you created $petName in solo mode, you always keep custody.',
+                            )
+                          : s.tr(
+                              '$partnerName creó a $petName originalmente en modo personal.',
+                              '$partnerName originally created $petName in solo mode.',
+                            ),
                       style: const TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary),
                     ),
                   ],
@@ -1068,11 +1118,22 @@ class SettingsBottomSheet extends ConsumerWidget {
               onPressed: () async {
                 final confirmed = await _confirmDoubleAction(
                   context,
-                  title: amCreator ? '¿Desvincular a $partnerName?' : '¿Salir de esta mascota?',
+                  s: s,
+                  title: amCreator
+                      ? s.tr('¿Desvincular a $partnerName?', 'Unlink $partnerName?')
+                      : s.tr('¿Salir de esta mascota?', 'Leave this pet?'),
                   message: amCreator
-                      ? '$partnerName dejará de tener acceso a $petName (sin copia) y tú seguirás cuidándolo en modo personal.'
-                      : 'Dejarás de compartir a $petName con $partnerName y volverás al inicio para crear o unirte a otra mascota.',
-                  confirmLabel: amCreator ? 'Desvincular' : 'Salir ahora',
+                      ? s.tr(
+                          '$partnerName dejará de tener acceso a $petName (sin copia) y tú seguirás cuidándolo en modo personal.',
+                          '$partnerName will lose access to $petName (no copy) and you will keep caring for it in solo mode.',
+                        )
+                      : s.tr(
+                          'Dejarás de compartir a $petName con $partnerName y volverás al inicio para crear o unirte a otra mascota.',
+                          'You will stop sharing $petName with $partnerName and return to the start screen.',
+                        ),
+                  confirmLabel: amCreator
+                      ? s.tr('Desvincular', 'Unlink')
+                      : s.tr('Salir ahora', 'Leave now'),
                   destructive: true,
                 );
                 if (!confirmed) return;
@@ -1087,13 +1148,20 @@ class SettingsBottomSheet extends ConsumerWidget {
                   }
                 } else if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Se desvinculó a $partnerName. $petName sigue contigo.')),
+                    SnackBar(
+                      content: Text(s.tr(
+                        'Se desvinculó a $partnerName. $petName sigue contigo.',
+                        '$partnerName was unlinked. $petName stays with you.',
+                      )),
+                    ),
                   );
                 }
               },
               icon: const Icon(Icons.link_off_rounded, size: 18),
               label: Text(
-                amCreator ? 'Desvincular a $partnerName' : 'Salir de esta mascota',
+                amCreator
+                    ? s.tr('Desvincular a $partnerName', 'Unlink $partnerName')
+                    : s.tr('Salir de esta mascota', 'Leave this pet'),
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
               style: OutlinedButton.styleFrom(
@@ -1116,10 +1184,13 @@ class SettingsBottomSheet extends ConsumerWidget {
     CoupleModel couple,
     String? myUid,
   ) {
+    final s = ref.watch(appStringsProvider);
     final petName = pet?.name ?? 'Garabu';
-    final partnerName = _resolvePartnerName(myUid, couple);
+    final partnerName = _resolvePartnerName(myUid, couple, s);
     final partnerId = myUid == couple.user1Id ? couple.user2Id : couple.user1Id;
-    final myName = myUid == couple.user1Id ? couple.user1Name : (couple.user2Name ?? 'Tú');
+    final myName = myUid == couple.user1Id
+        ? couple.user1Name
+        : (couple.user2Name ?? s.tr('Tú', 'You'));
     final req = couple.activeCustodyRequest;
     final reqStatus = req?['status'] as String?;
     final requesterId = req?['requesterId'] as String?;
@@ -1165,7 +1236,7 @@ class SettingsBottomSheet extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Custodia de $partnerName',
+                      s.tr('Custodia de $partnerName', 'Custody with $partnerName'),
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
@@ -1175,10 +1246,16 @@ class SettingsBottomSheet extends ConsumerWidget {
                     const SizedBox(height: 2),
                     Text(
                       req == null
-                          ? 'Solo existe un $petName único (sin copias) en caso de separación.'
+                          ? s.tr(
+                              'Solo existe un $petName único (sin copias) en caso de separación.',
+                              'Only one unique $petName exists (no copies) if you split up.',
+                            )
                           : (reqStatus == 'disputed'
-                              ? 'Solicitud en disputa · ambos quieren conservar a $petName'
-                              : 'Solicitud de custodia abierta'),
+                              ? s.tr(
+                                  'Solicitud en disputa · ambos quieren conservar a $petName',
+                                  'Disputed request · both want to keep $petName',
+                                )
+                              : s.tr('Solicitud de custodia abierta', 'Open custody request')),
                       style: const TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary),
                     ),
                   ],
@@ -1198,12 +1275,17 @@ class SettingsBottomSheet extends ConsumerWidget {
                     : () async {
                         final confirmed = await _confirmDoubleAction(
                           context,
-                          title: '¿Abrir solicitud de custodia?',
-                          message:
-                              '¿De verdad quieres solicitar la custodia de $petName?\n\n'
-                              'Se notificará a $partnerName para que acepte cederlo o rechace si también desea conservarlo. '
-                              'El historial de cuidado actual se congelará para que sea justo.',
-                          confirmLabel: 'Sí, solicitar custodia',
+                          s: s,
+                          title: s.tr('¿Abrir solicitud de custodia?', 'Open custody request?'),
+                          message: s.tr(
+                            '¿De verdad quieres solicitar la custodia de $petName?\n\n'
+                            'Se notificará a $partnerName para que acepte cederlo o rechace si también desea conservarlo. '
+                            'El historial de cuidado actual se congelará para que sea justo.',
+                            'Are you sure you want to request custody of $petName?\n\n'
+                            '$partnerName will be notified to accept or decline if they also want to keep it. '
+                            'Current care scores will be frozen to keep it fair.',
+                          ),
+                          confirmLabel: s.tr('Sí, solicitar custodia', 'Yes, request custody'),
                         );
                         if (!confirmed) return;
                         await ref.read(lobbyRepositoryProvider).requestCustody(
@@ -1213,12 +1295,20 @@ class SettingsBottomSheet extends ConsumerWidget {
                             );
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Solicitud enviada a $partnerName.')),
+                            SnackBar(
+                              content: Text(s.tr(
+                                'Solicitud enviada a $partnerName.',
+                                'Request sent to $partnerName.',
+                              )),
+                            ),
                           );
                         }
                       },
                 icon: const Icon(Icons.gavel_rounded, size: 18),
-                label: Text('Solicitar custodia de $petName', style: const TextStyle(fontWeight: FontWeight.bold)),
+                label: Text(
+                  s.tr('Solicitar custodia de $petName', 'Request custody of $petName'),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFD32F2F),
                   foregroundColor: Colors.white,
@@ -1237,10 +1327,13 @@ class SettingsBottomSheet extends ConsumerWidget {
                     : () async {
                         final confirmed = await _confirmDoubleAction(
                           context,
-                          title: '¿Ceder a $petName?',
-                          message:
-                              'Si cedes a $petName, $partnerName se quedará con la mascota única (sin copias) y tú volverás al inicio.',
-                          confirmLabel: 'Sí, ceder a $partnerName',
+                          s: s,
+                          title: s.tr('¿Ceder a $petName?', 'Give $petName away?'),
+                          message: s.tr(
+                            'Si cedes a $petName, $partnerName se quedará con la mascota única (sin copias) y tú volverás al inicio.',
+                            'If you transfer $petName, $partnerName will keep the unique pet (no copies) and you will return to the start screen.',
+                          ),
+                          confirmLabel: s.tr('Sí, ceder a $partnerName', 'Yes, transfer to $partnerName'),
                           destructive: true,
                         );
                         if (!confirmed) return;
@@ -1257,7 +1350,10 @@ class SettingsBottomSheet extends ConsumerWidget {
                         }
                       },
                 icon: const Icon(Icons.volunteer_activism_outlined, size: 18),
-                label: Text('Ceder a $petName a $partnerName', style: const TextStyle(fontWeight: FontWeight.bold)),
+                label: Text(
+                  s.tr('Ceder a $petName a $partnerName', 'Transfer $petName to $partnerName'),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: GarabuTheme.deepEspresso,
                   side: const BorderSide(color: GarabuTheme.warmSand, width: 1.4),
@@ -1270,10 +1366,19 @@ class SettingsBottomSheet extends ConsumerWidget {
 
           // Caso B: Solicitud pendiente y YO la envié
           else if (reqStatus == 'pending' && iAmRequester) ...[
-            _buildCareScoreBanner(couple.user1Name, frozenU1, couple.user2Name ?? 'Pareja', frozenU2),
+            _buildCareScoreBanner(
+              couple.user1Name,
+              frozenU1,
+              couple.user2Name ?? s.tr('Pareja', 'Partner'),
+              frozenU2,
+              s,
+            ),
             const SizedBox(height: 10),
             Text(
-              'Esperando respuesta de $partnerName. Si no responde en 72 horas, la custodia pasará automáticamente a ti.',
+              s.tr(
+                'Esperando respuesta de $partnerName. Si no responde en 72 horas, la custodia pasará automáticamente a ti.',
+                'Waiting for $partnerName to reply. If no reply within 72 hours, custody transfers to you automatically.',
+              ),
               style: const TextStyle(fontSize: 12, color: GarabuTheme.textSecondary, height: 1.35),
             ),
             const SizedBox(height: 10),
@@ -1288,7 +1393,10 @@ class SettingsBottomSheet extends ConsumerWidget {
                   side: const BorderSide(color: GarabuTheme.warmSand),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
-                child: const Text('Cancelar mi solicitud', style: TextStyle(fontWeight: FontWeight.bold)),
+                child: Text(
+                  s.tr('Cancelar mi solicitud', 'Cancel my request'),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
               ),
             ),
           ]
@@ -1296,13 +1404,21 @@ class SettingsBottomSheet extends ConsumerWidget {
           // Caso C: Solicitud pendiente y ME TOCA RESPONDER
           else if (reqStatus == 'pending' && !iAmRequester) ...[
             Text(
-              '$requesterName solicitó quedarse con la custodia de $petName. Elige con claridad qué deseas hacer:',
+              s.tr(
+                '$requesterName solicitó quedarse con la custodia de $petName. Elige con claridad qué deseas hacer:',
+                '$requesterName requested custody of $petName. Choose what you want to do:',
+              ),
               style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: GarabuTheme.deepEspresso, height: 1.35),
             ),
             const SizedBox(height: 10),
-            _buildCareScoreBanner(couple.user1Name, frozenU1, couple.user2Name ?? 'Pareja', frozenU2),
+            _buildCareScoreBanner(
+              couple.user1Name,
+              frozenU1,
+              couple.user2Name ?? s.tr('Pareja', 'Partner'),
+              frozenU2,
+              s,
+            ),
             const SizedBox(height: 12),
-            // Opción 1: Aceptar y ceder
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
@@ -1311,10 +1427,13 @@ class SettingsBottomSheet extends ConsumerWidget {
                     : () async {
                         final confirmed = await _confirmDoubleAction(
                           context,
-                          title: 'Aceptar y ceder a $petName',
-                          message:
-                              '$requesterName se quedará con $petName y tu cuenta volverá limpia al inicio (sin copia). ¿Confirmas?',
-                          confirmLabel: 'Aceptar y ceder',
+                          s: s,
+                          title: s.tr('Aceptar y ceder a $petName', 'Accept & transfer $petName'),
+                          message: s.tr(
+                            '$requesterName se quedará con $petName y tu cuenta volverá limpia al inicio (sin copia). ¿Confirmas?',
+                            '$requesterName will keep $petName and your account will return cleanly to the start screen (no copy). Confirm?',
+                          ),
+                          confirmLabel: s.tr('Aceptar y ceder', 'Accept & transfer'),
                           destructive: true,
                         );
                         if (!confirmed) return;
@@ -1339,14 +1458,22 @@ class SettingsBottomSheet extends ConsumerWidget {
                 ),
                 child: Column(
                   children: [
-                    Text('Aceptar — Ceder a $petName a $requesterName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                    const Text('Tú volverás al inicio sin copia', style: TextStyle(fontSize: 10.5, color: Colors.white70)),
+                    Text(
+                      s.tr(
+                        'Aceptar — Ceder a $petName a $requesterName',
+                        'Accept — Transfer $petName to $requesterName',
+                      ),
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                    Text(
+                      s.tr('Tú volverás al inicio sin copia', 'You return to start with no copy'),
+                      style: const TextStyle(fontSize: 10.5, color: Colors.white70),
+                    ),
                   ],
                 ),
               ),
             ),
             const SizedBox(height: 8),
-            // Opción 2: Rechazar (yo también lo quiero)
             SizedBox(
               width: double.infinity,
               child: OutlinedButton(
@@ -1355,11 +1482,18 @@ class SettingsBottomSheet extends ConsumerWidget {
                     : () async {
                         final confirmed = await _confirmDoubleAction(
                           context,
-                          title: 'Rechazar — Yo también quiero a $petName',
-                          message:
-                              'Al rechazar se abrirá un plazo de 48 horas para que se pongan de acuerdo por mensaje privado fuera de la app. '
-                              'Si no hay acuerdo, Garabu decidirá automáticamente según quién acumuló más cuidados.',
-                          confirmLabel: 'Confirmar rechazo',
+                          s: s,
+                          title: s.tr(
+                            'Rechazar — Yo también quiero a $petName',
+                            'Decline — I also want $petName',
+                          ),
+                          message: s.tr(
+                            'Al rechazar se abrirá un plazo de 48 horas para que se pongan de acuerdo por mensaje privado fuera de la app. '
+                            'Si no hay acuerdo, Garabu decidirá automáticamente según quién acumuló más cuidados.',
+                            'Declining opens a 48-hour window to reach an agreement privately outside the app. '
+                            'If no agreement is reached, Garabu decides automatically based on care scores.',
+                          ),
+                          confirmLabel: s.tr('Confirmar rechazo', 'Confirm decline'),
                         );
                         if (!confirmed) return;
                         await ref.read(lobbyRepositoryProvider).rejectCustodyRequest(
@@ -1375,8 +1509,20 @@ class SettingsBottomSheet extends ConsumerWidget {
                 ),
                 child: Column(
                   children: [
-                    Text('Rechazar — Yo también quiero a $petName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                    const Text('Abre 48 h para acordar o decisión automática', style: TextStyle(fontSize: 10.5)),
+                    Text(
+                      s.tr(
+                        'Rechazar — Yo también quiero a $petName',
+                        'Decline — I also want $petName',
+                      ),
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                    Text(
+                      s.tr(
+                        'Abre 48 h para acordar o decisión automática',
+                        'Opens 48h to agree or let app decide',
+                      ),
+                      style: const TextStyle(fontSize: 10.5),
+                    ),
                   ],
                 ),
               ),
@@ -1388,14 +1534,25 @@ class SettingsBottomSheet extends ConsumerWidget {
             Builder(builder: (context) {
               final rawEnd = req['disputeEndsAt'] as String?;
               final endAt = rawEnd != null ? DateTime.tryParse(rawEnd) : null;
-              final rem = endAt != null ? _formatRemainingDuration(endAt.difference(DateTime.now().toUtc())) : '48h';
+              final rem = endAt != null
+                  ? _formatRemainingDuration(endAt.difference(DateTime.now().toUtc()), s)
+                  : '48h';
               return Text(
-                'Ambos desean quedarse con $petName. Pueden ponerse de acuerdo por mensaje privado fuera de la app (quedan $rem) o dejar que la app decida automáticamente según el historial de cuidado:',
+                s.tr(
+                  'Ambos desean quedarse con $petName. Pueden ponerse de acuerdo por mensaje privado fuera de la app (quedan $rem) o dejar que la app decida automáticamente según el historial de cuidado:',
+                  'Both want to keep $petName. You can agree privately outside the app ($rem left) or let the app decide automatically by care history:',
+                ),
                 style: const TextStyle(fontSize: 12, color: GarabuTheme.deepEspresso, height: 1.35),
               );
             }),
             const SizedBox(height: 10),
-            _buildCareScoreBanner(couple.user1Name, frozenU1, couple.user2Name ?? 'Pareja', frozenU2),
+            _buildCareScoreBanner(
+              couple.user1Name,
+              frozenU1,
+              couple.user2Name ?? s.tr('Pareja', 'Partner'),
+              frozenU2,
+              s,
+            ),
             const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
@@ -1405,11 +1562,15 @@ class SettingsBottomSheet extends ConsumerWidget {
                     : () async {
                         final confirmed = await _confirmDoubleAction(
                           context,
-                          title: 'Decisión automática de Garabu',
-                          message:
-                              'La app entregará la custodia única de $petName a quien registró mayor puntuación de cuidado congelada. '
-                              'La otra persona volverá al inicio sin copia. ¿Proceder?',
-                          confirmLabel: 'Que la app decida ahora',
+                          s: s,
+                          title: s.tr('Decisión automática de Garabu', 'Automatic Garabu decision'),
+                          message: s.tr(
+                            'La app entregará la custodia única de $petName a quien registró mayor puntuación de cuidado congelada. '
+                            'La otra persona volverá al inicio sin copia. ¿Proceder?',
+                            'The app will award unique custody of $petName to whoever has the higher frozen care score. '
+                            'The other person returns to the start screen with no copy. Proceed?',
+                          ),
+                          confirmLabel: s.tr('Que la app decida ahora', 'Let the app decide now'),
                         );
                         if (!confirmed) return;
                         final winnerId = await ref
@@ -1425,12 +1586,20 @@ class SettingsBottomSheet extends ConsumerWidget {
                           }
                         } else if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Resuelto: $petName se queda contigo.')),
+                            SnackBar(
+                              content: Text(s.tr(
+                                'Resuelto: $petName se queda contigo.',
+                                'Resolved: $petName stays with you.',
+                              )),
+                            ),
                           );
                         }
                       },
                 icon: const Icon(Icons.balance_rounded, size: 18),
-                label: const Text('Que la app decida ahora', style: TextStyle(fontWeight: FontWeight.bold)),
+                label: Text(
+                  s.tr('Que la app decida ahora', 'Let the app decide now'),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFD32F2F),
                   foregroundColor: Colors.white,
@@ -1449,9 +1618,13 @@ class SettingsBottomSheet extends ConsumerWidget {
                     : () async {
                         final confirmed = await _confirmDoubleAction(
                           context,
-                          title: 'Ceder a $petName',
-                          message: '¿Deseas ceder la custodia de $petName a $partnerName y volver al inicio?',
-                          confirmLabel: 'Ceder a $partnerName',
+                          s: s,
+                          title: s.tr('Ceder a $petName', 'Transfer $petName'),
+                          message: s.tr(
+                            '¿Deseas ceder la custodia de $petName a $partnerName y volver al inicio?',
+                            'Transfer custody of $petName to $partnerName and return to the start screen?',
+                          ),
+                          confirmLabel: s.tr('Ceder a $partnerName', 'Transfer to $partnerName'),
                           destructive: true,
                         );
                         if (!confirmed) return;
@@ -1472,7 +1645,10 @@ class SettingsBottomSheet extends ConsumerWidget {
                   side: const BorderSide(color: GarabuTheme.warmSand),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
-                child: Text('Ceder a $petName a $partnerName', style: const TextStyle(fontWeight: FontWeight.bold)),
+                child: Text(
+                  s.tr('Ceder a $petName a $partnerName', 'Transfer $petName to $partnerName'),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
               ),
             ),
           ],
@@ -1481,7 +1657,7 @@ class SettingsBottomSheet extends ConsumerWidget {
     );
   }
 
-  Widget _buildCareScoreBanner(String u1, int s1, String u2, int s2) {
+  Widget _buildCareScoreBanner(String u1, int s1, String u2, int s2, AppStrings s) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
@@ -1495,7 +1671,10 @@ class SettingsBottomSheet extends ConsumerWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Cuidados registrados: $u1 ($s1) · $u2 ($s2)',
+              s.tr(
+                'Cuidados registrados: $u1 ($s1) · $u2 ($s2)',
+                'Recorded care score: $u1 ($s1) · $u2 ($s2)',
+              ),
               style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.bold,
@@ -1510,6 +1689,7 @@ class SettingsBottomSheet extends ConsumerWidget {
 
   Future<bool> _confirmDoubleAction(
     BuildContext context, {
+    required AppStrings s,
     required String title,
     required String message,
     required String confirmLabel,
@@ -1535,7 +1715,7 @@ class SettingsBottomSheet extends ConsumerWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancelar', style: TextStyle(color: GarabuTheme.textSecondary)),
+            child: Text(s.cancel, style: const TextStyle(color: GarabuTheme.textSecondary)),
           ),
           ElevatedButton(
             onPressed: () => Navigator.of(ctx).pop(true),
@@ -1577,6 +1757,7 @@ class SettingsBottomSheet extends ConsumerWidget {
 
   Widget _buildVolumeRow({
     required String label,
+    required String mutedLabel,
     required IconData icon,
     required double volume,
     required bool isMuted,
@@ -1620,7 +1801,7 @@ class SettingsBottomSheet extends ConsumerWidget {
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
-                isMuted ? 'Silenciado' : '$percentage%',
+                isMuted ? mutedLabel : '$percentage%',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
@@ -1650,42 +1831,47 @@ class SettingsBottomSheet extends ConsumerWidget {
     );
   }
 
-  String _resolvePartnerName(String? currentUserId, CoupleModel? couple) {
-    if (couple == null) return 'la pareja';
+  String _resolvePartnerName(String? currentUserId, CoupleModel? couple, AppStrings s) {
+    final fallback = s.tr('la pareja', 'your partner');
+    if (couple == null) return fallback;
     if (currentUserId != null && currentUserId == couple.user1Id) {
       return (couple.user2Name != null && couple.user2Name!.isNotEmpty)
           ? couple.user2Name!
-          : 'la pareja';
+          : fallback;
     } else {
-      return couple.user1Name.isNotEmpty ? couple.user1Name : 'la pareja';
+      return couple.user1Name.isNotEmpty ? couple.user1Name : fallback;
     }
   }
 
   void _showSignOutConfirmDialog(BuildContext context, WidgetRef ref) {
+    final s = ref.read(appStringsProvider);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.logout_rounded, color: GarabuTheme.primaryBrown, size: 24),
-            SizedBox(width: 8),
+            const Icon(Icons.logout_rounded, color: GarabuTheme.primaryBrown, size: 24),
+            const SizedBox(width: 8),
             Text(
-              '¿Cerrar Sesión?',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: GarabuTheme.deepEspresso),
+              s.tr('¿Cerrar Sesión?', 'Sign Out?'),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: GarabuTheme.deepEspresso),
             ),
           ],
         ),
-        content: const Text(
-          '¿Estás seguro de que deseas cerrar tu sesión? '
-          'Tendrás que volver a iniciar sesión con tu cuenta para cuidar de Garabu.',
-          style: TextStyle(fontSize: 13.5, color: GarabuTheme.deepEspresso, height: 1.4),
+        content: Text(
+          s.tr(
+            '¿Estás seguro de que deseas cerrar tu sesión? '
+            'Tendrás que volver a iniciar sesión con tu cuenta para cuidar de Garabu.',
+            'Are you sure you want to sign out? You will need to sign back in to care for Garabu.',
+          ),
+          style: const TextStyle(fontSize: 13.5, color: GarabuTheme.deepEspresso, height: 1.4),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancelar', style: TextStyle(color: GarabuTheme.textSecondary)),
+            child: Text(s.cancel, style: const TextStyle(color: GarabuTheme.textSecondary)),
           ),
           ElevatedButton(
             onPressed: () async {
@@ -1698,7 +1884,7 @@ class SettingsBottomSheet extends ConsumerWidget {
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             ),
-            child: const Text('Cerrar Sesión', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: Text(s.signOut, style: const TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -1706,19 +1892,20 @@ class SettingsBottomSheet extends ConsumerWidget {
   }
 
   void _showDeleteAccountConfirmDialog(BuildContext context, WidgetRef ref) {
+    final s = ref.read(appStringsProvider);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.warning_amber_rounded, color: Color(0xFFD32F2F), size: 26),
-            SizedBox(width: 8),
+            const Icon(Icons.warning_amber_rounded, color: Color(0xFFD32F2F), size: 26),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
-                '¿Eliminar Cuenta?',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFFD32F2F)),
+                s.tr('¿Eliminar Cuenta?', 'Delete Account?'),
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFFD32F2F)),
               ),
             ),
           ],
@@ -1727,9 +1914,12 @@ class SettingsBottomSheet extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Esta acción es irreversible. Se eliminarán tu perfil y tus credenciales de acceso. Los contenidos compartidos pueden permanecer disponibles para la otra persona.',
-              style: TextStyle(fontSize: 13.5, color: GarabuTheme.deepEspresso, height: 1.4),
+            Text(
+              s.tr(
+                'Esta acción es irreversible. Se eliminarán tu perfil y tus credenciales de acceso. Los contenidos compartidos pueden permanecer disponibles para la otra persona.',
+                'This action cannot be undone. Your profile and login credentials will be deleted. Shared content may remain available for the other person.',
+              ),
+              style: const TextStyle(fontSize: 13.5, color: GarabuTheme.deepEspresso, height: 1.4),
             ),
             const SizedBox(height: 12),
             Container(
@@ -1739,14 +1929,17 @@ class SettingsBottomSheet extends ConsumerWidget {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: const Color(0xFFFFCDD2)),
               ),
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(Icons.error_outline_rounded, color: Color(0xFFD32F2F), size: 18),
-                  SizedBox(width: 8),
+                  const Icon(Icons.error_outline_rounded, color: Color(0xFFD32F2F), size: 18),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Para solicitar también la eliminación de contenido compartido, consulta Privacidad y eliminación de datos.',
-                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFFC62828)),
+                      s.tr(
+                        'Para solicitar también la eliminación de contenido compartido, consulta Privacidad y eliminación de datos.',
+                        'To also request deletion of shared content, see Privacy & data deletion.',
+                      ),
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFFC62828)),
                     ),
                   ),
                 ],
@@ -1757,7 +1950,7 @@ class SettingsBottomSheet extends ConsumerWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancelar', style: TextStyle(color: GarabuTheme.textSecondary)),
+            child: Text(s.cancel, style: const TextStyle(color: GarabuTheme.textSecondary)),
           ),
           ElevatedButton(
             onPressed: () async {
@@ -1770,8 +1963,14 @@ class SettingsBottomSheet extends ConsumerWidget {
                 Navigator.of(ctx).pop();
                 if (!context.mounted) return;
                 final message = error.toString().contains('requires-recent-login')
-                    ? 'Por seguridad, cierra sesión y vuelve a entrar antes de eliminar tu cuenta.'
-                    : 'No pudimos completar la eliminación. Inténtalo de nuevo o escribe al contacto de privacidad.';
+                    ? s.tr(
+                        'Por seguridad, cierra sesión y vuelve a entrar antes de eliminar tu cuenta.',
+                        'For security, sign out and sign back in before deleting your account.',
+                      )
+                    : s.tr(
+                        'No pudimos completar la eliminación. Inténtalo de nuevo o escribe al contacto de privacidad.',
+                        'Could not complete deletion. Please try again or contact privacy support.',
+                      );
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(message)),
                 );
@@ -1782,7 +1981,10 @@ class SettingsBottomSheet extends ConsumerWidget {
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             ),
-            child: const Text('Eliminar Mi Cuenta', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: Text(
+              s.tr('Eliminar Mi Cuenta', 'Delete My Account'),
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),

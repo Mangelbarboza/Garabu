@@ -344,14 +344,19 @@ void main() {
       expect(updated.happiness, closeTo(1.0, 0.015));
     });
 
-    test('Catálogo de comida separa 7 principales y 6 especiales (3 platos fuertes y 3 bebidas) y rebalancea economía', () async {
+    test('Catálogo de comida separa 7 principales, 3 comida rápida, 3 bebidas y pociones y rebalancea economía', () async {
       expect(kAvailableFruits.length, 7);
+      expect(kFastFoodItems.length, 3);
+      expect(kDrinkItems.length, 3);
+      expect(kPotionItems.length, 1);
       expect(kSpecialFoodItems.length, 6);
-      expect(kAllFoodItems.length, 13);
+      expect(kAllFoodItems.length, 14);
       expect(kSpecialFoodItems.where((f) => f.isDrink).length, 3);
       expect(kSpecialFoodItems.where((f) => !f.isDrink).length, 3);
       expect(findFoodInfoByKey('malteada')?.isDrink, true);
       expect(findFoodInfoByKey('ramen')?.restoreAmount, 0.70);
+      expect(findFoodInfoByKey('pocion_energia')?.isEnergyPotion, true);
+      expect(findFoodInfoByKey('pocion_energia')?.restoreAmount, 1.0);
       expect(balanceSoloGameCoins(500), 25);
       expect(balanceSoloGameCoins(14), 14);
 
@@ -376,6 +381,21 @@ void main() {
       final afterBought = await repo.getPet(pet.id);
       expect(afterBought!.coins, 64);
       expect(afterBought.foodInventory['malteada'], 1);
+
+      // Compra rápida por lote (buyFoodBatch) descuenta y acumula inventario
+      await repo.buyFoodBatch(petId: pet.id, quantities: {'manzana': 3}, totalCost: 45);
+      final afterBatch = await repo.getPet(pet.id);
+      expect(afterBatch!.coins, 19);
+      expect(afterBatch.foodInventory['manzana'], 3);
+
+      // Bebida energética restaura sueño al 100%
+      await repo.addCoins(petId: pet.id, amount: 200);
+      await repo.buyFoodBatch(petId: pet.id, quantities: {'pocion_energia': 1}, totalCost: 180);
+      await repo.feedPet(petId: pet.id, fruitKey: 'pocion_energia');
+      final afterPotion = await repo.getPet(pet.id);
+      expect(afterPotion!.energyValue, 1.0);
+      expect(afterPotion.isSleeping, false);
+      expect(afterPotion.foodInventory['pocion_energia'], 0);
     });
 
     test('Modo solitario, pase de visita 24h y sistema de custodia única funcionan de extremo a extremo', () async {

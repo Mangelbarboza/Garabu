@@ -16,6 +16,7 @@ enum ParkConnectionState {
   connecting,
   connected,
   offline,
+  afkDisconnected,
 }
 
 /// Convierte una URL HTTP/HTTPS del servidor del parque en su equivalente WS/WSS.
@@ -155,6 +156,13 @@ class ParkSocketService {
           try {
             final parsed = jsonDecode(raw.toString());
             if (parsed is Map<String, dynamic>) {
+              if (parsed['t'] == 'afk_disconnect') {
+                _isConnected = false;
+                _cancelTimers();
+                onStateChanged(ParkConnectionState.afkDisconnected);
+                unawaited(_closeChannel());
+                return;
+              }
               if (parsed['t'] == 'welcome') {
                 _isConnected = true;
                 _wakeupCountdownTimer?.cancel();

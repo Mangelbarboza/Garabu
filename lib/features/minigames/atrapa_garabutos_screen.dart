@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/garabu_theme.dart';
@@ -374,28 +375,36 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
     final earnedCoins = (8 + (_score / 60.0).round()).clamp(8, 25);
     final authUser = ref.read(currentUserProvider);
     final userId = authUser?.id ?? widget.couple?.user1Id;
+    final s = ref.read(appStringsProvider);
 
-    final savedOffline = await ref.read(offlineSyncServiceProvider).submitSoloGameReward(
-          petRepo: ref.read(petRepositoryProvider),
-          lobbyRepo: ref.read(lobbyRepositoryProvider),
-          reward: PendingSoloReward(
-            petId: widget.pet.id,
-            coupleId: widget.couple?.id,
-            userId: userId,
-            gameKey: 'atrapa_garabutos',
-            score: _score,
-            extraRecordKey: 'atrapa_garabutos_time',
-            extraRecordValue: _elapsedSeconds,
-            coins: earnedCoins,
-            exp: 40,
-            createdAt: DateTime.now(),
-          ),
-        );
+    final offlineNotifier = ValueNotifier<bool>(false);
+    unawaited(
+      ref
+          .read(offlineSyncServiceProvider)
+          .submitSoloGameReward(
+            petRepo: ref.read(petRepositoryProvider),
+            lobbyRepo: ref.read(lobbyRepositoryProvider),
+            reward: PendingSoloReward(
+              petId: widget.pet.id,
+              coupleId: widget.couple?.id,
+              userId: userId,
+              gameKey: 'atrapa_garabutos',
+              score: _score,
+              extraRecordKey: 'atrapa_garabutos_time',
+              extraRecordValue: _elapsedSeconds,
+              coins: earnedCoins,
+              exp: 40,
+              createdAt: DateTime.now(),
+            ),
+          )
+          .then((savedOffline) => offlineNotifier.value = savedOffline)
+          .catchError((_) => false),
+    );
 
     if (!mounted) return;
 
-    final u1 = widget.couple?.user1Name ?? 'Jugador 1';
-    final u2 = widget.couple?.user2Name ?? 'Pareja';
+    final u1 = widget.couple?.user1Name ?? s.tr('Jugador 1', 'Player 1');
+    final u2 = widget.couple?.user2Name ?? s.tr('Pareja', 'Partner');
     final recU1 = max(
       widget.couple?.gameRecords['atrapa_garabutos_${widget.couple?.user1Id}'] ?? 0,
       userId == widget.couple?.user1Id ? _score : 0,
@@ -413,20 +422,20 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
       userId == widget.couple?.user2Id ? _elapsedSeconds : 0,
     );
 
-    showDialog(
+    await showDialog(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         backgroundColor: GarabuTheme.paperWhite,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.emoji_events_rounded, color: Color(0xFFFFA000), size: 28),
-            SizedBox(width: 8),
+            const Icon(Icons.emoji_events_rounded, color: Color(0xFFFFA000), size: 28),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
-                '¡Fin de la Partida!',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+                s.tr('¡Fin de la Partida!', 'Game Over!'),
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
               ),
             ),
           ],
@@ -443,7 +452,10 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
               ),
             ),
             Text(
-              'Puntos · Tiempo: ${formatStopwatchSeconds(_elapsedSeconds)}',
+              s.tr(
+                'Puntos · Tiempo: ${formatStopwatchSeconds(_elapsedSeconds)}',
+                'Points · Time: ${formatStopwatchSeconds(_elapsedSeconds)}',
+              ),
               style: const TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
@@ -464,7 +476,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
                   const Icon(Icons.monetization_on_rounded, color: Color(0xFFFFA000), size: 20),
                   const SizedBox(width: 6),
                   Text(
-                    '+$earnedCoins Monedas · +40 EXP',
+                    s.tr('+$earnedCoins Monedas · +40 EXP', '+$earnedCoins Coins · +40 EXP'),
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.bold,
@@ -486,9 +498,9 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
                 ),
                 child: Column(
                   children: [
-                    const Text(
-                      'Récords de los padres',
-                      style: TextStyle(
+                    Text(
+                      s.tr('Récords', 'Records'),
+                      style: const TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.bold,
                         color: GarabuTheme.textSecondary,
@@ -503,31 +515,42 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
                         color: GarabuTheme.deepEspresso,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '$u2: $recU2 pts (${formatStopwatchSeconds(timeU2)})',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: GarabuTheme.deepEspresso,
+                    if (!widget.couple!.isSoloMode) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '$u2: $recU2 pts (${formatStopwatchSeconds(timeU2)})',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: GarabuTheme.deepEspresso,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
             ],
-            if (savedOffline) ...[
-              const SizedBox(height: 10),
-              const Text(
-                'Modo sin conexión: tus monedas se sincronizarán al recuperar internet.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: Color(0xFF0277BD),
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+            ValueListenableBuilder<bool>(
+              valueListenable: offlineNotifier,
+              builder: (_, savedOffline, __) {
+                if (!savedOffline) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                    s.tr(
+                      'Modo sin conexión: tus monedas se sincronizarán al recuperar internet.',
+                      'Offline mode: your coins will sync when back online.',
+                    ),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFF0277BD),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                );
+              },
+            ),
           ],
         ),
         actions: [
@@ -536,7 +559,10 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
               Navigator.of(ctx).pop();
               Navigator.of(context).pop();
             },
-            child: const Text('Volver a Casa', style: TextStyle(color: GarabuTheme.textSecondary)),
+            child: Text(
+              s.tr('Volver a Casa', 'Back Home'),
+              style: const TextStyle(color: GarabuTheme.textSecondary),
+            ),
           ),
           ElevatedButton(
             onPressed: () {
@@ -548,11 +574,15 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             ),
-            child: const Text('Jugar de Nuevo', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: Text(
+              s.tr('Reintentar', 'Retry'),
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),
     );
+    offlineNotifier.dispose();
   }
 
   Widget _buildFallingItemWidget(FallingGarabuto item) {

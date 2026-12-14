@@ -84,6 +84,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   // Desplegable de estadísticas en móviles
   bool _showStatsDrawer = false;
+  bool _showPantryOverlay = false;
 
   // Alimentación interactiva (pegado al cursor / táctil + arrastre directo desde alacena)
   FruitInfo? _heldFruit;
@@ -95,6 +96,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   bool _isFeedingMouthHovered = false;
   bool _isChewing = false;
   final GlobalKey _petContainerKey = GlobalKey();
+  final GlobalKey _dashboardStackKey = GlobalKey();
   final GlobalKey _widgetAvatarCaptureKey = GlobalKey();
   String? _lastWidgetAvatarSig;
   bool _isCapturingWidgetAvatar = false;
@@ -609,11 +611,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   void _holdFruit(FruitInfo fruit, Offset initialPosition) {
+    final s = ref.read(appStringsProvider);
     setState(() {
       _heldFruit = fruit;
       _pointerPosition = initialPosition;
       _isFeedingMouthHovered = false;
-      _speechBubbleText = '¡Mmm, qué rica ${fruit.name.toLowerCase()}!';
+      _speechBubbleText = fruit.isEnergyPotion
+          ? s.tr('¡Qué energía!', 'Energy boost!')
+          : s.tr(
+              '¡Mmm, qué rica ${fruit.name.toLowerCase()}!',
+              'Yum, ${fruit.nameEn.toLowerCase()}!',
+            );
     });
   }
 
@@ -636,10 +644,88 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     }
   }
 
+  bool _isPetTooTired(PetModel pet) => pet.energyAt(DateTime.now()) <= 0.055;
+
+  void _showTooTiredDialog(PetModel pet, {required bool forPark}) {
+    final s = ref.read(appStringsProvider);
+    ref.read(audioServiceProvider).playTap();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: GarabuTheme.paperWhite,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Row(
+          children: [
+            const Icon(Icons.bedtime_rounded, color: Color(0xFF5C6BC0)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                s.tr('${pet.name} está muy cansado', '${pet.name} is too tired'),
+                style: const TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.bold,
+                  color: GarabuTheme.deepEspresso,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          forPark
+              ? s.tr(
+                  'Tiene menos del 5% de energía y solo quiere dormir. Apaga la luz para que descanse o dale una Bebida Energética de la tienda (sección Pociones).',
+                  'Energy is at 5% or below and it only wants to sleep. Turn off the light to let it rest or buy an Energy Drink from the shop (Potions tab).',
+                )
+              : s.tr(
+                  'Está muy cansado para jugar (energía ≤ 5%). Apaga la luz para que duerma o dale una Bebida Energética de la tienda (sección Pociones).',
+                  'Too tired to play (energy ≤ 5%). Turn off the light to let it sleep or give it an Energy Drink from the shop (Potions tab).',
+                ),
+          style: const TextStyle(
+            fontSize: 13.2,
+            color: GarabuTheme.textSecondary,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.close, style: const TextStyle(color: GarabuTheme.textSecondary)),
+          ),
+          ElevatedButton.icon(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              ShopBottomSheet.show(
+                context: context,
+                pet: pet,
+                initialTab: 0,
+                initialFoodCategory: FoodCategory.potions,
+              );
+            },
+            icon: const Icon(Icons.bolt_rounded, size: 17),
+            label: Text(s.tr('Ir a Pociones', 'Go to Potions')),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF1565C0),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Offset _globalToDashboardStack(Offset globalPos) {
+    final box = _dashboardStackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return globalPos;
+    return box.globalToLocal(globalPos);
+  }
+
   void _onFruitDragStart(PetModel pet, FruitInfo fruit, Offset globalPosition, int pointerId) {
     _dragTargetPet = pet;
     _activeFoodDragPointerId = pointerId;
     _foodDragStartedAt = DateTime.now();
+    _showPantryOverlay = false;
     _holdFruit(fruit, globalPosition);
     _checkMouthHover(globalPosition, pet);
     _attachGlobalFoodDragRoute();
@@ -1016,6 +1102,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: () {
+        if (_isPetTooTired(pet)) {
+          _showTooTiredDialog(pet, forPark: true);
+          return;
+        }
         ref.read(audioServiceProvider).playTap();
         Navigator.of(context).push(
           MaterialPageRoute(
@@ -2113,6 +2203,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                       }
                     },
                     child: Stack(
+                      key: _dashboardStackKey,
                       children: [
                         // Capturador ligero del Garabu completo (cuerpo + rostro + ropa) para el Widget de Android
                         if (HomeWidgetService.isSupported)
@@ -2420,19 +2511,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                                   children: [
-                                    // 1. Alimentar / Mochila
+                                    // 1. Alimentar / Mochila (overlay in-stack para arrastre en 1 solo gesto)
                                     _buildDockButton(
                                       icon: Icons.restaurant_rounded,
                                       label: ref.watch(appStringsProvider).food,
                                       badgeText: '${pet.foodInventory.values.fold(0, (a, b) => a + b)}',
-                                      onTap: () => FeedBottomSheet.show(
-                                        context: context,
-                                        pet: pet,
-                                        onFruitFed: (fruit) => _onFruitFed(pet, fruit),
-                                        onFruitDragStart: (fruit, pos, pointerId) =>
-                                            _onFruitDragStart(pet, fruit, pos, pointerId),
-                                        onWaterGiven: () => _onWaterGiven(pet),
-                                      ),
+                                      onTap: () => setState(() => _showPantryOverlay = true),
                                     ),
 
                                     // 2. Tienda de Alimentos
@@ -2479,7 +2563,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     _buildDockButton(
                                       icon: Icons.sports_esports_rounded,
                                       label: ref.watch(appStringsProvider).games,
-                                      onTap: () => GameCenterBottomSheet.show(context, pet, currentCouple),
+                                      onTap: () {
+                                        if (_isPetTooTired(pet)) {
+                                          _showTooTiredDialog(pet, forPark: false);
+                                          return;
+                                        }
+                                        GameCenterBottomSheet.show(context, pet, currentCouple);
+                                      },
                                     ),
                                   ],
                                 ),
@@ -2591,7 +2681,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                       const SizedBox(width: 10),
                                       Expanded(
                                         child: Text(
-                                          'Lleva la ${_heldFruit!.name.toLowerCase()} a la boca de ${pet.name}',
+                                          ref.watch(appStringsProvider).tr(
+                                            'Lleva ${_heldFruit!.name.toLowerCase()} a la boca de ${pet.name}',
+                                            'Drag ${_heldFruit!.nameEn.toLowerCase()} to ${pet.name}\'s mouth',
+                                          ),
                                           style: const TextStyle(
                                             fontSize: 13,
                                             fontWeight: FontWeight.bold,
@@ -2616,43 +2709,79 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                             ),
                           ),
 
-                        // Fruta dibujada a mano que se queda pegada al cursor o dedo
-                        if (_heldFruit != null)
-                          Positioned(
-                            left: _pointerPosition.dx - 32,
-                            top: _pointerPosition.dy - 32,
-                            child: IgnorePointer(
-                              child: Material(
-                                color: Colors.transparent,
-                                child: Container(
-                                  width: 64,
-                                  height: 64,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: _heldFruit!.color.withValues(alpha: 0.35),
-                                        blurRadius: 16,
-                                        spreadRadius: 2,
-                                      ),
-                                    ],
+                        // Alacena embebida en el Stack (permite arrastrar directo desde el cajoncito sin soltar el dedo)
+                        if (_showPantryOverlay && _heldFruit == null)
+                          Positioned.fill(
+                            child: Stack(
+                              children: [
+                                GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => setState(() => _showPantryOverlay = false),
+                                  child: Container(
+                                    color: Colors.black.withValues(alpha: 0.34),
                                   ),
-                                  child: pet.drawnFruits[_heldFruit!.key] != null
-                                      ? GarabuImage(
-                                          imageUrl: pet.drawnFruits[_heldFruit!.key]!,
-                                          width: 64,
-                                          height: 64,
-                                          fit: BoxFit.contain,
-                                        )
-                                      : Container(
-                                          decoration: BoxDecoration(
-                                            color: _heldFruit!.color,
-                                            shape: BoxShape.circle,
-                                          ),
-                                        ),
                                 ),
-                              ),
+                                Align(
+                                  alignment: Alignment.bottomCenter,
+                                  child: FeedBottomSheet(
+                                    pet: pet,
+                                    embeddedInStack: true,
+                                    onClose: () => setState(() => _showPantryOverlay = false),
+                                    onOpenShop: () => ShopBottomSheet.show(context: context, pet: pet),
+                                    onFruitFed: (fruit) => _onFruitFed(pet, fruit),
+                                    onFruitDragStart: (fruit, pos, pointerId) =>
+                                        _onFruitDragStart(pet, fruit, pos, pointerId),
+                                    onWaterGiven: () => _onWaterGiven(pet),
+                                  ),
+                                ),
+                              ],
                             ),
+                          ),
+
+                        // Fruta o poción que se queda pegada EXACTAMENTE bajo el dedo o cursor
+                        if (_heldFruit != null)
+                          Builder(
+                            builder: (_) {
+                              final localPos = _globalToDashboardStack(_pointerPosition);
+                              return Positioned(
+                                left: localPos.dx - 32,
+                                top: localPos.dy - 32,
+                                child: IgnorePointer(
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    child: Container(
+                                      width: 64,
+                                      height: 64,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: _heldFruit!.color.withValues(alpha: 0.35),
+                                            blurRadius: 16,
+                                            spreadRadius: 2,
+                                          ),
+                                        ],
+                                      ),
+                                      child: _heldFruit!.isEnergyPotion
+                                          ? const EnergyPotionDoodleWidget(size: 62)
+                                          : (pet.drawnFruits[_heldFruit!.key] != null
+                                              ? GarabuImage(
+                                                  imageUrl: pet.drawnFruits[_heldFruit!.key]!,
+                                                  width: 64,
+                                                  height: 64,
+                                                  fit: BoxFit.contain,
+                                                )
+                                              : Container(
+                                                  decoration: BoxDecoration(
+                                                    color: _heldFruit!.color,
+                                                    shape: BoxShape.circle,
+                                                  ),
+                                                )),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
                           ),
                       ],
                     ),

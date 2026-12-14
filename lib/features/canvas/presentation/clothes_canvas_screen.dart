@@ -432,6 +432,7 @@ class _ClothesCanvasScreenState extends ConsumerState<ClothesCanvasScreen> {
                     _canvasController?.spawnShape(shape, isFilled: _shapeFilled);
                   },
                   onUndo: () => _canvasController?.undo(),
+                  onRedo: () => _canvasController?.redo(),
                   onClear: () => _canvasController?.clear(),
                 ),
               ],

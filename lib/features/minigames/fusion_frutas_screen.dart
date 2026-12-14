@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, Tar
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/garabu_theme.dart';
@@ -537,26 +538,34 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
     final earnedCoins = (10 + (_score / 120.0).round() + (_waterGlassesMade * 5)).clamp(10, 30);
     final authUser = ref.read(currentUserProvider);
     final userId = authUser?.id ?? widget.couple?.user1Id;
+    final s = ref.read(appStringsProvider);
 
-    final savedOffline = await ref.read(offlineSyncServiceProvider).submitSoloGameReward(
-          petRepo: ref.read(petRepositoryProvider),
-          lobbyRepo: ref.read(lobbyRepositoryProvider),
-          reward: PendingSoloReward(
-            petId: widget.pet.id,
-            coupleId: widget.couple?.id,
-            userId: userId,
-            gameKey: 'fusion_frutas',
-            score: _score,
-            coins: earnedCoins,
-            exp: 50,
-            createdAt: DateTime.now(),
-          ),
-        );
+    final offlineNotifier = ValueNotifier<bool>(false);
+    unawaited(
+      ref
+          .read(offlineSyncServiceProvider)
+          .submitSoloGameReward(
+            petRepo: ref.read(petRepositoryProvider),
+            lobbyRepo: ref.read(lobbyRepositoryProvider),
+            reward: PendingSoloReward(
+              petId: widget.pet.id,
+              coupleId: widget.couple?.id,
+              userId: userId,
+              gameKey: 'fusion_frutas',
+              score: _score,
+              coins: earnedCoins,
+              exp: 50,
+              createdAt: DateTime.now(),
+            ),
+          )
+          .then((savedOffline) => offlineNotifier.value = savedOffline)
+          .catchError((_) => false),
+    );
 
     if (!mounted) return;
 
-    final u1 = widget.couple?.user1Name ?? 'Jugador 1';
-    final u2 = widget.couple?.user2Name ?? 'Pareja';
+    final u1 = widget.couple?.user1Name ?? s.tr('Jugador 1', 'Player 1');
+    final u2 = widget.couple?.user2Name ?? s.tr('Pareja', 'Partner');
     final recU1 = max(
       widget.couple?.gameRecords['fusion_frutas_${widget.couple?.user1Id}'] ?? 0,
       userId == widget.couple?.user1Id ? _score : 0,
@@ -566,7 +575,7 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
       userId == widget.couple?.user2Id ? _score : 0,
     );
 
-    showDialog(
+    await showDialog(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
@@ -582,7 +591,9 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                _waterGlassesMade > 0 ? '¡Meta de Agua Lograda!' : '¡Recipiente Lleno!',
+                _waterGlassesMade > 0
+                    ? s.tr('¡Meta de Agua Lograda!', 'Water Goal Reached!')
+                    : s.tr('¡Recipiente Lleno!', 'Container Full!'),
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
               ),
             ),
@@ -601,8 +612,14 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
             ),
             Text(
               _waterGlassesMade > 0
-                  ? 'Puntos · Vasos de Agua logrados: $_waterGlassesMade'
-                  : 'Puntos · ¡Fusiona hasta crear el Vaso de Agua!',
+                  ? s.tr(
+                      'Puntos · Vasos de Agua logrados: $_waterGlassesMade',
+                      'Points · Water Glasses made: $_waterGlassesMade',
+                    )
+                  : s.tr(
+                      'Puntos · ¡Fusiona hasta crear el Vaso de Agua!',
+                      'Points · Merge until you make the Water Glass!',
+                    ),
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 12.5, color: GarabuTheme.textSecondary),
             ),
@@ -620,7 +637,7 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
                   const Icon(Icons.monetization_on_rounded, color: Color(0xFFFFA000), size: 20),
                   const SizedBox(width: 6),
                   Text(
-                    '+$earnedCoins Monedas · +50 EXP',
+                    s.tr('+$earnedCoins Monedas · +50 EXP', '+$earnedCoins Coins · +50 EXP'),
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.bold,
@@ -642,27 +659,50 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
                 ),
                 child: Column(
                   children: [
-                    const Text(
-                      'Récords de los padres',
-                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: GarabuTheme.textSecondary),
+                    Text(
+                      s.tr('Récords', 'Records'),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: GarabuTheme.textSecondary,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '$u1: $recU1 pts  |  $u2: $recU2 pts',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: GarabuTheme.deepEspresso),
+                      widget.couple!.isSoloMode
+                          ? '$u1: $recU1 pts'
+                          : '$u1: $recU1 pts  |  $u2: $recU2 pts',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: GarabuTheme.deepEspresso,
+                      ),
                     ),
                   ],
                 ),
               ),
             ],
-            if (savedOffline) ...[
-              const SizedBox(height: 8),
-              const Text(
-                'Sin conexión: tus monedas se sincronizarán al volver internet.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11.5, color: Color(0xFF0277BD), fontWeight: FontWeight.w600),
-              ),
-            ],
+            ValueListenableBuilder<bool>(
+              valueListenable: offlineNotifier,
+              builder: (_, savedOffline, __) {
+                if (!savedOffline) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    s.tr(
+                      'Sin conexión: tus monedas se sincronizarán al volver internet.',
+                      'Offline: your coins will sync when back online.',
+                    ),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFF0277BD),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                );
+              },
+            ),
           ],
         ),
         actions: [
@@ -671,7 +711,10 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
               Navigator.of(ctx).pop();
               Navigator.of(context).pop();
             },
-            child: const Text('Salir', style: TextStyle(color: GarabuTheme.textSecondary)),
+            child: Text(
+              s.tr('Volver a Casa', 'Back Home'),
+              style: const TextStyle(color: GarabuTheme.textSecondary),
+            ),
           ),
           ElevatedButton(
             onPressed: () {
@@ -683,11 +726,15 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             ),
-            child: const Text('Jugar de Nuevo', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: Text(
+              s.tr('Reintentar', 'Retry'),
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),
     );
+    offlineNotifier.dispose();
   }
 
   Widget _buildSpriteForTier(int tierIndex, double diameter, {int radiantRank = 0, bool isPreview = false}) {

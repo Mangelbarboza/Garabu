@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/l10n/app_strings.dart';
 import '../../../../core/theme/garabu_theme.dart';
 import '../../../../core/widgets/garabu_image.dart';
 import '../../../canvas/presentation/fruit_canvas_screen.dart';
 import '../../../pet/domain/pet_model.dart';
 import 'shop_bottom_sheet.dart';
 
-class FeedBottomSheet extends StatelessWidget {
+class FeedBottomSheet extends ConsumerWidget {
   final PetModel pet;
   final void Function(FruitInfo fruit)? onFruitFed;
   final void Function(FruitInfo fruit, Offset globalPosition, int pointerId)? onFruitDragStart;
   final VoidCallback? onWaterGiven;
+  final VoidCallback? onClose;
+  final VoidCallback? onOpenShop;
+  final bool embeddedInStack;
 
   const FeedBottomSheet({
     super.key,
@@ -17,6 +22,9 @@ class FeedBottomSheet extends StatelessWidget {
     this.onFruitFed,
     this.onFruitDragStart,
     this.onWaterGiven,
+    this.onClose,
+    this.onOpenShop,
+    this.embeddedInStack = false,
   });
 
   static void show({
@@ -40,12 +48,30 @@ class FeedBottomSheet extends StatelessWidget {
     );
   }
 
+  void _dismiss(BuildContext context) {
+    if (embeddedInStack) {
+      onClose?.call();
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
+  void _openShop(BuildContext context) {
+    _dismiss(context);
+    if (onOpenShop != null) {
+      onOpenShop!();
+    } else {
+      ShopBottomSheet.show(context: context, pet: pet);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(appStringsProvider);
     final drawnFruits = pet.drawnFruits;
     final inventory = pet.foodInventory;
 
-    // Todos los alimentos (principales + especiales) con stock > 0 salen en la alacena
+    // Todos los alimentos (principales + especiales + pociones) con stock > 0 salen en la alacena
     final availableItems = kAllFoodItems.where((f) => (inventory[f.key] ?? 0) > 0).toList();
 
     return Container(
@@ -80,30 +106,35 @@ class FeedBottomSheet extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Alacena de ${pet.name}',
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: GarabuTheme.deepEspresso,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.tr('Alacena de ${pet.name}', "${pet.name}'s Pantry"),
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: GarabuTheme.deepEspresso,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  const Text(
-                    'Desliza o toca un alimento para llevarlo a su boca',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: GarabuTheme.textSecondary,
+                    const SizedBox(height: 2),
+                    Text(
+                      s.tr(
+                        'Desliza o toca un alimento para llevarlo a su boca',
+                        'Slide or tap food to feed your Garabu',
+                      ),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: GarabuTheme.textSecondary,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
               IconButton(
                 icon: const Icon(Icons.close_rounded, color: GarabuTheme.textSecondary),
-                onPressed: () => Navigator.of(context).pop(),
+                onPressed: () => _dismiss(context),
               ),
             ],
           ),
@@ -126,31 +157,31 @@ class FeedBottomSheet extends StatelessWidget {
                     color: GarabuTheme.primaryBrown.withValues(alpha: 0.5),
                   ),
                   const SizedBox(height: 10),
-                  const Text(
-                    'Tu alacena está vacía',
-                    style: TextStyle(
+                  Text(
+                    s.tr('Tu alacena está vacía', 'Your pantry is empty'),
+                    style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
                       color: GarabuTheme.deepEspresso,
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
-                    'Ve a la tienda para conseguir frutas y agua fresca',
+                  Text(
+                    s.tr(
+                      'Ve a la tienda para conseguir frutas y agua fresca',
+                      'Visit the shop to get fruits, drinks and potions',
+                    ),
                     textAlign: TextAlign.center,
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 12.5,
                       color: GarabuTheme.textSecondary,
                     ),
                   ),
                   const SizedBox(height: 16),
                   ElevatedButton.icon(
-                    onPressed: () {
-                      Navigator.of(context).pop();
-                      ShopBottomSheet.show(context: context, pet: pet);
-                    },
+                    onPressed: () => _openShop(context),
                     icon: const Icon(Icons.storefront_rounded, size: 18),
-                    label: const Text('Abrir Tienda'),
+                    label: Text(s.tr('Abrir Tienda', 'Open Shop')),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: GarabuTheme.primaryBrown,
                       foregroundColor: Colors.white,
@@ -168,6 +199,9 @@ class FeedBottomSheet extends StatelessWidget {
               ),
               child: GridView.builder(
                 shrinkWrap: true,
+                physics: availableItems.length <= 12
+                    ? const NeverScrollableScrollPhysics()
+                    : const BouncingScrollPhysics(),
                 itemCount: availableItems.length,
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 4,
@@ -183,15 +217,16 @@ class FeedBottomSheet extends StatelessWidget {
 
                   return _DraggablePantryCell(
                     fruit: fruit,
+                    isEn: s.isEn,
                     isDrawn: isDrawn,
                     imageUrl: imageUrl,
                     count: count,
                     onTap: () {
-                      Navigator.of(context).pop();
+                      _dismiss(context);
                       onFruitFed?.call(fruit);
                     },
                     onDragStart: (globalPos, pointerId) {
-                      Navigator.of(context).pop();
+                      _dismiss(context);
                       if (onFruitDragStart != null) {
                         onFruitDragStart!(fruit, globalPos, pointerId);
                       } else {
@@ -207,14 +242,11 @@ class FeedBottomSheet extends StatelessWidget {
 
           // Acceso a la Tienda
           TextButton.icon(
-            onPressed: () {
-              Navigator.of(context).pop();
-              ShopBottomSheet.show(context: context, pet: pet);
-            },
+            onPressed: () => _openShop(context),
             icon: const Icon(Icons.storefront_rounded, size: 18, color: GarabuTheme.primaryBrown),
-            label: const Text(
-              'Ir a la Tienda',
-              style: TextStyle(
+            label: Text(
+              s.tr('Ir a la Tienda', 'Go to Shop'),
+              style: const TextStyle(
                 color: GarabuTheme.primaryBrown,
                 fontWeight: FontWeight.bold,
                 fontSize: 13.5,
@@ -230,6 +262,7 @@ class FeedBottomSheet extends StatelessWidget {
 /// Celda de alacena que permite tanto tocar como deslizar directamente hacia Garabu.
 class _DraggablePantryCell extends StatefulWidget {
   final FruitInfo fruit;
+  final bool isEn;
   final bool isDrawn;
   final String? imageUrl;
   final int count;
@@ -238,6 +271,7 @@ class _DraggablePantryCell extends StatefulWidget {
 
   const _DraggablePantryCell({
     required this.fruit,
+    required this.isEn,
     required this.isDrawn,
     required this.imageUrl,
     required this.count,
@@ -264,7 +298,7 @@ class _DraggablePantryCellState extends State<_DraggablePantryCell> {
       },
       onPointerMove: (e) {
         if (_dragTriggered || _downPos == null) return;
-        if ((e.position - _downPos!).distance > 6.0) {
+        if ((e.position - _downPos!).distance > 4.0) {
           _dragTriggered = true;
           widget.onDragStart(e.position, e.pointer);
         }
@@ -328,7 +362,7 @@ class _DraggablePantryCellState extends State<_DraggablePantryCell> {
                     height: 42,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: widget.isDrawn
+                      color: (widget.isDrawn || fruit.isEnergyPotion)
                           ? Colors.white
                           : fruit.color.withValues(alpha: 0.2),
                       border: Border.all(
@@ -338,24 +372,26 @@ class _DraggablePantryCellState extends State<_DraggablePantryCell> {
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: Center(
-                      child: widget.isDrawn && widget.imageUrl != null
-                          ? Padding(
-                              padding: const EdgeInsets.all(3.0),
-                              child: GarabuImage(
-                                imageUrl: widget.imageUrl!,
-                                fit: BoxFit.contain,
-                              ),
-                            )
-                          : Icon(
-                              Icons.brush_rounded,
-                              color: fruit.color,
-                              size: 18,
-                            ),
+                      child: fruit.isEnergyPotion
+                          ? const EnergyPotionDoodleWidget(size: 34)
+                          : (widget.isDrawn && widget.imageUrl != null
+                              ? Padding(
+                                  padding: const EdgeInsets.all(3.0),
+                                  child: GarabuImage(
+                                    imageUrl: widget.imageUrl!,
+                                    fit: BoxFit.contain,
+                                  ),
+                                )
+                              : Icon(
+                                  Icons.brush_rounded,
+                                  color: fruit.color,
+                                  size: 18,
+                                )),
                     ),
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    fruit.name,
+                    fruit.localizedName(isEn: widget.isEn),
                     textAlign: TextAlign.center,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

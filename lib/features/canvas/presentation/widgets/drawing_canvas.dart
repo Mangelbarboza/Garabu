@@ -228,7 +228,10 @@ class DrawingCanvasController {
   void zoomOut() => _state.zoomBy(1 / 1.35);
   void resetZoom() => _state.resetZoom();
   void undo() => _state.undo();
+  void redo() => _state.redo();
   void clear() => _state.clear();
+  bool get canUndo => _state.canUndo;
+  bool get canRedo => _state.canRedo;
   Future<void> loadRasterImage(Uint8List pngBytes) => _state.loadRasterImage(pngBytes);
 
   Color get currentColor => _state.currentColor;
@@ -282,7 +285,23 @@ class DrawingCanvasState extends State<DrawingCanvas> {
 
   // Capa ráster generada por balde o imagen previa
   ui.Image? _rasterLayer;
-  final List<ui.Image?> _rasterHistory = [];
+  final List<_CanvasHistorySnapshot> _undoStack = [];
+  final List<_CanvasHistorySnapshot> _redoStack = [];
+  static const int _maxHistory = 40;
+
+  bool get canUndo => _pendingShape != null || _undoStack.isNotEmpty;
+  bool get canRedo => _redoStack.isNotEmpty;
+
+  void _pushUndoSnapshot() {
+    _undoStack.add(_CanvasHistorySnapshot(
+      elements: List<CanvasElement>.from(_elements),
+      rasterLayer: _rasterLayer,
+    ));
+    if (_undoStack.length > _maxHistory) {
+      _undoStack.removeAt(0);
+    }
+    _redoStack.clear();
+  }
 
   Color get currentColor => _currentColor;
   double get currentStrokeWidth => _currentStrokeWidth;
@@ -337,7 +356,8 @@ class DrawingCanvasState extends State<DrawingCanvas> {
       final frameInfo = await codec.getNextFrame();
       if (mounted) {
         setState(() {
-          _rasterHistory.clear();
+          _undoStack.clear();
+          _redoStack.clear();
           _elements.clear();
           _pendingShape = null;
           _rasterLayer = frameInfo.image;
@@ -351,6 +371,7 @@ class DrawingCanvasState extends State<DrawingCanvas> {
   void setTool(CanvasTool tool) {
     setState(() {
       if (tool != CanvasTool.shape && _pendingShape != null) {
+        _pushUndoSnapshot();
         _elements.add(_pendingShape!);
         _pendingShape = null;
       }
@@ -430,6 +451,7 @@ class DrawingCanvasState extends State<DrawingCanvas> {
   void commitPendingShape() {
     if (_pendingShape == null) return;
     setState(() {
+      _pushUndoSnapshot();
       _elements.add(_pendingShape!);
       _pendingShape = null;
     });
@@ -466,21 +488,44 @@ class DrawingCanvasState extends State<DrawingCanvas> {
     setState(() {
       if (_pendingShape != null) {
         _pendingShape = null;
-      } else if (_elements.isNotEmpty) {
-        _elements.removeLast();
-      } else if (_rasterHistory.isNotEmpty) {
-        _rasterLayer = _rasterHistory.removeLast();
+      } else if (_undoStack.isNotEmpty) {
+        _redoStack.add(_CanvasHistorySnapshot(
+          elements: List<CanvasElement>.from(_elements),
+          rasterLayer: _rasterLayer,
+        ));
+        final prev = _undoStack.removeLast();
+        _elements
+          ..clear()
+          ..addAll(prev.elements);
+        _rasterLayer = prev.rasterLayer;
       }
     });
   }
 
-  void clear() {
+  void redo() {
+    if (_redoStack.isEmpty) return;
     setState(() {
+      _pendingShape = null;
+      _undoStack.add(_CanvasHistorySnapshot(
+        elements: List<CanvasElement>.from(_elements),
+        rasterLayer: _rasterLayer,
+      ));
+      final next = _redoStack.removeLast();
+      _elements
+        ..clear()
+        ..addAll(next.elements);
+      _rasterLayer = next.rasterLayer;
+    });
+  }
+
+  void clear() {
+    if (_elements.isEmpty && _rasterLayer == null && _pendingShape == null) return;
+    setState(() {
+      _pushUndoSnapshot();
       _elements.clear();
       _activeLine = null;
       _pendingShape = null;
       _rasterLayer = null;
-      _rasterHistory.clear();
     });
   }
 
@@ -610,7 +655,7 @@ class DrawingCanvasState extends State<DrawingCanvas> {
 
       if (mounted) {
         setState(() {
-          _rasterHistory.add(_rasterLayer);
+          _pushUndoSnapshot();
           _rasterLayer = newImage;
           _elements.clear();
         });
@@ -651,7 +696,10 @@ class DrawingCanvasState extends State<DrawingCanvas> {
           _activeStrokeStartedAt != null &&
           DateTime.now().difference(_activeStrokeStartedAt!).inMilliseconds < 280 &&
           _activeLine!.points.length < 6) {
-        _elements.remove(_activeLine);
+        final removed = _elements.remove(_activeLine);
+        if (removed && _undoStack.isNotEmpty) {
+          _undoStack.removeLast();
+        }
       }
       _activeLine = null;
       _smoothedPoint = null;
@@ -672,6 +720,7 @@ class DrawingCanvasState extends State<DrawingCanvas> {
 
     if (_currentTool == CanvasTool.pencil) {
       setState(() {
+        _pushUndoSnapshot();
         _activeStrokeStartedAt = DateTime.now();
         _smoothedPoint = canvasPos;
         _activeLine = DrawnLine(
@@ -1153,4 +1202,14 @@ class _PendingShapeGuidePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PendingShapeGuidePainter oldDelegate) => true;
+}
+
+class _CanvasHistorySnapshot {
+  final List<CanvasElement> elements;
+  final ui.Image? rasterLayer;
+
+  const _CanvasHistorySnapshot({
+    required this.elements,
+    required this.rasterLayer,
+  });
 }

@@ -312,6 +312,7 @@ class _FruitCanvasScreenState extends ConsumerState<FruitCanvasScreen> {
                 _canvasController?.spawnShape(shape, isFilled: _shapeFilled);
               },
               onUndo: () => _canvasController?.undo(),
+              onRedo: () => _canvasController?.redo(),
               onClear: () => _canvasController?.clear(),
             ),
           ],

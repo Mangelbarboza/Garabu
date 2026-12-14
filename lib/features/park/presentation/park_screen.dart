@@ -52,7 +52,7 @@ class ParkScreen extends ConsumerStatefulWidget {
   ConsumerState<ParkScreen> createState() => _ParkScreenState();
 }
 
-class _ParkScreenState extends ConsumerState<ParkScreen> {
+class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final GlobalKey _spriteCaptureKey = GlobalKey();
   final TextEditingController _chatController = TextEditingController();
@@ -67,7 +67,9 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
   ParkConnectionState _connState = ParkConnectionState.connecting;
   int _wakeupSecondsLeft = 45;
   String? _offlineHint;
-  bool _localPreviewMode = false;
+  DateTime _lastActivityAt = DateTime.now();
+  Timer? _afkCheckTimer;
+  static const Duration _kAfkTimeout = Duration(minutes: 30);
 
   int _roomNumber = 1;
   int _maxPlayers = 25;
@@ -142,6 +144,9 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _lastActivityAt = DateTime.now();
+    _afkCheckTimer = Timer.periodic(const Duration(seconds: 30), (_) => _checkClientAfk());
     final spawnX = 0.35 + Random().nextDouble() * 0.30;
     final spawnY = 0.64 + Random().nextDouble() * 0.16;
     _pets[widget.pet.id] = ParkPet(
@@ -246,11 +251,40 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
     }
   }
 
+  void _markParkActivity() {
+    _lastActivityAt = DateTime.now();
+  }
+
+  void _checkClientAfk() {
+    if (!mounted) return;
+    if (_connState != ParkConnectionState.connected) return;
+    if (_activeDuelSession != null) {
+      _lastActivityAt = DateTime.now();
+      return;
+    }
+    if (DateTime.now().difference(_lastActivityAt) >= _kAfkTimeout) {
+      _socket?.dispose();
+      _socket = null;
+      setState(() {
+        _connState = ParkConnectionState.afkDisconnected;
+        _activeLobby2v2 = null;
+        _outgoingInviteId = null;
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkClientAfk();
+    }
+  }
+
   Future<void> _startParkConnection({int? preferredRoomNumber}) async {
     await _socket?.dispose();
     final me = _pets[widget.pet.id]!;
+    _markParkActivity();
     setState(() {
-      _localPreviewMode = false;
       _offlineHint = null;
       _connState = ParkConnectionState.connecting;
     });
@@ -815,6 +849,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
   }
 
   void _onTapPark(Offset localPos, Size mapSize) {
+    _markParkActivity();
     if (_chatFocusNode.hasFocus) {
       _chatFocusNode.unfocus();
     }
@@ -833,6 +868,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
   }
 
   void _sendChatMessage([String? preset]) {
+    _markParkActivity();
     final text = (preset ?? _chatController.text).trim();
     if (text.isEmpty) return;
     final clipped = text.length > 65 ? text.substring(0, 65) : text;
@@ -854,6 +890,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
   }
 
   void _showPetInspectDialog(ParkPet target) {
+    _markParkActivity();
     ref.read(audioServiceProvider).hapticSelection();
     showDialog(
       context: context,
@@ -876,7 +913,9 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      target.isMe ? 'Tu Garabu en el Parque' : 'Vecino del Parque',
+                      target.isMe
+                          ? ref.read(appStringsProvider).tr('Tu Garabu en el Parque', 'Your Garabu in the Park')
+                          : ref.read(appStringsProvider).tr('Vecino del Parque', 'Park Neighbor'),
                       style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.bold,
@@ -948,13 +987,13 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                 children: [
                   _buildInspectChip(
                     Icons.star_rounded,
-                    'Nivel ${target.level}',
+                    ref.read(appStringsProvider).tr('Nivel ${target.level}', 'Level ${target.level}'),
                     const Color(0xFFFFA000),
                   ),
                   const SizedBox(width: 8),
                   _buildInspectChip(
                     Icons.local_fire_department_rounded,
-                    '${target.streak} días',
+                    ref.read(appStringsProvider).tr('${target.streak} días', '${target.streak} days'),
                     const Color(0xFFFF7043),
                   ),
                 ],
@@ -1313,7 +1352,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                 const SizedBox(width: 9),
                 Expanded(
                   child: Text(
-                    p2pGameDisplayTitle(gameKey),
+                    p2pGameDisplayTitle(gameKey, isEn: s.isEn),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -1466,7 +1505,10 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                   const SizedBox(width: 8),
                   Flexible(
                     child: Text(
-                      '${challenger.name} te está retando',
+                      ref.read(appStringsProvider).tr(
+                        '${challenger.name} te está retando',
+                        '${challenger.name} is challenging you',
+                      ),
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         fontSize: 16.5,
@@ -1507,7 +1549,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
               ),
               const SizedBox(height: 10),
               Text(
-                p2pGameDisplayTitle(invite.gameKey),
+                p2pGameDisplayTitle(invite.gameKey, isEn: ref.read(appStringsProvider).isEn),
                 style: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w800,
@@ -1538,9 +1580,9 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                           borderRadius: BorderRadius.circular(14),
                         ),
                       ),
-                      child: const Text(
-                        'Rechazar',
-                        style: TextStyle(fontWeight: FontWeight.bold),
+                      child: Text(
+                        ref.read(appStringsProvider).reject,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
                       ),
                     ),
                   ),
@@ -1565,9 +1607,9 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                           borderRadius: BorderRadius.circular(14),
                         ),
                       ),
-                      child: const Text(
-                        'Aceptar',
-                        style: TextStyle(fontWeight: FontWeight.w800),
+                      child: Text(
+                        ref.read(appStringsProvider).accept,
+                        style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
                   ),
@@ -1633,6 +1675,8 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _afkCheckTimer?.cancel();
     _tickTimer?.cancel();
     _coopBannerTimer?.cancel();
     if (_outgoingInviteId != null) {
@@ -1651,8 +1695,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isParkInteractive =
-        _connState == ParkConnectionState.connected || _localPreviewMode;
+    final isParkInteractive = _connState == ParkConnectionState.connected;
     final myPet = _pets[widget.pet.id];
     final walkingTogether = (myPet?.onlineOwners ?? 1) >= 2;
     final myBubbleColor = Color(
@@ -2006,7 +2049,10 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                                         const SizedBox(width: 7),
                                         Flexible(
                                           child: Text(
-                                            'Retando a ${_outgoingTargetName ?? "Vecino"} · ${p2pGameDisplayTitle(_outgoingGameKey ?? "")}',
+                                            s.tr(
+                                              'Retando a ${_outgoingTargetName ?? "Vecino"} · ${p2pGameDisplayTitle(_outgoingGameKey ?? "", isEn: false)}',
+                                              'Challenging ${_outgoingTargetName ?? "Neighbor"} · ${p2pGameDisplayTitle(_outgoingGameKey ?? "", isEn: true)}',
+                                            ),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
@@ -2041,9 +2087,9 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                                               borderRadius: BorderRadius.circular(10),
                                               border: Border.all(color: GarabuTheme.warmSand),
                                             ),
-                                            child: const Text(
-                                              'Cancelar',
-                                              style: TextStyle(
+                                            child: Text(
+                                              s.cancel,
+                                              style: const TextStyle(
                                                 fontSize: 11,
                                                 fontWeight: FontWeight.bold,
                                                 color: Color(0xFFD84315),
@@ -2095,7 +2141,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
                                                 Text(
-                                                  '${inv.fromName} · ${p2pGameDisplayTitle(inv.gameKey)}',
+                                                  '${inv.fromName} · ${p2pGameDisplayTitle(inv.gameKey, isEn: s.isEn)}',
                                                   maxLines: 1,
                                                   overflow: TextOverflow.ellipsis,
                                                   style: const TextStyle(
@@ -2299,7 +2345,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                           ],
                         ),
                         Text(
-                          p2pGameDisplayTitle(incomingInvite.gameKey),
+                          p2pGameDisplayTitle(incomingInvite.gameKey, isEn: ref.watch(appStringsProvider).isEn),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -2494,7 +2540,9 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
   }
 
   Widget _buildWakeupOrOfflineOverlay() {
+    final s = ref.watch(appStringsProvider);
     final isWaking = _connState == ParkConnectionState.wakingServer;
+    final isAfk = _connState == ParkConnectionState.afkDisconnected;
     final isOffline = _connState == ParkConnectionState.offline;
     final bounceY = -sin(_parkClock * 6.5).abs() * 10.0;
     final progress = isWaking ? (1.0 - (_wakeupSecondsLeft / 45.0)).clamp(0.05, 0.96) : null;
@@ -2523,20 +2571,27 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Transform.translate(
-                  offset: Offset(0, isOffline ? 0 : bounceY),
+                  offset: Offset(0, (isOffline || isAfk) ? 0 : bounceY),
                   child: GarabuPetAvatar(
                     pet: widget.pet,
                     size: 92,
-                    emotion: isOffline ? PetEmotion.sad : PetEmotion.happy,
+                    emotion: (isOffline || isAfk) ? PetEmotion.sad : PetEmotion.happy,
                   ),
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  isOffline
-                      ? 'El parquecito está descansando'
-                      : (isWaking
-                          ? buildParkWakeupMessage(_wakeupSecondsLeft)
-                          : 'Entrando al parquecito...'),
+                  isAfk
+                      ? s.tr(
+                          'Se te ha desconectado por inactividad',
+                          'You were disconnected due to inactivity',
+                        )
+                      : (isOffline
+                          ? s.tr('El parquecito está descansando', 'The park is resting')
+                          : (isWaking
+                              ? (s.isEn
+                                  ? 'Waking up the communal park...'
+                                  : buildParkWakeupMessage(_wakeupSecondsLeft))
+                              : s.tr('Entrando al parquecito...', 'Entering the park...'))),
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 15.5,
@@ -2549,8 +2604,11 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                 if (isWaking) ...[
                   Text(
                     _wakeupSecondsLeft > 0
-                        ? 'Tiempo aproximado: ${_wakeupSecondsLeft}s'
-                        : 'Casi listo...',
+                        ? s.tr(
+                            'Tiempo aproximado: ${_wakeupSecondsLeft}s',
+                            'Estimated time: ${_wakeupSecondsLeft}s',
+                          )
+                        : s.tr('Casi listo...', 'Almost ready...'),
                     style: const TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w900,
@@ -2568,12 +2626,19 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  const Text(
-                    'Eres la primera mascota en llegar hoy, estamos abriendo el parque para todos.',
+                  Text(
+                    s.tr(
+                      'Eres la primera mascota en llegar hoy, estamos abriendo el parque para todos.',
+                      "You're the first pet to arrive today, opening the park for everyone.",
+                    ),
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary, height: 1.35),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: GarabuTheme.textSecondary,
+                      height: 1.35,
+                    ),
                   ),
-                ] else if (!isOffline) ...[
+                ] else if (!isOffline && !isAfk) ...[
                   const SizedBox(height: 8),
                   const SizedBox(
                     width: 28,
@@ -2584,40 +2649,70 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                     ),
                   ),
                 ] else ...[
-                  Text(
-                    _offlineHint ?? 'Revisa tu conexión e inténtalo de nuevo.',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 12.5, color: GarabuTheme.textSecondary, height: 1.35),
-                  ),
+                  if (isOffline)
+                    Text(
+                      _offlineHint ??
+                          s.tr(
+                            'Revisa tu conexión e inténtalo de nuevo.',
+                            'Check your connection and try again.',
+                          ),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: GarabuTheme.textSecondary,
+                        height: 1.35,
+                      ),
+                    )
+                  else
+                    Text(
+                      s.tr(
+                        'Pasaron 30 minutos sin actividad en el parquecito.',
+                        '30 minutes passed with no activity in the park.',
+                      ),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: GarabuTheme.textSecondary,
+                        height: 1.35,
+                      ),
+                    ),
                   const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      onPressed: _startParkConnection,
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: const Text('Reintentar', style: TextStyle(fontWeight: FontWeight.bold)),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: GarabuTheme.primaryBrown,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        padding: const EdgeInsets.symmetric(vertical: 11),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: GarabuTheme.deepEspresso,
+                            side: const BorderSide(color: GarabuTheme.warmSand, width: 1.4),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                          ),
+                          child: Text(
+                            s.tr('Volver a casa', 'Back home'),
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: () => setState(() => _localPreviewMode = true),
-                      icon: const Icon(Icons.directions_walk_rounded, size: 18),
-                      label: const Text('Pasear solo mientras tanto', style: TextStyle(fontWeight: FontWeight.bold)),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: GarabuTheme.deepEspresso,
-                        side: const BorderSide(color: GarabuTheme.warmSand),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: _startParkConnection,
+                          icon: const Icon(Icons.refresh_rounded, size: 17),
+                          label: Text(
+                            s.tr('Reconectar', 'Reconnect'),
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: GarabuTheme.primaryBrown,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ],
               ],
@@ -2630,7 +2725,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
 
   void _showEditQuickPhrasesDialog() {
     final s = ref.read(appStringsProvider);
-    final current = ref.read(parkQuickPhrasesProvider);
+    final current = ref.read(localizedParkQuickPhrasesProvider);
     final controllers = List.generate(
       5,
       (i) => TextEditingController(text: i < current.length ? current[i] : ''),
@@ -2731,7 +2826,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
 
   Widget _buildClubPenguinChatBar(Color myBubbleColor) {
     final s = ref.watch(appStringsProvider);
-    final quickPhrases = ref.watch(parkQuickPhrasesProvider);
+    final quickPhrases = ref.watch(localizedParkQuickPhrasesProvider);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/l10n/app_strings.dart';
@@ -66,23 +67,30 @@ const List<CatalogBackground> kCatalogBackgrounds = [
 class ShopBottomSheet extends ConsumerStatefulWidget {
   final PetModel pet;
   final int initialTab;
+  final FoodCategory initialFoodCategory;
 
   const ShopBottomSheet({
     super.key,
     required this.pet,
     this.initialTab = 0,
+    this.initialFoodCategory = FoodCategory.main,
   });
 
   static void show({
     required BuildContext context,
     required PetModel pet,
     int initialTab = 0,
+    FoodCategory initialFoodCategory = FoodCategory.main,
   }) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => ShopBottomSheet(pet: pet, initialTab: initialTab),
+      builder: (_) => ShopBottomSheet(
+        pet: pet,
+        initialTab: initialTab,
+        initialFoodCategory: initialFoodCategory,
+      ),
     );
   }
 
@@ -92,31 +100,133 @@ class ShopBottomSheet extends ConsumerStatefulWidget {
 
 class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
   late int _selectedTab;
+  late FoodCategory _selectedFoodCat;
   ClothingCategory _selectedClothingCat = ClothingCategory.bows;
   String? _animatingItemKey;
+  Timer? _pulseTimer;
+
+  // Compra rápida (toques seguidos y mantener presionado) con escritura por lote optimista
+  final Map<String, int> _pendingBuyQty = {};
+  int _pendingSpentCoins = 0;
+  Timer? _batchFlushTimer;
+  Timer? _holdDelayTimer;
+  Timer? _holdRepeatTimer;
+  Future<void> _flushChain = Future<void>.value();
+  bool _shownNoCoinsSnack = false;
 
   @override
   void initState() {
     super.initState();
     _selectedTab = widget.initialTab;
+    _selectedFoodCat = widget.initialFoodCategory;
   }
 
-  Future<void> _onBuyItem(PetModel pet, String key, int price) async {
-    if (pet.coins < price) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No tienes suficientes monedas. ¡Juega minijuegos para ganar más!'),
-          duration: Duration(seconds: 2),
-        ),
-      );
+  @override
+  void dispose() {
+    _stopHoldBuy();
+    _pulseTimer?.cancel();
+    _batchFlushTimer?.cancel();
+    _flushPendingPurchases();
+    super.dispose();
+  }
+
+  int _effectiveCoins(PetModel pet) => (pet.coins - _pendingSpentCoins).clamp(0, 999999);
+
+  int _effectiveCount(Map<String, int> inventory, String key) =>
+      (inventory[key] ?? 0) + (_pendingBuyQty[key] ?? 0);
+
+  void _buyOneOptimistic(PetModel pet, String key, int price) {
+    final s = ref.read(appStringsProvider);
+    if (_effectiveCoins(pet) < price) {
+      _stopHoldBuy();
+      if (!_shownNoCoinsSnack && mounted) {
+        _shownNoCoinsSnack = true;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(s.tr(
+              'No tienes suficientes monedas. ¡Juega minijuegos para ganar más!',
+              'Not enough coins. Play minigames to earn more!',
+            )),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+        Future.delayed(const Duration(seconds: 2), () => _shownNoCoinsSnack = false);
+      }
       return;
     }
-    setState(() => _animatingItemKey = key);
+
     ref.read(audioServiceProvider).playCoin();
-    final petRepo = ref.read(petRepositoryProvider);
-    await petRepo.buyFruit(petId: pet.id, fruitKey: key, quantity: 1, price: price);
-    Future.delayed(const Duration(milliseconds: 280), () {
+    ref.read(audioServiceProvider).hapticSelection();
+    setState(() {
+      _pendingBuyQty[key] = (_pendingBuyQty[key] ?? 0) + 1;
+      _pendingSpentCoins += price;
+      _animatingItemKey = key;
+    });
+    _pulseTimer?.cancel();
+    _pulseTimer = Timer(const Duration(milliseconds: 140), () {
       if (mounted) setState(() => _animatingItemKey = null);
+    });
+
+    _batchFlushTimer?.cancel();
+    _batchFlushTimer = Timer(const Duration(milliseconds: 420), _flushPendingPurchases);
+  }
+
+  void _startHoldBuy(String key, int price) {
+    _stopHoldBuy();
+    final pet = ref.read(currentPetProvider(widget.pet.id)).value ?? widget.pet;
+    _buyOneOptimistic(pet, key, price);
+
+    _holdDelayTimer = Timer(const Duration(milliseconds: 260), () {
+      if (!mounted) return;
+      _holdRepeatTimer = Timer.periodic(const Duration(milliseconds: 105), (_) {
+        if (!mounted) {
+          _stopHoldBuy();
+          return;
+        }
+        final livePet = ref.read(currentPetProvider(widget.pet.id)).value ?? widget.pet;
+        _buyOneOptimistic(livePet, key, price);
+      });
+    });
+  }
+
+  void _stopHoldBuy() {
+    _holdDelayTimer?.cancel();
+    _holdDelayTimer = null;
+    _holdRepeatTimer?.cancel();
+    _holdRepeatTimer = null;
+  }
+
+  void _flushPendingPurchases() {
+    _batchFlushTimer?.cancel();
+    if (_pendingBuyQty.isEmpty) return;
+
+    final batchQty = Map<String, int>.from(_pendingBuyQty);
+    final batchCost = _pendingSpentCoins;
+    final petRepo = ref.read(petRepositoryProvider);
+    final petId = widget.pet.id;
+
+    _flushChain = _flushChain.then((_) async {
+      try {
+        await petRepo.buyFoodBatch(
+          petId: petId,
+          quantities: batchQty,
+          totalCost: batchCost,
+        );
+      } catch (_) {}
+      // Restar exactamente lo que ya se sincronizó en Firestore
+      if (mounted) {
+        setState(() {
+          batchQty.forEach((k, q) {
+            final rem = (_pendingBuyQty[k] ?? 0) - q;
+            if (rem <= 0) {
+              _pendingBuyQty.remove(k);
+            } else {
+              _pendingBuyQty[k] = rem;
+            }
+          });
+          _pendingSpentCoins = (_pendingSpentCoins - batchCost).clamp(0, 999999);
+        });
+      }
     });
   }
 
@@ -479,7 +589,7 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
                         const Icon(Icons.monetization_on_rounded, color: Color(0xFFFFA000), size: 18),
                         const SizedBox(width: 5),
                         Text(
-                          '${pet.coins}',
+                          '${_effectiveCoins(pet)}',
                           style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.bold,
@@ -616,37 +726,39 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
 
           // Contenido de la pestaña
           if (_selectedTab == 0) ...[
-            // Pestaña Comida dividida en 2 secciones: Principal (para juegos) + Especiales (platos y bebidas)
-            Expanded(
-              child: ListView(
+            // Sub-secciones de comida (igual que en Ropa): Principal, Comida rápida, Bebidas, Pociones
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              child: Row(
                 children: [
-                  _buildFoodSectionHeader(
-                    title: 'Principal',
-                    subtitle: '6 frutas y agua · usados en los minijuegos',
-                  ),
-                  const SizedBox(height: 8),
-                  _buildFoodGrid(
-                    context: context,
-                    items: kAvailableFruits,
-                    pet: pet,
-                    drawnFruits: drawnFruits,
-                    inventory: inventory,
-                  ),
-                  const SizedBox(height: 18),
-                  _buildFoodSectionHeader(
-                    title: 'Especiales',
-                    subtitle: 'Platos fuertes y bebidas · nutren más (solo alacena)',
-                  ),
-                  const SizedBox(height: 8),
-                  _buildFoodGrid(
-                    context: context,
-                    items: kSpecialFoodItems,
-                    pet: pet,
-                    drawnFruits: drawnFruits,
-                    inventory: inventory,
-                  ),
-                  const SizedBox(height: 10),
+                  _buildFoodCategoryPill(s.tr('Principal', 'Main'), FoodCategory.main),
+                  const SizedBox(width: 8),
+                  _buildFoodCategoryPill(s.tr('Comida rápida', 'Fast Food'), FoodCategory.fastFood),
+                  const SizedBox(width: 8),
+                  _buildFoodCategoryPill(s.tr('Bebidas', 'Drinks'), FoodCategory.drinks),
+                  const SizedBox(width: 8),
+                  _buildFoodCategoryPill(s.tr('Pociones', 'Potions'), FoodCategory.potions),
                 ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildFoodGrid(
+                      context: context,
+                      items: foodItemsForCategory(_selectedFoodCat),
+                      pet: pet,
+                      drawnFruits: drawnFruits,
+                      inventory: inventory,
+                      s: s,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                ),
               ),
             ),
           ] else if (_selectedTab == 1) ...[
@@ -656,15 +768,15 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
               child: Row(
                 children: [
-                  _buildCategoryPill('Lazos', ClothingCategory.bows),
+                  _buildCategoryPill(s.tr('Lazos', 'Bows'), ClothingCategory.bows),
                   const SizedBox(width: 8),
-                  _buildCategoryPill('Lentes', ClothingCategory.glasses),
+                  _buildCategoryPill(s.tr('Lentes', 'Glasses'), ClothingCategory.glasses),
                   const SizedBox(width: 8),
-                  _buildCategoryPill('Gorras', ClothingCategory.caps),
+                  _buildCategoryPill(s.tr('Gorras', 'Caps'), ClothingCategory.caps),
                   const SizedBox(width: 8),
-                  _buildCategoryPill('Sombreros', ClothingCategory.hats),
+                  _buildCategoryPill(s.tr('Sombreros', 'Hats'), ClothingCategory.hats),
                   const SizedBox(width: 8),
-                  _buildCategoryPill('Zapatos', ClothingCategory.shoes),
+                  _buildCategoryPill(s.tr('Zapatos', 'Shoes'), ClothingCategory.shoes),
                 ],
               ),
             ),
@@ -759,14 +871,14 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
                                     borderRadius: BorderRadius.circular(8),
                                     border: Border.all(color: const Color(0xFF81C784), width: 0.8),
                                   ),
-                                  child: const Row(
+                                  child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(Icons.check_circle_rounded, size: 10, color: Color(0xFF2E7D32)),
-                                      SizedBox(width: 3),
+                                      const Icon(Icons.check_circle_rounded, size: 10, color: Color(0xFF2E7D32)),
+                                      const SizedBox(width: 3),
                                       Text(
-                                        'En Clóset',
-                                        style: TextStyle(
+                                        s.tr('En Clóset', 'Owned'),
+                                        style: const TextStyle(
                                           fontSize: 9.5,
                                           fontWeight: FontWeight.bold,
                                           color: Color(0xFF2E7D32),
@@ -888,7 +1000,7 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
                             elevation: 0,
                           ),
                           child: Text(
-                            isEquipped ? 'En Slot' : 'Equipar',
+                            isEquipped ? s.tr('En Slot', 'Equipped') : s.tr('Equipar', 'Equip'),
                             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                           ),
                         ),
@@ -904,35 +1016,34 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
     );
   }
 
-  Widget _buildFoodSectionHeader({
-    required String title,
-    required String subtitle,
-  }) {
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.bold,
-                  color: GarabuTheme.deepEspresso,
-                ),
-              ),
-              Text(
-                subtitle,
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: GarabuTheme.textSecondary,
-                ),
-              ),
-            ],
+  Widget _buildFoodCategoryPill(String title, FoodCategory category) {
+    final isSelected = _selectedFoodCat == category;
+    return InkWell(
+      onTap: () {
+        ref.read(audioServiceProvider).hapticSelection();
+        setState(() => _selectedFoodCat = category);
+      },
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          color: isSelected ? GarabuTheme.primaryBrown : GarabuTheme.paperWhite,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isSelected
+                ? GarabuTheme.primaryBrown
+                : GarabuTheme.warmSand.withValues(alpha: 0.8),
           ),
         ),
-      ],
+        child: Text(
+          title,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+            color: isSelected ? Colors.white : GarabuTheme.deepEspresso,
+          ),
+        ),
+      ),
     );
   }
 
@@ -942,6 +1053,7 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
     required PetModel pet,
     required Map<String, String> drawnFruits,
     required Map<String, int> inventory,
+    required AppStrings s,
   }) {
     return GridView.builder(
       shrinkWrap: true,
@@ -951,19 +1063,65 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
         crossAxisCount: 3,
         crossAxisSpacing: 10,
         mainAxisSpacing: 10,
-        childAspectRatio: 0.78,
+        childAspectRatio: 0.76,
       ),
       itemBuilder: (context, index) {
         final fruit = items[index];
-        final isDrawn = drawnFruits.containsKey(fruit.key);
-        final count = inventory[fruit.key] ?? 0;
+        final isReady = !fruit.requiresDrawing || drawnFruits.containsKey(fruit.key);
+        final count = _effectiveCount(inventory, fruit.key);
         final isAnimating = _animatingItemKey == fruit.key;
-        final canAfford = pet.coins >= fruit.price;
+        final canAfford = _effectiveCoins(pet) >= fruit.price;
         final restorePct = (fruit.restoreAmount * 100).round();
 
+        final effectText = fruit.isEnergyPotion
+            ? s.tr('+100% energía', '+100% energy')
+            : (fruit.isDrink
+                ? s.tr('+$restorePct% sed', '+$restorePct% thirst')
+                : s.tr('+$restorePct% hambre', '+$restorePct% hunger'));
+
+        Widget buildIconCircle() {
+          if (fruit.isEnergyPotion) {
+            return Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: const Color(0xFFE3F2FD),
+                shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFF64B5F6), width: 2.0),
+              ),
+              child: const Center(child: EnergyPotionDoodleWidget(size: 38)),
+            );
+          }
+          return Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: fruit.color,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 2.5),
+              boxShadow: [
+                BoxShadow(
+                  color: fruit.color.withValues(alpha: 0.4),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Icon(
+              isReady
+                  ? (fruit.isDrink
+                      ? Icons.local_drink_rounded
+                      : Icons.add_shopping_cart_rounded)
+                  : Icons.edit_rounded,
+              size: 20,
+              color: Colors.white,
+            ),
+          );
+        }
+
         return AnimatedScale(
-          scale: isAnimating ? 1.08 : 1.0,
-          duration: const Duration(milliseconds: 180),
+          scale: isAnimating ? 1.07 : 1.0,
+          duration: const Duration(milliseconds: 110),
           curve: Curves.easeOutBack,
           child: Container(
             decoration: BoxDecoration(
@@ -987,93 +1145,76 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Stack(
-                  alignment: Alignment.topRight,
-                  children: [
-                    InkWell(
-                      onTap: () {
-                        if (!isDrawn) {
-                          Navigator.of(context).pop();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => FruitCanvasScreen(pet: pet, fruit: fruit),
+                // Tocar rápido o MANTENER PRESIONADO para comprar en ráfaga sin levantar el dedo
+                Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: isReady ? (_) => _startHoldBuy(fruit.key, fruit.price) : null,
+                  onPointerUp: isReady ? (_) => _stopHoldBuy() : null,
+                  onPointerCancel: isReady ? (_) => _stopHoldBuy() : null,
+                  child: GestureDetector(
+                    onTap: !isReady
+                        ? () {
+                            Navigator.of(context).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => FruitCanvasScreen(pet: pet, fruit: fruit),
+                              ),
+                            );
+                          }
+                        : null,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      alignment: Alignment.topRight,
+                      children: [
+                        buildIconCircle(),
+                        if (count > 0)
+                          Positioned(
+                            right: -3,
+                            top: -3,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: GarabuTheme.deepEspresso,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                '$count',
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white,
+                                ),
+                              ),
                             ),
-                          );
-                        } else {
-                          _onBuyItem(pet, fruit.key, fruit.price);
-                        }
-                      },
-                      borderRadius: BorderRadius.circular(24),
-                      child: Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: fruit.color,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2.5),
-                          boxShadow: [
-                            BoxShadow(
-                              color: fruit.color.withValues(alpha: 0.4),
-                              blurRadius: 6,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: Icon(
-                          isDrawn
-                              ? (fruit.isDrink
-                                  ? Icons.local_drink_rounded
-                                  : Icons.add_shopping_cart_rounded)
-                              : Icons.edit_rounded,
-                          size: 20,
-                          color: Colors.white,
-                        ),
-                      ),
+                          ),
+                      ],
                     ),
-                    if (count > 0)
-                      Positioned(
-                        right: -2,
-                        top: -2,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                          decoration: BoxDecoration(
-                            color: GarabuTheme.deepEspresso,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            '$count',
-                            style: const TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
+                  ),
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  fruit.name,
+                  fruit.localizedName(isEn: s.isEn),
                   textAlign: TextAlign.center,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 11.2,
                     fontWeight: FontWeight.bold,
                     color: GarabuTheme.deepEspresso,
                   ),
                 ),
                 Text(
-                  fruit.isDrink ? '+$restorePct% sed' : '+$restorePct% hambre',
+                  effectText,
                   style: TextStyle(
                     fontSize: 9.5,
                     fontWeight: FontWeight.w600,
-                    color: fruit.isDrink ? const Color(0xFF0288D1) : GarabuTheme.textSecondary,
+                    color: fruit.isEnergyPotion
+                        ? const Color(0xFF1565C0)
+                        : (fruit.isDrink ? const Color(0xFF0288D1) : GarabuTheme.textSecondary),
                   ),
                 ),
                 const SizedBox(height: 3),
-                if (!isDrawn)
+                if (!isReady)
                   InkWell(
                     onTap: () {
                       Navigator.of(context).pop();
@@ -1089,9 +1230,9 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
                         color: GarabuTheme.warmSand.withValues(alpha: 0.5),
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Text(
-                        'Dibujar',
-                        style: TextStyle(
+                      child: Text(
+                        s.tr('Dibujar', 'Draw'),
+                        style: const TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w600,
                           color: GarabuTheme.primaryBrown,
@@ -1103,12 +1244,15 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      InkWell(
-                        onTap: () => _onBuyItem(pet, fruit.key, fruit.price),
+                      Listener(
+                        behavior: HitTestBehavior.opaque,
+                        onPointerDown: (_) => _startHoldBuy(fruit.key, fruit.price),
+                        onPointerUp: (_) => _stopHoldBuy(),
+                        onPointerCancel: (_) => _stopHoldBuy(),
                         child: Opacity(
                           opacity: canAfford ? 1.0 : 0.45,
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                             decoration: BoxDecoration(
                               color: const Color(0xFFFFF8E1),
                               borderRadius: BorderRadius.circular(8),
@@ -1125,24 +1269,27 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 3),
-                      Tooltip(
-                        message: 'Redibujar',
-                        child: InkWell(
-                          onTap: () {
-                            Navigator.of(context).pop();
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => FruitCanvasScreen(pet: pet, fruit: fruit),
-                              ),
-                            );
-                          },
-                          child: const Padding(
-                            padding: EdgeInsets.all(2.0),
-                            child: Icon(Icons.edit_rounded, size: 12, color: GarabuTheme.textSecondary),
+                      if (fruit.requiresDrawing) ...[
+                        const SizedBox(width: 3),
+                        Tooltip(
+                          message: s.tr('Redibujar', 'Redraw'),
+                          child: InkWell(
+                            onTap: () {
+                              Navigator.of(context).pop();
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => FruitCanvasScreen(pet: pet, fruit: fruit),
+                                ),
+                              );
+                            },
+                            child: const Padding(
+                              padding: EdgeInsets.all(2.0),
+                              child: Icon(Icons.edit_rounded,
+                                  size: 12, color: GarabuTheme.textSecondary),
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
               ],
