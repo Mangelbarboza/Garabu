@@ -121,7 +121,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
   void initState() {
     super.initState();
     _decodedFruits = decodePetFruits(widget.pet);
-    _reset();
+    _reset(notify: false);
   }
 
   /// Altura del terreno en coordenadas del mundo (+Y hacia arriba).
@@ -136,7 +136,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
     return h * blend;
   }
 
-  void _reset() {
+  void _reset({bool notify = true}) {
     _loop?.cancel();
     _gameOver = false;
     _gasDown = false;
@@ -163,7 +163,9 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
     _puffs.clear();
     _popups.clear();
     _ensureWorldSpawned();
-    setState(() {});
+    if (notify && mounted) {
+      setState(() {});
+    }
     _loop = Timer.periodic(const Duration(milliseconds: 16), (_) => _step(0.016));
   }
 
@@ -555,29 +557,24 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
                         ),
                       ),
 
-                      // Frutas dibujadas por el usuario sobre las colinas
+                      // Frutas dibujadas por el usuario sobre las colinas (Positioned directo dentro del Stack)
                       for (final p in _pickups)
-                        if (!p.collected && !p.isFuel) ...[
-                          Builder(
-                            builder: (_) {
-                              final sx = worldToScreenX(p.worldX);
-                              if (sx < -40 || sx > w + 40) return const SizedBox.shrink();
-                              final sy = worldToScreenY(_terrainY(p.worldX) + p.yOffset);
-                              return Positioned(
-                                left: sx - 18,
-                                top: sy - 18,
-                                child: IgnorePointer(
-                                  child: GarabuFruitSprite(
-                                    pet: widget.pet,
-                                    fruitKey: p.fruitKey ?? 'manzana',
-                                    decodedFruits: _decodedFruits,
-                                    size: 36,
-                                  ),
-                                ),
-                              );
-                            },
+                        if (!p.collected &&
+                            !p.isFuel &&
+                            worldToScreenX(p.worldX) >= -40 &&
+                            worldToScreenX(p.worldX) <= w + 40)
+                          Positioned(
+                            left: worldToScreenX(p.worldX) - 18,
+                            top: worldToScreenY(_terrainY(p.worldX) + p.yOffset) - 18,
+                            child: IgnorePointer(
+                              child: GarabuFruitSprite(
+                                pet: widget.pet,
+                                fruitKey: p.fruitKey ?? 'manzana',
+                                decodedFruits: _decodedFruits,
+                                size: 36,
+                              ),
+                            ),
                           ),
-                        ],
 
                       // Tu Garabu sentado conduciendo el carrito (rotando con el chasis!)
                       Positioned(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
@@ -19,6 +20,18 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Bloquea orientación vertical y activa pantalla completa inmersiva en móvil
+  if (!kIsWeb) {
+    try {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+      ]);
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } catch (e) {
+      debugPrint('Error configurando orientación/pantalla completa: $e');
+    }
+  }
 
   try {
     await Firebase.initializeApp(
@@ -67,6 +80,10 @@ class _GarabuAppState extends ConsumerState<GarabuApp> with WidgetsBindingObserv
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final isResumed = state == AppLifecycleState.resumed;
     ref.read(audioServiceProvider).onAppLifecycleChanged(isResumed);
+    if (isResumed && !kIsWeb) {
+      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    }
   }
 
   @override
@@ -82,6 +99,43 @@ class _GarabuAppState extends ConsumerState<GarabuApp> with WidgetsBindingObserv
         debugShowCheckedModeBanner: false,
         locale: s.locale,
         theme: GarabuTheme.lightTheme,
+        builder: (context, child) {
+          if (child == null) return const SizedBox.shrink();
+          final mq = MediaQuery.of(context);
+          final size = mq.size;
+          final bool needsPortraitFrame =
+              size.width > size.height || size.width > 500;
+          if (!needsPortraitFrame) {
+            return child;
+          }
+          final double targetWidth =
+              (size.height * 0.48).clamp(360.0, 440.0).clamp(0.0, size.width);
+          final double targetHeight = size.height;
+          return ColoredBox(
+            color: const Color(0xFFEDE4D8),
+            child: Center(
+              child: Container(
+                width: targetWidth,
+                height: targetHeight,
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: GarabuTheme.background,
+                  boxShadow: [
+                    BoxShadow(
+                      color: GarabuTheme.deepEspresso.withValues(alpha: 0.16),
+                      blurRadius: 28,
+                      spreadRadius: 2,
+                    ),
+                  ],
+                ),
+                child: MediaQuery(
+                  data: mq.copyWith(size: Size(targetWidth, targetHeight)),
+                  child: child,
+                ),
+              ),
+            ),
+          );
+        },
         home: const AppRouter(),
       ),
     );

@@ -9,6 +9,7 @@ import 'package:garabu/features/dashboard/presentation/widgets/game_center_botto
 import 'package:garabu/features/lobby/domain/couple_model.dart';
 import 'package:garabu/features/minigames/frutas_match_screen.dart';
 import 'package:garabu/features/minigames/fusion_frutas_screen.dart';
+import 'package:garabu/features/minigames/garabu_colinas_screen.dart';
 import 'package:garabu/features/minigames/garabu_hockey_screen.dart';
 import 'package:garabu/features/minigames/p2p_batalla_naval_screen.dart';
 import 'package:garabu/features/minigames/p2p_conecta4_screen.dart';
@@ -334,6 +335,48 @@ void main() {
       oth[3 * 6 + 3] = 2;
       expect(getOthelloFlips(oth, 2 * 6 + 1, 1), [2 * 6 + 2]);
       expect(getOthelloFlips(oth, 0, 1), isEmpty);
+    });
+
+    testWidgets('GarabuColinasScreen renderiza carrito, pedales y avanza al acelerar sin errores', (tester) async {
+      final now = DateTime(2026, 12, 14);
+      final pet = PetModel(
+        id: 'pet_hills',
+        coupleId: 'c1',
+        name: 'Saguate',
+        bodyImageUrl: '',
+        eyesConfig: const EyesConfig(
+          leftEye: RelativePoint(x: 0.4, y: 0.4),
+          rightEye: RelativePoint(x: 0.6, y: 0.4),
+        ),
+        createdAt: now,
+        updatedAt: now,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: GarabuColinasScreen(pet: pet, couple: null),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('GAS'), findsOneWidget);
+      expect(find.text('FRENO'), findsOneWidget);
+      expect(find.text('0m'), findsOneWidget);
+
+      // Mantener presionado GAS debe avanzar el carrito por las colinas
+      final gasCenter = tester.getCenter(find.text('GAS'));
+      final gesture = await tester.startGesture(gasCenter);
+      for (int i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 32));
+      }
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 32));
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('0m'), findsNothing);
     });
   });
 }
