@@ -110,10 +110,11 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
   Timer? _stopwatchTimer;
   Timer? _reactionResetTimer;
 
-  static const int _maxLives = 3;
+  static const int _maxHearts = 3;
+  static const int _maxHalfLives = 6; // 2 medias vidas = 1 corazón entero
 
   int _score = 0;
-  int _lives = _maxLives;
+  int _halfLives = _maxHalfLives;
   int _elapsedSeconds = 0;
   int _msSinceLastSpawn = 0;
   bool _isPlaying = true;
@@ -175,7 +176,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
 
   void _startGame() {
     _score = 0;
-    _lives = _maxLives;
+    _halfLives = _maxHalfLives;
     _elapsedSeconds = 0;
     _msSinceLastSpawn = 0;
     _isPlaying = true;
@@ -211,7 +212,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
     final diff = _difficultyFactor;
     final bombChance = (0.12 + diff * 0.08).clamp(0.12, 0.28);
     // Más probabilidad de corazón si faltan vidas
-    final heartChance = _lives < _maxLives ? 0.11 : 0.04;
+    final heartChance = _halfLives < _maxHalfLives ? 0.11 : 0.04;
     const starChance = 0.08;
 
     final randVal = _random.nextDouble();
@@ -265,7 +266,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
 
           if (item.type == GarabutoType.bomb) {
             ref.read(audioServiceProvider).playBomb();
-            _lives = max(0, _lives - 1);
+            _halfLives = max(0, _halfLives - 2);
             _petReactionEmotion = PetEmotion.sad;
             _isBombShaking = true;
             _popups.add(ScorePopup(
@@ -282,13 +283,13 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
                 });
               }
             });
-            if (_lives <= 0) {
+            if (_halfLives <= 0) {
               triggerGameOver = true;
             }
           } else if (item.type == GarabutoType.heart) {
             ref.read(audioServiceProvider).playCoin();
-            if (_lives < _maxLives) {
-              _lives++;
+            if (_halfLives < _maxHalfLives) {
+              _halfLives = min(_maxHalfLives, _halfLives + 2);
               _popups.add(ScorePopup(
                 position: Offset(item.x, 0.74),
                 text: '+1 vida',
@@ -318,8 +319,28 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
             ));
           }
         }
-      } else if (item.y > 1.05) {
+      } else if (item.y > 0.99) {
         expiredIndices.add(i);
+        // Si se pasa una fruta sin atraparla, resta medio corazón (2 frutas perdidas = 1 corazón entero)
+        if (item.type == GarabutoType.fruit) {
+          _halfLives = max(0, _halfLives - 1);
+          ref.read(audioServiceProvider).playTap();
+          _petReactionEmotion = PetEmotion.sad;
+          _popups.add(ScorePopup(
+            position: Offset(item.x.clamp(0.12, 0.88), 0.90),
+            text: '-½',
+            color: const Color(0xFFD84315),
+          ));
+          _reactionResetTimer?.cancel();
+          _reactionResetTimer = Timer(const Duration(milliseconds: 520), () {
+            if (mounted) {
+              setState(() => _petReactionEmotion = PetEmotion.happy);
+            }
+          });
+          if (_halfLives <= 0) {
+            triggerGameOver = true;
+          }
+        }
       }
     }
 
@@ -764,13 +785,49 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
-                          children: List.generate(_maxLives, (index) {
-                            final alive = index < _lives;
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 2),
+                          children: List.generate(_maxHearts, (index) {
+                            final heartUnits = (_halfLives - index * 2).clamp(0, 2);
+                            if (heartUnits == 2) {
+                              return const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 2),
+                                child: Icon(
+                                  Icons.favorite_rounded,
+                                  color: Color(0xFFE91E63),
+                                  size: 19,
+                                ),
+                              );
+                            }
+                            if (heartUnits == 1) {
+                              return const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 2),
+                                child: SizedBox(
+                                  width: 19,
+                                  height: 19,
+                                  child: Stack(
+                                    children: [
+                                      Icon(
+                                        Icons.favorite_border_rounded,
+                                        color: Color(0xFFE91E63),
+                                        size: 19,
+                                      ),
+                                      ClipRect(
+                                        clipper: _LeftHalfClipper(),
+                                        child: Icon(
+                                          Icons.favorite_rounded,
+                                          color: Color(0xFFE91E63),
+                                          size: 19,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }
+                            return const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 2),
                               child: Icon(
-                                alive ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                color: alive ? const Color(0xFFE91E63) : GarabuTheme.warmSand,
+                                Icons.favorite_border_rounded,
+                                color: GarabuTheme.warmSand,
                                 size: 19,
                               ),
                             );
@@ -851,4 +908,14 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
       ),
     );
   }
+}
+
+class _LeftHalfClipper extends CustomClipper<Rect> {
+  const _LeftHalfClipper();
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTWH(0, 0, size.width * 0.5, size.height);
+
+  @override
+  bool shouldReclip(covariant CustomClipper<Rect> oldClipper) => false;
 }

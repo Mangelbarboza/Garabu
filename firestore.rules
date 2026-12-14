@@ -11,6 +11,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email == 'angelbarbozareyes29@gmail.com' ||
+        exists(/databases/$(database)/documents/admin_users/$(request.auth.uid))
+      );
+    }
+
     function isRealMemberOfCoupleData(data) {
       return isSignedIn() && (
         data.get('user1Id', null) == request.auth.uid ||
@@ -42,10 +49,17 @@ service cloud.firestore {
         isRealMemberOfCoupleData(get(/databases/$(database)/documents/couples/$(coupleId)).data);
     }
 
-    // Perfiles privados de usuario: solo el titular puede leer, crear, actualizar o borrar su perfil.
+    // Perfiles privados de usuario: titular o administrador pueden leer; solo el titular modifica.
     match /users/{userId} {
-      allow get, create, update, delete: if isOwner(userId);
-      allow list: if false;
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if isOwner(userId);
+    }
+
+    // Configuración global administrable (concursos de moda, temáticas, premios).
+    match /admin_config/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
     }
 
     // Salas (pareja, modo solitario, pase de visita 24h y custodia).

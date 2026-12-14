@@ -1514,6 +1514,51 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                         ),
                       ],
                       const Spacer(),
+                      // Botón Concurso de moda justo a la par de la cantidad de jugadores
+                      InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () {
+                          ref.read(audioServiceProvider).playTap();
+                          BeautyContestSheet.show(
+                            context: context,
+                            pet: widget.pet,
+                            ownersLabel: _ownersLabel(),
+                            voterUid: _myUserId,
+                            capturedSpriteBase64: _capturedSpriteBase64,
+                          );
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF8E1),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: const Color(0xFFFFB74D),
+                              width: 1.3,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 14,
+                                color: Color(0xFFE65100),
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                s.fashionContest,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: GarabuTheme.deepEspresso,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         decoration: BoxDecoration(
@@ -1631,65 +1676,6 @@ class _ParkScreenState extends ConsumerState<ParkScreen> {
                                 );
                               },
                             ),
-
-                            // Rótulo en el mapa arriba a la derecha: Concurso de moda / belleza
-                            if (isParkInteractive)
-                              Positioned(
-                                top: 10,
-                                right: 10,
-                                child: GestureDetector(
-                                  onTap: () {
-                                    ref.read(audioServiceProvider).playTap();
-                                    BeautyContestSheet.show(
-                                      context: context,
-                                      pet: widget.pet,
-                                      ownersLabel: _ownersLabel(),
-                                      voterUid: _myUserId,
-                                      capturedSpriteBase64: _capturedSpriteBase64,
-                                    );
-                                  },
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 6,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFFFF8E1).withValues(alpha: 0.96),
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(
-                                        color: const Color(0xFF8D6E63),
-                                        width: 1.7,
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black.withValues(alpha: 0.12),
-                                          blurRadius: 6,
-                                          offset: const Offset(0, 2),
-                                        ),
-                                      ],
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          Icons.auto_awesome_rounded,
-                                          size: 14,
-                                          color: Color(0xFFE65100),
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Text(
-                                          s.fashionContest,
-                                          style: const TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w900,
-                                            color: GarabuTheme.deepEspresso,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
 
                             // Aviso sutil cuando tu pareja se une al paseo compartido
                             if (_coopBannerText != null && isParkInteractive)

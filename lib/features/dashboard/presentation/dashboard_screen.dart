@@ -89,6 +89,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   FruitInfo? _heldFruit;
   PetModel? _dragTargetPet;
   bool _isGlobalDragRouteAttached = false;
+  int? _activeFoodDragPointerId;
+  DateTime? _foodDragStartedAt;
   Offset _pointerPosition = Offset.zero;
   bool _isFeedingMouthHovered = false;
   bool _isChewing = false;
@@ -634,8 +636,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     }
   }
 
-  void _onFruitDragStart(PetModel pet, FruitInfo fruit, Offset globalPosition) {
+  void _onFruitDragStart(PetModel pet, FruitInfo fruit, Offset globalPosition, int pointerId) {
     _dragTargetPet = pet;
+    _activeFoodDragPointerId = pointerId;
+    _foodDragStartedAt = DateTime.now();
     _holdFruit(fruit, globalPosition);
     _checkMouthHover(globalPosition, pet);
     _attachGlobalFoodDragRoute();
@@ -650,6 +654,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   void _detachGlobalFoodDragRoute() {
     if (!_isGlobalDragRouteAttached) return;
     _isGlobalDragRouteAttached = false;
+    _activeFoodDragPointerId = null;
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_handleGlobalFoodDragEvent);
   }
 
@@ -658,15 +663,33 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       _detachGlobalFoodDragRoute();
       return;
     }
+    if (_activeFoodDragPointerId != null && event.pointer != _activeFoodDragPointerId) {
+      return;
+    }
     final pet = _dragTargetPet;
     if (event is PointerMoveEvent) {
       setState(() => _pointerPosition = event.position);
       if (pet != null) {
         _checkMouthHover(event.position, pet);
       }
-    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+    } else if (event is PointerCancelEvent) {
+      // Al cerrar el modal de la alacena, Flutter emite un cancel sintético en el mismo frame:
+      // lo ignoramos para que el dedo siga arrastrando la fruta hasta la boca en 1 solo gesto!
+      if (_foodDragStartedAt != null &&
+          DateTime.now().difference(_foodDragStartedAt!).inMilliseconds < 400) {
+        return;
+      }
       _detachGlobalFoodDragRoute();
-      if (event is PointerUpEvent && pet != null) {
+      if (mounted) {
+        setState(() {
+          _heldFruit = null;
+          _isFeedingMouthHovered = false;
+          _speechBubbleText = null;
+        });
+      }
+    } else if (event is PointerUpEvent) {
+      _detachGlobalFoodDragRoute();
+      if (pet != null) {
         final fed = _checkFeedHit(event.position, pet);
         if (!fed && mounted) {
           setState(() {
@@ -675,12 +698,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             _speechBubbleText = null;
           });
         }
-      } else if (mounted) {
-        setState(() {
-          _heldFruit = null;
-          _isFeedingMouthHovered = false;
-          _speechBubbleText = null;
-        });
       }
     }
   }
@@ -2412,8 +2429,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                         context: context,
                                         pet: pet,
                                         onFruitFed: (fruit) => _onFruitFed(pet, fruit),
-                                        onFruitDragStart: (fruit, pos) =>
-                                            _onFruitDragStart(pet, fruit, pos),
+                                        onFruitDragStart: (fruit, pos, pointerId) =>
+                                            _onFruitDragStart(pet, fruit, pos, pointerId),
                                         onWaterGiven: () => _onWaterGiven(pet),
                                       ),
                                     ),

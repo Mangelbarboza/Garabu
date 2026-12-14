@@ -220,10 +220,26 @@ class _SaltoGarabuScreenState extends ConsumerState<SaltoGarabuScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final dayCycle = ((_score / 120.0) % 2.0);
-    final sunsetT = dayCycle <= 1.0 ? dayCycle : 2.0 - dayCycle;
-    final skyTop = Color.lerp(const Color(0xFFE3F2FD), const Color(0xFFFFE0B2), sunsetT)!;
-    final skyBottom = Color.lerp(const Color(0xFFFFFDF8), const Color(0xFFFFF3E0), sunsetT)!;
+    // Ciclo completo y suave: 0..1 Día -> 1..2 Atardecer -> 2..3 Noche estrellada -> 3..4 Amanecer
+    final phase = ((_scroll / 2200.0) % 4.0);
+    Color skyTop;
+    Color skyBottom;
+    if (phase < 1.0) {
+      skyTop = Color.lerp(const Color(0xFFBBDEFB), const Color(0xFFFFCC80), phase * 0.65)!;
+      skyBottom = Color.lerp(const Color(0xFFFFFDF8), const Color(0xFFFFE0B2), phase * 0.65)!;
+    } else if (phase < 2.0) {
+      final t = phase - 1.0;
+      skyTop = Color.lerp(const Color(0xFFFFB74D), const Color(0xFF1A237E), t)!;
+      skyBottom = Color.lerp(const Color(0xFFFFCCBC), const Color(0xFF283593), t)!;
+    } else if (phase < 3.0) {
+      final t = phase - 2.0;
+      skyTop = Color.lerp(const Color(0xFF1A237E), const Color(0xFF121858), sin(t * pi))!;
+      skyBottom = Color.lerp(const Color(0xFF283593), const Color(0xFF3949AB), t)!;
+    } else {
+      final t = phase - 3.0;
+      skyTop = Color.lerp(const Color(0xFF283593), const Color(0xFFBBDEFB), t)!;
+      skyBottom = Color.lerp(const Color(0xFFF8BBD0), const Color(0xFFFFFDF8), t)!;
+    }
 
     return Scaffold(
       backgroundColor: skyBottom,
@@ -260,13 +276,13 @@ class _SaltoGarabuScreenState extends ConsumerState<SaltoGarabuScreen> {
                       return Stack(
                         clipBehavior: Clip.hardEdge,
                         children: [
-                          // Fondo garabato parallax (sol, nubes, pájaros, colinas y pasto)
+                          // Fondo garabato parallax (ciclo completo día/atardecer/noche estrellada/amanecer + nubes reales)
                           Positioned.fill(
                             child: CustomPaint(
                               painter: _SaltoSceneryPainter(
                                 scroll: _scroll,
                                 groundH: groundH,
-                                sunsetT: sunsetT,
+                                dayPhase: phase,
                               ),
                             ),
                           ),
@@ -452,13 +468,27 @@ class _SketchColumnPainter extends CustomPainter {
 class _SaltoSceneryPainter extends CustomPainter {
   final double scroll;
   final double groundH;
-  final double sunsetT;
+  final double dayPhase; // 0..4: Día -> Atardecer -> Noche -> Amanecer
 
   _SaltoSceneryPainter({
     required this.scroll,
     required this.groundH,
-    required this.sunsetT,
+    required this.dayPhase,
   });
+
+  Path _fluffyCloudPath(double cx, double cy, double scale) {
+    final w = 68.0 * scale;
+    final h = 28.0 * scale;
+    final left = cx - w / 2;
+    final base = cy + h * 0.35;
+    return Path()
+      ..moveTo(left + w * 0.16, base)
+      ..cubicTo(left - w * 0.02, base, left - w * 0.02, base - h * 0.56, left + w * 0.17, base - h * 0.54)
+      ..cubicTo(left + w * 0.18, base - h * 0.96, left + w * 0.44, base - h * 1.06, left + w * 0.53, base - h * 0.78)
+      ..cubicTo(left + w * 0.65, base - h * 1.02, left + w * 0.88, base - h * 0.86, left + w * 0.85, base - h * 0.50)
+      ..cubicTo(left + w * 1.02, base - h * 0.48, left + w * 1.02, base, left + w * 0.84, base)
+      ..close();
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -466,54 +496,116 @@ class _SaltoSceneryPainter extends CustomPainter {
     final h = size.height;
     final groundY = h - groundH;
 
+    // Intensidad nocturna suave (0 de día, 1 en plena noche)
+    double nightAlpha = 0.0;
+    if (dayPhase >= 1.2 && dayPhase < 2.0) {
+      nightAlpha = ((dayPhase - 1.2) / 0.8).clamp(0.0, 1.0);
+    } else if (dayPhase >= 2.0 && dayPhase <= 3.0) {
+      nightAlpha = 1.0;
+    } else if (dayPhase > 3.0 && dayPhase < 3.8) {
+      nightAlpha = (1.0 - (dayPhase - 3.0) / 0.8).clamp(0.0, 1.0);
+    }
+
+    // Estrellas parpadeando de noche
+    if (nightAlpha > 0.05) {
+      for (int i = 0; i < 24; i++) {
+        final sx = ((i * 71.3 + scroll * 0.03) % w);
+        final sy = 20.0 + ((i * 47.9) % (groundY * 0.62));
+        final twinkle = 0.55 + 0.45 * sin(scroll * 0.05 + i * 1.7);
+        canvas.drawCircle(
+          Offset(sx, sy),
+          (i % 3 == 0 ? 2.0 : 1.3),
+          Paint()..color = Colors.white.withValues(alpha: nightAlpha * twinkle * 0.9),
+        );
+      }
+    }
+
     // Líneas tenues de libreta
     final gridPaint = Paint()
-      ..color = GarabuTheme.warmSand.withValues(alpha: 0.16)
+      ..color = Color.lerp(GarabuTheme.warmSand, Colors.white, nightAlpha)!
+          .withValues(alpha: 0.12)
       ..strokeWidth = 1;
     for (double y = 26; y < groundY; y += 28) {
       canvas.drawLine(Offset(0, y), Offset(w, y), gridPaint);
     }
 
-    // Sol de boceto en la esquina superior derecha
-    final sunCenter = Offset(w * 0.84, 54 + sunsetT * 28);
-    canvas.drawCircle(sunCenter, 22, Paint()..color = const Color(0xFFFFD54F).withValues(alpha: 0.8));
-    final sunInk = Paint()
-      ..color = const Color(0xFFEF6C00).withValues(alpha: 0.7)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8
-      ..strokeCap = StrokeCap.round;
-    canvas.drawCircle(sunCenter, 22, sunInk);
-    for (int i = 0; i < 8; i++) {
-      final a = i * pi / 4 + scroll * 0.001;
-      canvas.drawLine(
-        Offset(sunCenter.dx + cos(a) * 26, sunCenter.dy + sin(a) * 26),
-        Offset(sunCenter.dx + cos(a) * 33, sunCenter.dy + sin(a) * 33),
-        sunInk,
+    // Sol bajando en arco (visible de día/atardecer/amanecer)
+    final sunAlpha = (1.0 - nightAlpha * 1.2).clamp(0.0, 1.0);
+    if (sunAlpha > 0.02) {
+      final sunY = dayPhase < 2.0
+          ? 48.0 + (dayPhase / 2.0) * (groundY * 0.42)
+          : 48.0 + ((4.0 - dayPhase) / 1.0).clamp(0.0, 1.0) * (groundY * 0.35);
+      final sunCenter = Offset(w * 0.83, sunY);
+      canvas.drawCircle(
+        sunCenter,
+        22,
+        Paint()..color = const Color(0xFFFFD54F).withValues(alpha: 0.85 * sunAlpha),
+      );
+      final sunInk = Paint()
+        ..color = const Color(0xFFEF6C00).withValues(alpha: 0.72 * sunAlpha)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8
+        ..strokeCap = StrokeCap.round;
+      canvas.drawCircle(sunCenter, 22, sunInk);
+      for (int i = 0; i < 8; i++) {
+        final a = i * pi / 4 + scroll * 0.001;
+        canvas.drawLine(
+          Offset(sunCenter.dx + cos(a) * 26, sunCenter.dy + sin(a) * 26),
+          Offset(sunCenter.dx + cos(a) * 33, sunCenter.dy + sin(a) * 33),
+          sunInk,
+        );
+      }
+    }
+
+    // Luna creciente garabato subiendo durante la noche
+    if (nightAlpha > 0.05) {
+      final moonCenter = Offset(w * 0.80, 62.0 - nightAlpha * 12.0);
+      final moonPath = Path.combine(
+        PathOperation.difference,
+        Path()..addOval(Rect.fromCircle(center: moonCenter, radius: 20)),
+        Path()
+          ..addOval(Rect.fromCircle(
+            center: Offset(moonCenter.dx + 8, moonCenter.dy - 5),
+            radius: 17,
+          )),
+      );
+      canvas.drawPath(
+        moonPath,
+        Paint()..color = const Color(0xFFFFF9C4).withValues(alpha: 0.92 * nightAlpha),
+      );
+      canvas.drawPath(
+        moonPath,
+        Paint()
+          ..color = const Color(0xFFFFD54F).withValues(alpha: 0.75 * nightAlpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
       );
     }
 
-    // Nubes parallax
-    final cloudPaint = Paint()..color = Colors.white.withValues(alpha: 0.88);
+    // Nubes reales con silueta esponjosa (NO 3 círculos)
+    final cloudPaint = Paint()
+      ..color = Color.lerp(Colors.white, const Color(0xFF7986CB), nightAlpha * 0.55)!
+          .withValues(alpha: 0.88);
     final cloudStroke = Paint()
-      ..color = GarabuTheme.primaryBrown.withValues(alpha: 0.35)
+      ..color = Color.lerp(GarabuTheme.primaryBrown, Colors.white, nightAlpha * 0.6)!
+          .withValues(alpha: 0.36)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
+      ..strokeWidth = 1.6
+      ..strokeJoin = StrokeJoin.round;
 
     for (int i = 0; i < 4; i++) {
-      final cx = w - ((scroll * 0.22 + i * (w * 0.36)) % (w + 140)) + 70;
-      final cy = 56.0 + (i % 3) * 52.0;
-      final r = 16.0 + (i % 2) * 5.0;
-      final path = Path()
-        ..addOval(Rect.fromCircle(center: Offset(cx - r, cy), radius: r * 0.75))
-        ..addOval(Rect.fromCircle(center: Offset(cx, cy - r * 0.35), radius: r))
-        ..addOval(Rect.fromCircle(center: Offset(cx + r, cy), radius: r * 0.8));
+      final cx = w - ((scroll * 0.22 + i * (w * 0.36)) % (w + 150)) + 75;
+      final cy = 58.0 + (i % 3) * 52.0;
+      final scale = 0.85 + (i % 2) * 0.25;
+      final path = _fluffyCloudPath(cx, cy, scale);
       canvas.drawPath(path, cloudPaint);
       canvas.drawPath(path, cloudStroke);
     }
 
     // Pajaritos lejanos estilo garabato ("v")
     final birdPaint = Paint()
-      ..color = GarabuTheme.deepEspresso.withValues(alpha: 0.45)
+      ..color = Color.lerp(GarabuTheme.deepEspresso, Colors.white, nightAlpha * 0.7)!
+          .withValues(alpha: 0.45)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.6
       ..strokeCap = StrokeCap.round;
@@ -529,7 +621,9 @@ class _SaltoSceneryPainter extends CustomPainter {
     }
 
     // Colinas lejanas parallax
-    final hillFar = Paint()..color = const Color(0xFFC5E1A5).withValues(alpha: 0.55);
+    final hillFar = Paint()
+      ..color = Color.lerp(const Color(0xFFC5E1A5), const Color(0xFF3949AB), nightAlpha * 0.6)!
+          .withValues(alpha: 0.62);
     final hillPath = Path()..moveTo(0, groundY);
     for (double x = 0; x <= w + 20; x += 20) {
       final wx = x + scroll * 0.32;
@@ -543,14 +637,16 @@ class _SaltoSceneryPainter extends CustomPainter {
 
     // Suelo de pasto y tierra estilo boceto
     canvas.drawRect(Rect.fromLTWH(0, groundY, w, groundH), Paint()..color = const Color(0xFFD7CCC8));
-    canvas.drawRect(Rect.fromLTWH(0, groundY, w, 14), Paint()..color = const Color(0xFF9CCC65));
+    canvas.drawRect(
+      Rect.fromLTWH(0, groundY, w, 14),
+      Paint()..color = Color.lerp(const Color(0xFF9CCC65), const Color(0xFF558B2F), nightAlpha * 0.5)!,
+    );
     final ink = Paint()
       ..color = GarabuTheme.deepEspresso
       ..strokeWidth = 2.0
       ..strokeCap = StrokeCap.round;
     canvas.drawLine(Offset(0, groundY), Offset(w, groundY), ink);
 
-    // Briznas de pasto y piedritas moviéndose
     final grassInk = Paint()
       ..color = const Color(0xFF558B2F)
       ..strokeWidth = 1.6
@@ -565,5 +661,5 @@ class _SaltoSceneryPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SaltoSceneryPainter oldDelegate) =>
-      oldDelegate.scroll != scroll || oldDelegate.sunsetT != sunsetT;
+      oldDelegate.scroll != scroll || oldDelegate.dayPhase != dayPhase;
 }

@@ -3,17 +3,52 @@ package com.garabu.app
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val widgetChannel = "com.garabu.app/widget"
+    private val tiltChannel = "com.garabu.app/tilt"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        // Sensor ligero de gravedad/inclinación para Fusión de Frutas (sin dependencias externas)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, tiltChannel)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                private var sensorManager: SensorManager? = null
+                private var listener: SensorEventListener? = null
+
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
+                    val sensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
+                        ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+                        ?: return
+                    sensorManager = sm
+                    listener = object : SensorEventListener {
+                        override fun onSensorChanged(event: SensorEvent) {
+                            // En Android portrait: values[0] positivo = inclinado a la izquierda; values[1] positivo = vertical normal
+                            events?.success(listOf(event.values[0].toDouble(), event.values[1].toDouble()))
+                        }
+                        override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
+                    }
+                    sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    listener?.let { sensorManager?.unregisterListener(it) }
+                    listener = null
+                    sensorManager = null
+                }
+            })
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, widgetChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {

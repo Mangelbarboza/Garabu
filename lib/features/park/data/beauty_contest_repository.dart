@@ -1,9 +1,10 @@
+import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-const int kWeeklyContestPrizeCoins = 500;
+const int kWeeklyContestPrizeCoins = 5000;
 
 class WeeklyContestTheme {
   final String id;
@@ -80,6 +81,58 @@ const List<WeeklyContestTheme> kWeeklyContestThemes = [
   ),
 ];
 
+/// Configuración administrable en vivo desde la Consola Admin (`admin_config/contest`).
+class ContestAdminConfig {
+  final String mode; // 'auto' | 'force_open' | 'force_closed'
+  final String? overrideContestId;
+  final String? overrideThemeId;
+  final String? customThemeTitle;
+  final String? nextThemeId;
+  final int prizeCoins;
+
+  const ContestAdminConfig({
+    this.mode = 'auto',
+    this.overrideContestId,
+    this.overrideThemeId,
+    this.customThemeTitle,
+    this.nextThemeId,
+    this.prizeCoins = kWeeklyContestPrizeCoins,
+  });
+
+  factory ContestAdminConfig.fromMap(Map<String, dynamic> map) {
+    return ContestAdminConfig(
+      mode: (map['mode'] as String?) ?? 'auto',
+      overrideContestId: map['overrideContestId'] as String?,
+      overrideThemeId: map['overrideThemeId'] as String?,
+      customThemeTitle: map['customThemeTitle'] as String?,
+      nextThemeId: map['nextThemeId'] as String?,
+      prizeCoins: (map['prizeCoins'] as num?)?.toInt() ?? kWeeklyContestPrizeCoins,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'mode': mode,
+        'overrideContestId': overrideContestId,
+        'overrideThemeId': overrideThemeId,
+        'customThemeTitle': customThemeTitle,
+        'nextThemeId': nextThemeId,
+        'prizeCoins': prizeCoins,
+        'updatedAt': DateTime.now().toUtc().toIso8601String(),
+      };
+}
+
+class ContestScheduleStatus {
+  final bool isOpen;
+  final Duration remaining;
+  final DateTime nextTransitionAt;
+
+  const ContestScheduleStatus({
+    required this.isOpen,
+    required this.remaining,
+    required this.nextTransitionAt,
+  });
+}
+
 class ContestEntry {
   final String petId;
   final String petName;
@@ -123,6 +176,7 @@ class BeautyContestRepository {
 
   static final Map<String, Map<String, ContestEntry>> _mockEntries = {};
   static final Map<String, Set<String>> _mockVotes = {};
+  static ContestAdminConfig _mockAdminConfig = const ContestAdminConfig();
 
   BeautyContestRepository()
       : _firestore = Firebase.apps.isNotEmpty ? FirebaseFirestore.instance : null;
@@ -134,20 +188,101 @@ class BeautyContestRepository {
   }
 
   static String weekIdFor([DateTime? now]) {
-    final d = (now ?? DateTime.now()).toUtc();
+    final d = now ?? DateTime.now();
     final w = _isoWeekNumber(d);
     return '${d.year}-W${w.toString().padLeft(2, '0')}';
   }
 
   static String previousWeekIdFor([DateTime? now]) {
-    final prev = (now ?? DateTime.now()).toUtc().subtract(const Duration(days: 7));
+    final prev = (now ?? DateTime.now()).subtract(const Duration(days: 7));
     return weekIdFor(prev);
   }
 
-  static WeeklyContestTheme themeForWeek([DateTime? now]) {
-    final d = (now ?? DateTime.now()).toUtc();
+  static WeeklyContestTheme themeForWeek([DateTime? now, String? overrideThemeId]) {
+    if (overrideThemeId != null && overrideThemeId.isNotEmpty) {
+      for (final t in kWeeklyContestThemes) {
+        if (t.id == overrideThemeId) return t;
+      }
+    }
+    final d = now ?? DateTime.now();
     final idx = (_isoWeekNumber(d) + d.year) % kWeeklyContestThemes.length;
     return kWeeklyContestThemes[idx];
+  }
+
+  /// Calendario semanal oficial:
+  /// - Abierto: Lunes 7:00 AM -> Domingo 7:00 PM (19:00)
+  /// - Pausa / Cierre: Domingo 7:00 PM -> Lunes 7:00 AM
+  static ContestScheduleStatus computeScheduleStatus({
+    DateTime? now,
+    ContestAdminConfig config = const ContestAdminConfig(),
+  }) {
+    final t = now ?? DateTime.now();
+    // Lunes de esta semana a las 07:00
+    final daysSinceMonday = t.weekday - DateTime.monday;
+    final mondayOpen = DateTime(t.year, t.month, t.day - daysSinceMonday, 7, 0);
+    final sundayClose = mondayOpen.add(const Duration(days: 6, hours: 12)); // Domingo 19:00
+    final nextMondayOpen = mondayOpen.add(const Duration(days: 7)); // Próximo lunes 07:00
+
+    bool autoOpen;
+    DateTime nextTransition;
+    if (t.isBefore(mondayOpen)) {
+      autoOpen = false;
+      nextTransition = mondayOpen;
+    } else if (t.isBefore(sundayClose)) {
+      autoOpen = true;
+      nextTransition = sundayClose;
+    } else {
+      autoOpen = false;
+      nextTransition = nextMondayOpen;
+    }
+
+    final isOpen = config.mode == 'force_open'
+        ? true
+        : (config.mode == 'force_closed' ? false : autoOpen);
+    final rem = nextTransition.difference(t);
+    return ContestScheduleStatus(
+      isOpen: isOpen,
+      remaining: rem.isNegative ? Duration.zero : rem,
+      nextTransitionAt: nextTransition,
+    );
+  }
+
+  static String formatCountdown(Duration d) {
+    final totalSecs = max(0, d.inSeconds);
+    final days = totalSecs ~/ 86400;
+    final hours = (totalSecs % 86400) ~/ 3600;
+    final mins = (totalSecs % 3600) ~/ 60;
+    final secs = totalSecs % 60;
+    if (days > 0) {
+      return '${days}d ${hours}h ${mins}m';
+    }
+    return '${hours.toString().padLeft(2, '0')}:'
+        '${mins.toString().padLeft(2, '0')}:'
+        '${secs.toString().padLeft(2, '0')}';
+  }
+
+  Future<ContestAdminConfig> getAdminConfig() async {
+    if (_firestore != null) {
+      try {
+        final doc = await _firestore!.collection('admin_config').doc('contest').get();
+        if (doc.exists && doc.data() != null) {
+          return ContestAdminConfig.fromMap(doc.data()!);
+        }
+      } catch (_) {}
+      return const ContestAdminConfig();
+    }
+    return _mockAdminConfig;
+  }
+
+  Future<void> saveAdminConfig(ContestAdminConfig config) async {
+    if (_firestore != null) {
+      await _firestore!
+          .collection('admin_config')
+          .doc('contest')
+          .set(config.toMap(), SetOptions(merge: true));
+    } else {
+      _mockAdminConfig = config;
+    }
   }
 
   Future<List<ContestEntry>> getEntries(String weekId) async {
@@ -294,7 +429,6 @@ class BeautyContestRepository {
     }
   }
 
-  /// Devuelve el ganador de la semana anterior (mayor puntaje neto, desempate por likes).
   Future<ContestEntry?> getPreviousWeekWinner([DateTime? now]) async {
     final prevWeek = previousWeekIdFor(now);
     final entries = await getEntries(prevWeek);

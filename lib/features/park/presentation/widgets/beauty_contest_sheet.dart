@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -50,16 +51,21 @@ class BeautyContestSheet extends ConsumerStatefulWidget {
 }
 
 class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
-  int _tab = 0; // 0 = Votar, 1 = Participar
+  int _tab = 0; // 0 = Votar, 1 = Participar, 2 = Historial
   bool _loading = true;
   bool _submitting = false;
   bool _alreadySubmitted = false;
   bool _claimingPrize = false;
 
-  late final String _weekId;
-  late final String _prevWeekId;
-  late final WeeklyContestTheme _theme;
+  Timer? _countdownTimer;
+  ContestAdminConfig _adminConfig = const ContestAdminConfig();
+  late ContestScheduleStatus _schedule;
+  late String _weekId;
+  late String _prevWeekId;
+  late WeeklyContestTheme _theme;
 
+  List<ContestEntry> _allCurrentEntries = [];
+  List<ContestEntry> _prevEntries = [];
   List<ContestEntry> _voteQueue = [];
   ContestEntry? _prevWinner;
 
@@ -69,21 +75,50 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
     _weekId = BeautyContestRepository.weekIdFor();
     _prevWeekId = BeautyContestRepository.previousWeekIdFor();
     _theme = BeautyContestRepository.themeForWeek();
+    _schedule = BeautyContestRepository.computeScheduleStatus();
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        _schedule = BeautyContestRepository.computeScheduleStatus(config: _adminConfig);
+      });
+    });
     _loadContest();
+  }
+
+  @override
+  void dispose() {
+    _countdownTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadContest() async {
     setState(() => _loading = true);
     final repo = ref.read(beautyContestRepositoryProvider);
+    final config = await repo.getAdminConfig();
+    final activeWeek = (config.overrideContestId != null && config.overrideContestId!.isNotEmpty)
+        ? config.overrideContestId!
+        : BeautyContestRepository.weekIdFor();
+    final prevWeek = BeautyContestRepository.previousWeekIdFor();
+
     final results = await Future.wait([
-      repo.getEntries(_weekId),
-      repo.getMyVotedPetIds(_weekId, widget.voterUid),
-      repo.getPreviousWeekWinner(),
+      repo.getEntries(activeWeek),
+      repo.getMyVotedPetIds(activeWeek, widget.voterUid),
+      repo.getEntries(prevWeek),
     ]);
 
     final allEntries = results[0] as List<ContestEntry>;
     final votedIds = results[1] as Set<String>;
-    final prevWinner = results[2] as ContestEntry?;
+    final prevEntries = results[2] as List<ContestEntry>;
+
+    ContestEntry? prevWinner;
+    if (prevEntries.isNotEmpty) {
+      final sortedPrev = List<ContestEntry>.from(prevEntries)
+        ..sort((a, b) {
+          final byNet = b.netScore.compareTo(a.netScore);
+          return byNet != 0 ? byNet : b.likes.compareTo(a.likes);
+        });
+      prevWinner = sortedPrev.first;
+    }
 
     final mine = allEntries.any((e) => e.petId == widget.pet.id);
     final queue = allEntries
@@ -93,7 +128,14 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
 
     if (!mounted) return;
     setState(() {
+      _adminConfig = config;
+      _weekId = activeWeek;
+      _prevWeekId = prevWeek;
+      _theme = BeautyContestRepository.themeForWeek(null, config.overrideThemeId);
+      _schedule = BeautyContestRepository.computeScheduleStatus(config: config);
       _alreadySubmitted = mine;
+      _allCurrentEntries = allEntries;
+      _prevEntries = prevEntries;
       _voteQueue = queue;
       _prevWinner = prevWinner;
       _loading = false;
@@ -111,6 +153,7 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
   }
 
   Future<void> _onVote(ContestEntry entry, bool isLike) async {
+    if (!_schedule.isOpen) return;
     ref.read(audioServiceProvider).playTap();
     setState(() {
       _voteQueue.removeWhere((e) => e.petId == entry.petId);
@@ -124,7 +167,7 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
   }
 
   Future<void> _onSubmitPet() async {
-    if (_submitting) return;
+    if (_submitting || !_schedule.isOpen) return;
     setState(() => _submitting = true);
     ref.read(audioServiceProvider).playWin();
     try {
@@ -135,9 +178,7 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
             owners: widget.ownersLabel,
             spriteBase64: widget.capturedSpriteBase64,
           );
-      if (mounted) {
-        setState(() => _alreadySubmitted = true);
-      }
+      await _loadContest();
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -146,14 +187,15 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
   Future<void> _claimWinnerPrize() async {
     if (_claimingPrize || _prevWinner == null) return;
     setState(() => _claimingPrize = true);
+    final prize = _adminConfig.prizeCoins;
     final claimed = await ref
         .read(beautyContestRepositoryProvider)
         .markPrizeClaimed(_prevWeekId, widget.pet.id);
     if (claimed) {
       await ref.read(petRepositoryProvider).applyMinigameOutcome(
             petId: widget.pet.id,
-            coinsDelta: kWeeklyContestPrizeCoins,
-            expDelta: 80,
+            coinsDelta: prize,
+            expDelta: 120,
           );
       ref.read(audioServiceProvider).playWin();
     }
@@ -178,13 +220,18 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(appStringsProvider);
-    final themeTitle = s.isEn ? _theme.titleEn : _theme.titleEs;
+    final themeTitle = (_adminConfig.customThemeTitle != null &&
+            _adminConfig.customThemeTitle!.trim().isNotEmpty)
+        ? _adminConfig.customThemeTitle!.trim()
+        : (s.isEn ? _theme.titleEn : _theme.titleEs);
+    final prize = _adminConfig.prizeCoins;
     final iWonLastWeek = _prevWinner != null &&
         _prevWinner!.petId == widget.pet.id &&
         !_prevWinner!.prizeClaimed;
+    final countdownText = BeautyContestRepository.formatCountdown(_schedule.remaining);
 
     return Container(
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.84),
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.86),
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
       decoration: const BoxDecoration(
         color: Color(0xFFFDF8EE),
@@ -203,7 +250,7 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
           ),
           const SizedBox(height: 12),
 
-          // Encabezado + Temática de la semana
+          // Encabezado + Temática + Premio 5000 + Cuenta regresiva
           Row(
             children: [
               Container(
@@ -245,11 +292,11 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
                         const Icon(Icons.monetization_on_rounded,
                             size: 13, color: Color(0xFFFFA000)),
                         const SizedBox(width: 2),
-                        const Text(
-                          '+$kWeeklyContestPrizeCoins',
-                          style: TextStyle(
+                        Text(
+                          '+$prize',
+                          style: const TextStyle(
                             fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w900,
                             color: Color(0xFFE65100),
                           ),
                         ),
@@ -265,20 +312,54 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
               ),
             ],
           ),
+          const SizedBox(height: 8),
 
-          // Ganador semana anterior (si existe)
+          // Cuenta regresiva semanal (Dom 7 PM cierra -> Lun 7 AM abre)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: _schedule.isOpen ? const Color(0xFFE8F5E9) : const Color(0xFFFFF3E0),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: _schedule.isOpen ? const Color(0xFF81C784) : const Color(0xFFFFB74D),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.timer_outlined,
+                  size: 15,
+                  color: _schedule.isOpen ? const Color(0xFF2E7D32) : const Color(0xFFE65100),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  _schedule.isOpen
+                      ? s.tr('Cierra en $countdownText', 'Ends in $countdownText')
+                      : s.tr('Próximo concurso en $countdownText', 'Opens in $countdownText'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: _schedule.isOpen ? const Color(0xFF1B5E20) : const Color(0xFFBF360C),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
           if (_prevWinner != null) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               decoration: BoxDecoration(
                 color: const Color(0xFFFFF8E1),
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: const Color(0xFFFFD54F)),
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.emoji_events_rounded, size: 19, color: Color(0xFFFFA000)),
+                  const Icon(Icons.emoji_events_rounded, size: 18, color: Color(0xFFFFA000)),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -307,7 +388,7 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
                       child: Text(
-                        s.tr('Reclamar', 'Claim'),
+                        s.tr('Reclamar +$prize', 'Claim +$prize'),
                         style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
                       ),
                     ),
@@ -316,9 +397,9 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
             ),
           ],
 
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
 
-          // Pestañas minimalistas: Votar / Participar
+          // 3 Pestañas limpias: Votar / Participar / Historial
           Container(
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
@@ -327,59 +408,14 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
             ),
             child: Row(
               children: [
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () => setState(() => _tab = 0),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
-                      padding: const EdgeInsets.symmetric(vertical: 9),
-                      decoration: BoxDecoration(
-                        color: _tab == 0 ? Colors.white : Colors.transparent,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        s.tr('Votar', 'Vote'),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.bold,
-                          color: _tab == 0
-                              ? GarabuTheme.deepEspresso
-                              : GarabuTheme.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () => setState(() => _tab = 1),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
-                      padding: const EdgeInsets.symmetric(vertical: 9),
-                      decoration: BoxDecoration(
-                        color: _tab == 1 ? Colors.white : Colors.transparent,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        s.tr('Participar', 'Enter'),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.bold,
-                          color: _tab == 1
-                              ? GarabuTheme.deepEspresso
-                              : GarabuTheme.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+                _buildTabBtn(0, s.tr('Votar', 'Vote')),
+                _buildTabBtn(1, s.tr('Participar', 'Enter')),
+                _buildTabBtn(2, s.tr('Historial', 'History')),
               ],
             ),
           ),
 
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
           if (_loading)
             const Padding(
@@ -388,14 +424,62 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
             )
           else if (_tab == 0)
             _buildVoteTab(s)
+          else if (_tab == 1)
+            _buildEnterTab(s)
           else
-            _buildEnterTab(s),
+            Flexible(child: _buildHistoryTab(s)),
         ],
       ),
     );
   }
 
+  Widget _buildTabBtn(int index, String label) {
+    final active = _tab == index;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _tab = index),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          decoration: BoxDecoration(
+            color: active ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              color: active ? GarabuTheme.deepEspresso : GarabuTheme.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildVoteTab(AppStrings s) {
+    if (!_schedule.isOpen) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 34),
+        child: Column(
+          children: [
+            const Icon(Icons.lock_clock_rounded, size: 44, color: GarabuTheme.primaryBrown),
+            const SizedBox(height: 10),
+            Text(
+              s.tr('Votaciones cerradas por hoy', 'Voting is currently closed'),
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+                color: GarabuTheme.deepEspresso,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     if (_voteQueue.isEmpty) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 34),
@@ -424,20 +508,13 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 190,
-          height: 190,
+          width: 186,
+          height: 186,
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(28),
             border: Border.all(color: GarabuTheme.warmSand, width: 1.8),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.05),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
           ),
           child: imgBytes != null
               ? Image.memory(imgBytes, fit: BoxFit.contain, gaplessPlayback: true)
@@ -452,52 +529,41 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
             color: GarabuTheme.deepEspresso,
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            // Dislike
             InkWell(
               borderRadius: BorderRadius.circular(28),
               onTap: () => _onVote(current, false),
               child: Container(
-                width: 62,
-                height: 62,
+                width: 60,
+                height: 60,
                 decoration: BoxDecoration(
                   color: const Color(0xFFFFEBEE),
                   shape: BoxShape.circle,
                   border: Border.all(color: const Color(0xFFE53935), width: 2),
                 ),
-                child: const Icon(
-                  Icons.thumb_down_rounded,
-                  color: Color(0xFFD32F2F),
-                  size: 28,
-                ),
+                child: const Icon(Icons.thumb_down_rounded, color: Color(0xFFD32F2F), size: 26),
               ),
             ),
             const SizedBox(width: 34),
-            // Like
             InkWell(
               borderRadius: BorderRadius.circular(28),
               onTap: () => _onVote(current, true),
               child: Container(
-                width: 62,
-                height: 62,
+                width: 60,
+                height: 60,
                 decoration: BoxDecoration(
                   color: const Color(0xFFE8F5E9),
                   shape: BoxShape.circle,
                   border: Border.all(color: const Color(0xFF43A047), width: 2),
                 ),
-                child: const Icon(
-                  Icons.thumb_up_rounded,
-                  color: Color(0xFF2E7D32),
-                  size: 28,
-                ),
+                child: const Icon(Icons.thumb_up_rounded, color: Color(0xFF2E7D32), size: 26),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 6),
       ],
     );
   }
@@ -507,8 +573,8 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 174,
-          height: 174,
+          width: 170,
+          height: 170,
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: Colors.white,
@@ -517,7 +583,7 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
           ),
           child: GarabuPetAvatar(
             pet: widget.pet,
-            size: 148,
+            size: 144,
             emotion: PetEmotion.happy,
           ),
         ),
@@ -534,15 +600,17 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
         SizedBox(
           width: double.infinity,
           child: ElevatedButton.icon(
-            onPressed: _submitting ? null : _onSubmitPet,
+            onPressed: (_submitting || !_schedule.isOpen) ? null : _onSubmitPet,
             icon: Icon(
               _alreadySubmitted ? Icons.check_circle_rounded : Icons.auto_awesome_rounded,
               size: 19,
             ),
             label: Text(
-              _alreadySubmitted
-                  ? s.tr('Actualizar look', 'Update look')
-                  : s.tr('Postular a ${widget.pet.name}', 'Enter ${widget.pet.name}'),
+              !_schedule.isOpen
+                  ? s.tr('Abre el lunes 7:00 AM', 'Opens Monday 7:00 AM')
+                  : (_alreadySubmitted
+                      ? s.tr('Actualizar look', 'Update look')
+                      : s.tr('Postular a ${widget.pet.name}', 'Enter ${widget.pet.name}')),
               style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
             ),
             style: ElevatedButton.styleFrom(
@@ -555,6 +623,113 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
           ),
         ),
       ],
+    );
+  }
+
+  /// Galería de looks postulados (semana actual SIN votos para proteger la votación a ciegas + semana anterior).
+  Widget _buildHistoryTab(AppStrings s) {
+    if (_allCurrentEntries.isEmpty && _prevEntries.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 34),
+        child: Text(
+          s.tr('Aún no hay looks publicados', 'No looks submitted yet'),
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.bold,
+            color: GarabuTheme.textSecondary,
+          ),
+        ),
+      );
+    }
+
+    Widget buildGrid(List<ContestEntry> list, {required bool showLikes}) {
+      return GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: list.length,
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 3,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          childAspectRatio: 0.80,
+        ),
+        itemBuilder: (_, i) {
+          final e = list[i];
+          final bytes = _decodeBase64(e.spriteBase64);
+          return Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: GarabuTheme.warmSand),
+            ),
+            child: Column(
+              children: [
+                Expanded(
+                  child: bytes != null
+                      ? Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true)
+                      : const Icon(Icons.pets_rounded, color: GarabuTheme.primaryBrown),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  e.petName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: GarabuTheme.deepEspresso,
+                  ),
+                ),
+                if (showLikes)
+                  Text(
+                    '♥ ${e.likes}',
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFFE91E63),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      );
+    }
+
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (_allCurrentEntries.isNotEmpty) ...[
+            Text(
+              s.tr('Looks de esta semana (${_allCurrentEntries.length})',
+                  'This week\'s looks (${_allCurrentEntries.length})'),
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: GarabuTheme.deepEspresso,
+              ),
+            ),
+            const SizedBox(height: 8),
+            buildGrid(_allCurrentEntries, showLikes: !_schedule.isOpen),
+          ],
+          if (_prevEntries.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text(
+              s.tr('Semana pasada (${_prevEntries.length})',
+                  'Last week (${_prevEntries.length})'),
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: GarabuTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            buildGrid(_prevEntries, showLikes: true),
+          ],
+        ],
+      ),
     );
   }
 }

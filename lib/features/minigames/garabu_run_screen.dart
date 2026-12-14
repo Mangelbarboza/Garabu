@@ -21,6 +21,7 @@ class _RunnerItem {
   final double width;
   final double height;
   final String? fruitKey;
+  final bool isHeart;
   bool collected = false;
 
   _RunnerItem({
@@ -31,6 +32,7 @@ class _RunnerItem {
     this.width = 36,
     this.height = 42,
     this.fruitKey,
+    this.isHeart = false,
   });
 }
 
@@ -67,6 +69,9 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
 
   Timer? _loop;
   Timer? _swipeDuckTimer;
+  static const int _maxLives = 3;
+  int _lives = _maxLives;
+  int _invulnTicks = 0;
   bool _gameOver = false;
   int _score = 0;
   int _ticks = 0;
@@ -102,6 +107,8 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
     _loop?.cancel();
     _swipeDuckTimer?.cancel();
     setState(() {
+      _lives = _maxLives;
+      _invulnTicks = 0;
       _gameOver = false;
       _score = 0;
       _ticks = 0;
@@ -160,6 +167,19 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
   void _spawnWave() {
     final speedFactor = (_ticks / 1200.0).clamp(0.0, 1.0);
     final roll = _random.nextDouble();
+
+    // Ocasionalmente aparece un corazón flotando si le faltan vidas
+    if (_lives < _maxLives && _random.nextDouble() < 0.16) {
+      _items.add(
+        _RunnerItem(
+          x: 1.16,
+          yOffset: 78,
+          isObstacle: false,
+          isHeart: true,
+        ),
+      );
+      return;
+    }
 
     // A partir de 150 ticks aparecen pájaros aéreos para agacharse
     if (_ticks > 150 && roll < (0.28 + speedFactor * 0.12)) {
@@ -281,18 +301,22 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
     final petTop = _petJumpY + petHeight;
     bool hit = false;
 
+    if (_invulnTicks > 0) _invulnTicks--;
+
     for (final it in _items) {
       final itemSpeed = it.obstacleKind == _RunObstacleKind.bird ? speed * 1.14 : speed;
       it.x -= itemSpeed;
 
       final dx = (it.x - petX).abs();
       if (it.isObstacle) {
-        final hitHalfX = it.obstacleKind == _RunObstacleKind.bird ? 0.056 : 0.048;
-        if (dx < hitHalfX) {
-          final obsBottom = it.yOffset + 4;
-          final obsTop = it.yOffset + it.height - 5;
-          if (petTop > obsBottom && petBottom < obsTop) {
-            hit = true;
+        if (_invulnTicks == 0) {
+          final hitHalfX = it.obstacleKind == _RunObstacleKind.bird ? 0.056 : 0.048;
+          if (dx < hitHalfX) {
+            final obsBottom = it.yOffset + 4;
+            final obsTop = it.yOffset + it.height - 5;
+            if (petTop > obsBottom && petBottom < obsTop) {
+              hit = true;
+            }
           }
         }
       } else if (!it.collected) {
@@ -300,8 +324,13 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
             petTop > it.yOffset - 8 &&
             petBottom < it.yOffset + 38) {
           it.collected = true;
-          _score += 15;
-          ref.read(audioServiceProvider).playCoin();
+          if (it.isHeart) {
+            _lives = min(_maxLives, _lives + 1);
+            ref.read(audioServiceProvider).playWin();
+          } else {
+            _score += 15;
+            ref.read(audioServiceProvider).playCoin();
+          }
         }
       }
     }
@@ -316,8 +345,14 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
     _items.removeWhere((it) => it.x < -0.22 || it.collected);
 
     if (hit) {
-      _endGame();
-      return;
+      _lives--;
+      if (_lives <= 0) {
+        _endGame();
+        return;
+      } else {
+        _invulnTicks = 75; // ~1.2s de inmunidad al golpe
+        ref.read(audioServiceProvider).playBomb();
+      }
     }
 
     setState(() {});
@@ -345,10 +380,31 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final cycle = ((_score / 220.0) % 2.0);
-    final duskT = cycle <= 1.0 ? cycle : 2.0 - cycle;
-    final skyTop = Color.lerp(const Color(0xFFFFF8EE), const Color(0xFFFFCCBC), duskT * 0.7)!;
-    final skyBottom = Color.lerp(const Color(0xFFFFFDF9), const Color(0xFFFFF3E0), duskT * 0.7)!;
+    // Ciclo climático lento y suave (0..5): Día -> Atardecer -> Noche estrellada -> Tormenta/Lluvia -> Amanecer
+    final weatherPhase = ((_scroll / 3400.0) % 5.0);
+    Color skyTop;
+    Color skyBottom;
+    if (weatherPhase < 1.0) {
+      final t = weatherPhase;
+      skyTop = Color.lerp(const Color(0xFFCCE8FF), const Color(0xFFFFCC80), t * 0.65)!;
+      skyBottom = Color.lerp(const Color(0xFFFFFDF8), const Color(0xFFFFE0B2), t * 0.65)!;
+    } else if (weatherPhase < 2.0) {
+      final t = weatherPhase - 1.0;
+      skyTop = Color.lerp(const Color(0xFFFFB74D), const Color(0xFF1A237E), t)!;
+      skyBottom = Color.lerp(const Color(0xFFFFAB91), const Color(0xFF283593), t)!;
+    } else if (weatherPhase < 3.0) {
+      final t = weatherPhase - 2.0;
+      skyTop = Color.lerp(const Color(0xFF1A237E), const Color(0xFF263238), t * 0.7)!;
+      skyBottom = Color.lerp(const Color(0xFF283593), const Color(0xFF455A64), t * 0.7)!;
+    } else if (weatherPhase < 4.0) {
+      final t = weatherPhase - 3.0;
+      skyTop = Color.lerp(const Color(0xFF37474F), const Color(0xFF5C6BC0), t)!;
+      skyBottom = Color.lerp(const Color(0xFF607D8B), const Color(0xFFF8BBD0), t)!;
+    } else {
+      final t = weatherPhase - 4.0;
+      skyTop = Color.lerp(const Color(0xFF5C6BC0), const Color(0xFFCCE8FF), t)!;
+      skyBottom = Color.lerp(const Color(0xFFF8BBD0), const Color(0xFFFFFDF8), t)!;
+    }
 
     return Scaffold(
       backgroundColor: skyBottom,
@@ -371,6 +427,28 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
                 score: _score,
                 couple: widget.couple,
                 gameKey: 'garabu_run',
+                centerPill: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.92),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: GarabuTheme.warmSand),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: List.generate(_maxLives, (i) {
+                      final alive = i < _lives;
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        child: Icon(
+                          alive ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                          size: 18,
+                          color: alive ? const Color(0xFFE91E63) : GarabuTheme.warmSand,
+                        ),
+                      );
+                    }),
+                  ),
+                ),
               ),
               Expanded(
                 child: GestureDetector(
@@ -392,13 +470,14 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
                       return Stack(
                         clipBehavior: Clip.hardEdge,
                         children: [
-                          // Paisaje parallax a mano alzada
+                          // Paisaje parallax a mano alzada con día, noche, lluvia, tormenta y amanecer
                           Positioned.fill(
                             child: CustomPaint(
                               painter: _RunSceneryPainter(
                                 scroll: _scroll,
                                 groundBottom: groundBottom,
-                                duskT: duskT,
+                                weatherPhase: weatherPhase,
+                                ticks: _ticks,
                               ),
                             ),
                           ),
@@ -437,34 +516,57 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
                                         ),
                                       ),
                                     )
-                                  : GarabuFruitSprite(
-                                      fruitKey: it.fruitKey ?? 'manzana',
-                                      decodedFruits: _fruits,
-                                      pet: widget.pet,
-                                      size: 36,
-                                    ),
+                                  : it.isHeart
+                                      ? Container(
+                                          width: 36,
+                                          height: 36,
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFFFEBEE),
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: const Color(0xFFE91E63),
+                                              width: 2,
+                                            ),
+                                          ),
+                                          child: const Icon(
+                                            Icons.favorite_rounded,
+                                            color: Color(0xFFE91E63),
+                                            size: 20,
+                                          ),
+                                        )
+                                      : GarabuFruitSprite(
+                                          fruitKey: it.fruitKey ?? 'manzana',
+                                          decodedFruits: _fruits,
+                                          pet: widget.pet,
+                                          size: 36,
+                                        ),
                             ),
 
-                          // Garabu corriendo, saltando o agachándose
+                          // Garabu corriendo, saltando o agachándose (parpadea brevemente al recibir daño)
                           Positioned(
                             left: 0.20 * w - 34,
                             bottom: groundBottom + _petJumpY + runBob,
-                            child: AnimatedScale(
-                              scale: 1.0,
-                              duration: const Duration(milliseconds: 90),
-                              child: Transform(
-                                alignment: Alignment.bottomCenter,
-                                transform: Matrix4.diagonal3Values(
-                                  _isDucking ? 1.24 : 1.0,
-                                  _isDucking ? 0.56 : 1.0,
-                                  1.0,
-                                ),
-                                child: GarabuPetAvatar(
-                                  pet: widget.pet,
-                                  size: 68,
-                                  emotion: _gameOver ? PetEmotion.sad : PetEmotion.happy,
-                                  mouthOpen: _petJumpY > 18 || _isDucking,
-                                  eyesOpen: !_gameOver,
+                            child: Opacity(
+                              opacity: (_invulnTicks > 0 && (_invulnTicks ~/ 5).isEven) ? 0.35 : 1.0,
+                              child: AnimatedScale(
+                                scale: 1.0,
+                                duration: const Duration(milliseconds: 90),
+                                child: Transform(
+                                  alignment: Alignment.bottomCenter,
+                                  transform: Matrix4.diagonal3Values(
+                                    _isDucking ? 1.24 : 1.0,
+                                    _isDucking ? 0.56 : 1.0,
+                                    1.0,
+                                  ),
+                                  child: GarabuPetAvatar(
+                                    pet: widget.pet,
+                                    size: 68,
+                                    emotion: (_gameOver || _invulnTicks > 40)
+                                        ? PetEmotion.sad
+                                        : PetEmotion.happy,
+                                    mouthOpen: _petJumpY > 18 || _isDucking,
+                                    eyesOpen: !_gameOver,
+                                  ),
                                 ),
                               ),
                             ),
@@ -661,13 +763,29 @@ class _SketchRunObstaclePainter extends CustomPainter {
 class _RunSceneryPainter extends CustomPainter {
   final double scroll;
   final double groundBottom;
-  final double duskT;
+  final double weatherPhase; // 0..5: Día -> Atardecer -> Noche -> Tormenta -> Amanecer
+  final int ticks;
 
   _RunSceneryPainter({
     required this.scroll,
     required this.groundBottom,
-    required this.duskT,
+    required this.weatherPhase,
+    required this.ticks,
   });
+
+  Path _fluffyCloud(double cx, double cy, double scale) {
+    final w = 66.0 * scale;
+    final h = 26.0 * scale;
+    final l = cx - w / 2;
+    final b = cy + h * 0.35;
+    return Path()
+      ..moveTo(l + w * 0.16, b)
+      ..cubicTo(l - w * 0.02, b, l - w * 0.02, b - h * 0.55, l + w * 0.18, b - h * 0.52)
+      ..cubicTo(l + w * 0.20, b - h * 0.96, l + w * 0.45, b - h * 1.06, l + w * 0.54, b - h * 0.78)
+      ..cubicTo(l + w * 0.66, b - h * 1.00, l + w * 0.88, b - h * 0.84, l + w * 0.85, b - h * 0.50)
+      ..cubicTo(l + w * 1.02, b - h * 0.48, l + w * 1.02, b, l + w * 0.84, b)
+      ..close();
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -675,42 +793,115 @@ class _RunSceneryPainter extends CustomPainter {
     final h = size.height;
     final groundY = h - groundBottom;
 
+    // Intensidad nocturna y de lluvia/tormenta (transiciones suaves)
+    double nightAlpha = 0.0;
+    if (weatherPhase >= 1.2 && weatherPhase < 2.0) {
+      nightAlpha = (weatherPhase - 1.2) / 0.8;
+    } else if (weatherPhase >= 2.0 && weatherPhase < 3.4) {
+      nightAlpha = 1.0;
+    } else if (weatherPhase >= 3.4 && weatherPhase < 4.2) {
+      nightAlpha = 1.0 - (weatherPhase - 3.4) / 0.8;
+    }
+    nightAlpha = nightAlpha.clamp(0.0, 1.0);
+
+    double rainAlpha = 0.0;
+    if (weatherPhase >= 2.6 && weatherPhase < 3.0) {
+      rainAlpha = (weatherPhase - 2.6) / 0.4;
+    } else if (weatherPhase >= 3.0 && weatherPhase < 3.7) {
+      rainAlpha = 1.0;
+    } else if (weatherPhase >= 3.7 && weatherPhase < 4.1) {
+      rainAlpha = 1.0 - (weatherPhase - 3.7) / 0.4;
+    }
+    rainAlpha = rainAlpha.clamp(0.0, 1.0);
+
+    // Relámpago sutil en tormenta
+    if (rainAlpha > 0.75 && (ticks % 190 == 0 || ticks % 190 == 3)) {
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, w, groundY),
+        Paint()..color = Colors.white.withValues(alpha: 0.24),
+      );
+    }
+
+    // Estrellas de noche (cuando no está tapado por lluvia intensa)
+    final starVis = (nightAlpha * (1.0 - rainAlpha * 0.7)).clamp(0.0, 1.0);
+    if (starVis > 0.05) {
+      for (int i = 0; i < 22; i++) {
+        final sx = (i * 67.3 + scroll * 0.02) % w;
+        final sy = 18.0 + ((i * 41.7) % (groundY * 0.55));
+        final tw = 0.55 + 0.45 * sin(ticks * 0.08 + i);
+        canvas.drawCircle(
+          Offset(sx, sy),
+          i % 3 == 0 ? 1.9 : 1.2,
+          Paint()..color = Colors.white.withValues(alpha: starVis * tw * 0.9),
+        );
+      }
+    }
+
     // Líneas de libreta suaves
     final linePaint = Paint()
-      ..color = GarabuTheme.warmSand.withValues(alpha: 0.16)
+      ..color = Color.lerp(GarabuTheme.warmSand, Colors.white, nightAlpha)!
+          .withValues(alpha: 0.13)
       ..strokeWidth = 1;
     for (double y = 24; y < groundY; y += 26) {
       canvas.drawLine(Offset(0, y), Offset(w, y), linePaint);
     }
 
-    // Sol garabato
-    final sunC = Offset(w * 0.82, 54 + duskT * 30);
-    canvas.drawCircle(sunC, 20, Paint()..color = const Color(0xFFFFD54F).withValues(alpha: 0.85));
-    final sunStroke = Paint()
-      ..color = const Color(0xFFFB8C00).withValues(alpha: 0.65)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6;
-    canvas.drawCircle(sunC, 20, sunStroke);
+    // Sol bajando suavemente en el horizonte
+    final sunAlpha = (1.0 - nightAlpha * 1.25).clamp(0.0, 1.0);
+    if (sunAlpha > 0.02) {
+      final sunY = weatherPhase < 2.0
+          ? 46.0 + (weatherPhase / 2.0) * (groundY * 0.42)
+          : 46.0 + ((5.0 - weatherPhase).clamp(0.0, 1.0)) * (groundY * 0.34);
+      final sunC = Offset(w * 0.82, sunY);
+      canvas.drawCircle(
+        sunC,
+        20,
+        Paint()..color = const Color(0xFFFFD54F).withValues(alpha: 0.88 * sunAlpha),
+      );
+      canvas.drawCircle(
+        sunC,
+        20,
+        Paint()
+          ..color = const Color(0xFFFB8C00).withValues(alpha: 0.65 * sunAlpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6,
+      );
+    }
 
-    // Nubes parallax
-    final cloudFill = Paint()..color = Colors.white.withValues(alpha: 0.9);
+    // Luna creciente de noche
+    if (starVis > 0.08) {
+      final moonC = Offset(w * 0.80, 56.0);
+      final moon = Path.combine(
+        PathOperation.difference,
+        Path()..addOval(Rect.fromCircle(center: moonC, radius: 18)),
+        Path()..addOval(Rect.fromCircle(center: Offset(moonC.dx + 7, moonC.dy - 4), radius: 15)),
+      );
+      canvas.drawPath(moon, Paint()..color = const Color(0xFFFFF9C4).withValues(alpha: starVis * 0.92));
+    }
+
+    // Nubes reales parallax (se tornan grises con la lluvia/tormenta)
+    final cloudBaseColor = Color.lerp(
+      Color.lerp(Colors.white, const Color(0xFF7986CB), nightAlpha * 0.45)!,
+      const Color(0xFF607D8B),
+      rainAlpha * 0.8,
+    )!;
+    final cloudFill = Paint()..color = cloudBaseColor.withValues(alpha: 0.9);
     final cloudInk = Paint()
       ..color = GarabuTheme.primaryBrown.withValues(alpha: 0.32)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.4;
     for (int i = 0; i < 4; i++) {
-      final cx = w - ((scroll * 0.18 + i * (w * 0.38)) % (w + 130)) + 65;
-      final cy = 48.0 + (i % 2) * 38.0;
-      final p = Path()
-        ..addOval(Rect.fromCircle(center: Offset(cx - 14, cy), radius: 12))
-        ..addOval(Rect.fromCircle(center: Offset(cx, cy - 5), radius: 15))
-        ..addOval(Rect.fromCircle(center: Offset(cx + 15, cy), radius: 12));
+      final cx = w - ((scroll * 0.18 + i * (w * 0.38)) % (w + 150)) + 75;
+      final cy = 48.0 + (i % 2) * 36.0;
+      final p = _fluffyCloud(cx, cy, 0.85 + (i % 2) * 0.22);
       canvas.drawPath(p, cloudFill);
       canvas.drawPath(p, cloudInk);
     }
 
     // Montañas lejanas de boceto
-    final mtnPaint = Paint()..color = const Color(0xFFD7CCC8).withValues(alpha: 0.45);
+    final mtnPaint = Paint()
+      ..color = Color.lerp(const Color(0xFFD7CCC8), const Color(0xFF3949AB), nightAlpha * 0.55)!
+          .withValues(alpha: 0.52);
     final mtnStroke = Paint()
       ..color = GarabuTheme.primaryBrown.withValues(alpha: 0.25)
       ..style = PaintingStyle.stroke
@@ -728,7 +919,9 @@ class _RunSceneryPainter extends CustomPainter {
     canvas.drawPath(mtn, mtnStroke);
 
     // Pinitos de boceto en segundo plano
-    final pinePaint = Paint()..color = const Color(0xFFA5D6A7).withValues(alpha: 0.7);
+    final pinePaint = Paint()
+      ..color = Color.lerp(const Color(0xFFA5D6A7), const Color(0xFF2E7D32), nightAlpha * 0.5)!
+          .withValues(alpha: 0.72);
     final pineInk = Paint()
       ..color = const Color(0xFF4E6E46).withValues(alpha: 0.55)
       ..style = PaintingStyle.stroke
@@ -745,9 +938,25 @@ class _RunSceneryPainter extends CustomPainter {
       canvas.drawPath(tree, pineInk);
     }
 
+    // Gotitas de lluvia diagonales en clima lluvioso/tormenta
+    if (rainAlpha > 0.05) {
+      final rainPaint = Paint()
+        ..color = const Color(0xFFB3E5FC).withValues(alpha: rainAlpha * 0.65)
+        ..strokeWidth = 1.4
+        ..strokeCap = StrokeCap.round;
+      for (int i = 0; i < 28; i++) {
+        final rx = (i * 37.3 + w - (ticks * 5.2 % w)) % w;
+        final ry = (i * 53.7 + ticks * 9.5) % groundY;
+        canvas.drawLine(Offset(rx, ry), Offset(rx - 5, ry + 12), rainPaint);
+      }
+    }
+
     // Suelo de pradera + tierra
     canvas.drawRect(Rect.fromLTWH(0, groundY, w, groundBottom), Paint()..color = const Color(0xFFEFE4D4));
-    canvas.drawRect(Rect.fromLTWH(0, groundY, w, 12), Paint()..color = const Color(0xFFAED581));
+    canvas.drawRect(
+      Rect.fromLTWH(0, groundY, w, 12),
+      Paint()..color = Color.lerp(const Color(0xFFAED581), const Color(0xFF558B2F), nightAlpha * 0.45)!,
+    );
     canvas.drawLine(
       Offset(0, groundY),
       Offset(w, groundY),
@@ -756,7 +965,6 @@ class _RunSceneryPainter extends CustomPainter {
         ..strokeWidth = 2.2,
     );
 
-    // Briznas de pasto y piedritas desplazándose rápido
     final grassInk = Paint()
       ..color = const Color(0xFF558B2F)
       ..strokeWidth = 1.5
@@ -774,5 +982,7 @@ class _RunSceneryPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RunSceneryPainter oldDelegate) =>
-      oldDelegate.scroll != scroll || oldDelegate.duskT != duskT;
+      oldDelegate.scroll != scroll ||
+      oldDelegate.weatherPhase != weatherPhase ||
+      oldDelegate.ticks != ticks;
 }

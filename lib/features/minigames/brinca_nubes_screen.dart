@@ -92,8 +92,8 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
     _altitudeMeters = 0.0;
     _ticks = 0;
 
-    // Plataforma inicial segura bajo Garabu
-    _platforms.add(_CloudPlatform(x: 0.5, y: 0.86));
+    // Empieza literalmente en el pasto (altura 0m) con impulso inicial hacia las primeras nubes
+    _platforms.add(_CloudPlatform(x: 0.5, y: 0.88));
     double cursorY = 0.74;
     while (cursorY > -0.05) {
       _platforms.add(_makePlatform(cursorY));
@@ -104,8 +104,8 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
       _gameOver = false;
       _score = 0;
       _petX = 0.5;
-      _petY = 0.72;
-      _vy = -0.022;
+      _petY = 0.84;
+      _vy = -0.0245;
     });
 
     _loop = Timer.periodic(const Duration(milliseconds: 16), (_) => _tick());
@@ -191,6 +191,13 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
         h.vx = -h.vx;
         h.x = h.x.clamp(0.12, 0.88);
       }
+    }
+
+    // Rebote en el pasto inicial cuando aún estamos en el suelo (altitude < 12m)
+    if (_vy > 0 && _altitudeMeters < 12 && _petY >= 0.88) {
+      _petY = 0.88;
+      _vy = -0.0235;
+      ref.read(audioServiceProvider).playTap();
     }
 
     // Rebote en plataformas al caer
@@ -636,101 +643,176 @@ class _SkyWorldPainter extends CustomPainter {
 
   _SkyWorldPainter({required this.altitude, required this.ticks});
 
+  Path _fluffyCloud(double cx, double cy, double scale) {
+    final w = 74.0 * scale;
+    final h = 30.0 * scale;
+    final l = cx - w / 2;
+    final b = cy + h * 0.35;
+    return Path()
+      ..moveTo(l + w * 0.16, b)
+      ..cubicTo(l - w * 0.02, b, l - w * 0.02, b - h * 0.55, l + w * 0.18, b - h * 0.52)
+      ..cubicTo(l + w * 0.20, b - h * 0.96, l + w * 0.45, b - h * 1.06, l + w * 0.54, b - h * 0.78)
+      ..cubicTo(l + w * 0.66, b - h * 1.00, l + w * 0.88, b - h * 0.84, l + w * 0.85, b - h * 0.50)
+      ..cubicTo(l + w * 1.02, b - h * 0.48, l + w * 1.02, b, l + w * 0.84, b)
+      ..close();
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
 
-    // 1. Estrellas de garabato que aparecen al subir a estratósfera / espacio (> 450m)
-    if (altitude > 420) {
-      final starAlpha = ((altitude - 420) / 300.0).clamp(0.0, 0.9);
+    // 0. Pradera y pasto real de despegue (se aleja hacia abajo conforme subes!)
+    final groundTop = h - 46.0 + altitude * 3.8;
+    if (groundTop < h + 80) {
+      canvas.drawRect(
+        Rect.fromLTWH(0, groundTop, w, h - groundTop + 80),
+        Paint()..color = const Color(0xFFD7CCC8),
+      );
+      canvas.drawRect(
+        Rect.fromLTWH(0, groundTop, w, 20),
+        Paint()..color = const Color(0xFF9CCC65),
+      );
+      final ink = Paint()
+        ..color = GarabuTheme.deepEspresso
+        ..strokeWidth = 2.0
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(Offset(0, groundTop), Offset(w, groundTop), ink);
+
+      // Florecitas y pastito en la pradera inicial
+      final grassInk = Paint()
+        ..color = const Color(0xFF558B2F)
+        ..strokeWidth = 1.6
+        ..strokeCap = StrokeCap.round;
+      for (double x = 18; x < w; x += 34) {
+        canvas.drawLine(Offset(x, groundTop), Offset(x - 3, groundTop - 8), grassInk);
+        canvas.drawLine(Offset(x + 4, groundTop), Offset(x + 7, groundTop - 6), grassInk);
+      }
+      for (int i = 0; i < 4; i++) {
+        final fx = w * (0.14 + i * 0.24);
+        final fy = groundTop - 4;
+        canvas.drawCircle(Offset(fx, fy), 4.0, Paint()..color = i.isEven ? const Color(0xFFFFD54F) : const Color(0xFFF48FB1));
+        canvas.drawCircle(Offset(fx, fy), 1.8, Paint()..color = const Color(0xFFFF8F00));
+      }
+    }
+
+    // 1. Estrellas de garabato que aparecen al oscurecerse el cielo (> 420m)
+    if (altitude > 400) {
+      final starAlpha = ((altitude - 400) / 300.0).clamp(0.0, 0.92);
       final starPaint = Paint()..color = Colors.white.withValues(alpha: starAlpha);
-      for (int i = 0; i < 28; i++) {
+      for (int i = 0; i < 34; i++) {
         final sx = ((i * 73.7) % w);
-        final sy = ((i * 97.3 + altitude * 0.55) % h);
-        final twinkle = 1.2 + sin(ticks * 0.08 + i) * 0.7;
+        final sy = ((i * 97.3 + altitude * 1.45) % h);
+        final twinkle = 1.1 + sin(ticks * 0.08 + i) * 0.7;
         canvas.drawCircle(Offset(sx, sy), twinkle, starPaint);
       }
     }
 
-    // 2. Nubes decorativas de fondo (0m - 500m)
-    if (altitude < 520) {
-      final fade = (1.0 - max(0.0, altitude - 300) / 220.0).clamp(0.0, 0.55);
+    // 2. Nubes reales de fondo con paralaje vertical real (0m - 620m)
+    if (altitude < 640) {
+      final fade = (1.0 - max(0.0, altitude - 360) / 280.0).clamp(0.0, 0.72);
       final fill = Paint()..color = Colors.white.withValues(alpha: fade);
-      for (int i = 0; i < 4; i++) {
-        final cx = ((i * 117.0 + ticks * 0.25) % (w + 100)) - 50;
-        final cy = ((i * 165.0 + altitude * 0.9) % (h + 80)) - 40;
-        canvas.drawOval(Rect.fromCenter(center: Offset(cx, cy), width: 70, height: 24), fill);
-        canvas.drawOval(Rect.fromCenter(center: Offset(cx - 10, cy - 8), width: 38, height: 22), fill);
-      }
-    }
-
-    // 3. Pájaros garabato (20m - 340m)
-    if (altitude < 360) {
-      final birdPaint = Paint()
-        ..color = GarabuTheme.deepEspresso.withValues(alpha: 0.45)
+      final stroke = Paint()
+        ..color = GarabuTheme.primaryBrown.withValues(alpha: fade * 0.35)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.8
-        ..strokeCap = StrokeCap.round;
-      for (int i = 0; i < 3; i++) {
-        final bx = ((ticks * (1.1 + i * 0.3) + i * 140) % (w + 80)) - 40;
-        final by = ((i * 150.0 + altitude * 1.4) % (h + 60)) - 30;
-        final flap = sin(ticks * 0.14 + i * 2) * 5;
-        final bp = Path()
-          ..moveTo(bx - 10, by - flap)
-          ..quadraticBezierTo(bx - 4, by - 6, bx, by)
-          ..quadraticBezierTo(bx + 4, by - 6, bx + 10, by - flap);
-        canvas.drawPath(bp, birdPaint);
+        ..strokeWidth = 1.4;
+      for (int i = 0; i < 5; i++) {
+        final cx = ((i * 119.0 + ticks * (0.22 + (i % 2) * 0.1)) % (w + 130)) - 65;
+        final cy = ((i * 145.0 + altitude * 2.55) % (h + 120)) - 60;
+        final cloud = _fluffyCloud(cx, cy, 0.8 + (i % 3) * 0.18);
+        canvas.drawPath(cloud, fill);
+        canvas.drawPath(cloud, stroke);
       }
     }
 
-    // 4. Aviones de papel / avionetas de boceto y globos (220m - 720m)
-    if (altitude > 200 && altitude < 760) {
-      final fade = altitude < 280
-          ? (altitude - 200) / 80.0
-          : (altitude > 660 ? (760 - altitude) / 100.0 : 1.0);
-      final ink = Paint()
+    // 3. Pájaros de distintas clases (gaviotas y pajaritos azules, 15m - 420m)
+    if (altitude > 10 && altitude < 440) {
+      final fade = altitude < 40
+          ? (altitude - 10) / 30.0
+          : (altitude > 360 ? (440 - altitude) / 80.0 : 1.0);
+      final birdInk = Paint()
         ..color = GarabuTheme.deepEspresso.withValues(alpha: 0.55 * fade)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.8
+        ..strokeCap = StrokeCap.round;
+      for (int i = 0; i < 4; i++) {
+        final goRight = i.isEven;
+        final rawX = ((ticks * (1.2 + i * 0.25) + i * 130) % (w + 90)) - 45;
+        final bx = goRight ? rawX : (w - rawX);
+        final by = ((i * 138.0 + altitude * 2.2) % (h + 80)) - 40;
+        final flap = sin(ticks * 0.15 + i * 2) * 5;
+        if (i == 1 || i == 3) {
+          // Pajarito azul colorido con piquito
+          canvas.drawOval(
+            Rect.fromCenter(center: Offset(bx, by), width: 16, height: 10),
+            Paint()..color = (i == 1 ? const Color(0xFF42A5F5) : const Color(0xFFEF5350)).withValues(alpha: 0.78 * fade),
+          );
+          canvas.drawOval(Rect.fromCenter(center: Offset(bx, by), width: 16, height: 10), birdInk);
+          canvas.drawLine(Offset(bx - 3, by), Offset(bx - 8, by - flap), birdInk);
+        } else {
+          // Gaviota estilo boceto
+          final bp = Path()
+            ..moveTo(bx - 11, by - flap)
+            ..quadraticBezierTo(bx - 4, by - 6, bx, by)
+            ..quadraticBezierTo(bx + 4, by - 6, bx + 11, by - flap);
+          canvas.drawPath(bp, birdInk);
+        }
+      }
+    }
+
+    // 4. Globos aerostáticos de colores y avionetas (160m - 820m)
+    if (altitude > 150 && altitude < 840) {
+      final fade = altitude < 220
+          ? (altitude - 150) / 70.0
+          : (altitude > 720 ? (840 - altitude) / 120.0 : 1.0);
+      final ink = Paint()
+        ..color = GarabuTheme.deepEspresso.withValues(alpha: 0.62 * fade)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.7
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round;
 
-      // Avioncito de boceto cruzando el cielo
-      final px = ((ticks * 1.5) % (w + 140)) - 70;
-      final py = ((altitude * 1.1 + 120) % (h * 0.8)) + 30;
+      // Avioneta de boceto cruzando
+      final px = ((ticks * 1.65) % (w + 150)) - 75;
+      final py = ((altitude * 2.1 + 120) % (h + 80)) - 40;
       final plane = Path()
-        ..moveTo(px - 18, py)
-        ..lineTo(px + 20, py - 4)
-        ..lineTo(px - 12, py + 8)
+        ..moveTo(px - 20, py)
+        ..lineTo(px + 22, py - 4)
+        ..lineTo(px - 12, py + 9)
         ..lineTo(px - 8, py + 1)
         ..close();
-      canvas.drawPath(plane, Paint()..color = Colors.white.withValues(alpha: 0.78 * fade));
+      canvas.drawPath(plane, Paint()..color = Colors.white.withValues(alpha: 0.85 * fade));
       canvas.drawPath(plane, ink);
-      // Estela punteada del avión
       for (int d = 1; d <= 4; d++) {
         canvas.drawCircle(
-          Offset(px - 22 - d * 11, py + 2),
+          Offset(px - 24 - d * 11, py + 2),
           2.0,
-          Paint()..color = Colors.white.withValues(alpha: 0.65 * fade),
+          Paint()..color = Colors.white.withValues(alpha: 0.7 * fade),
         );
       }
 
-      // Globo aerostático de garabato
-      final gx = w * 0.78 + sin(ticks * 0.02) * 14;
-      final gy = ((altitude * 0.7 + 260) % (h + 120)) - 60;
-      canvas.drawCircle(Offset(gx, gy), 18, Paint()..color = const Color(0xFFFF8A65).withValues(alpha: 0.65 * fade));
-      canvas.drawCircle(Offset(gx, gy), 18, ink);
-      canvas.drawLine(Offset(gx - 6, gy + 17), Offset(gx - 4, gy + 26), ink);
-      canvas.drawLine(Offset(gx + 6, gy + 17), Offset(gx + 4, gy + 26), ink);
-      canvas.drawRect(Rect.fromCenter(center: Offset(gx, gy + 30), width: 10, height: 8), ink);
+      // Dos globos aerostáticos coloridos con paralaje real
+      const balloonSpecs = [
+        (0.76, 180.0, Color(0xFFFF8A65)),
+        (0.24, 420.0, Color(0xFF4DD0E1)),
+      ];
+      for (int i = 0; i < balloonSpecs.length; i++) {
+        final b = balloonSpecs[i];
+        final gx = w * b.$1 + sin(ticks * 0.02 + i * 2) * 14;
+        final gy = ((altitude * 1.6 + b.$2) % (h + 140)) - 70;
+        canvas.drawCircle(Offset(gx, gy), 19, Paint()..color = b.$3.withValues(alpha: 0.72 * fade));
+        canvas.drawCircle(Offset(gx, gy), 19, ink);
+        canvas.drawLine(Offset(gx - 6, gy + 18), Offset(gx - 4, gy + 28), ink);
+        canvas.drawLine(Offset(gx + 6, gy + 18), Offset(gx + 4, gy + 28), ink);
+        canvas.drawRect(Rect.fromCenter(center: Offset(gx, gy + 32), width: 11, height: 8), ink);
+      }
     }
 
-    // 5. Cohetes garabato subiendo (560m - 1250m)
-    if (altitude > 540 && altitude < 1300) {
-      final fade = altitude < 640
-          ? (altitude - 540) / 100.0
-          : (altitude > 1180 ? (1300 - altitude) / 120.0 : 1.0);
+    // 5. Cohetes garabato subiendo (520m - 1250m)
+    if (altitude > 520 && altitude < 1280) {
+      final fade = altitude < 620
+          ? (altitude - 520) / 100.0
+          : (altitude > 1160 ? (1280 - altitude) / 120.0 : 1.0);
       final rx = w * 0.22 + sin(ticks * 0.03) * 10;
       final ry = h - (((ticks * 2.2) % (h + 160)) - 80);
 
@@ -747,9 +829,7 @@ class _SkyWorldPainter extends CustomPainter {
         ..close();
       canvas.drawPath(body, Paint()..color = const Color(0xFFECEFF1).withValues(alpha: 0.85 * fade));
       canvas.drawPath(body, rocketInk);
-      // Ventanilla
       canvas.drawCircle(Offset(rx, ry - 5), 4.5, Paint()..color = const Color(0xFF4FC3F7).withValues(alpha: 0.9 * fade));
-      // Llamita
       final flameH = 12 + sin(ticks * 0.5) * 4;
       final flame = Path()
         ..moveTo(rx - 6, ry + 14)
@@ -759,35 +839,59 @@ class _SkyWorldPainter extends CustomPainter {
       canvas.drawPath(flame, Paint()..color = const Color(0xFFFFAB00).withValues(alpha: 0.9 * fade));
     }
 
-    // 6. Planetas garabato en el espacio (> 880m)
-    if (altitude > 860) {
-      final fade = ((altitude - 860) / 200.0).clamp(0.0, 0.9);
+    // 6. Los 9 Planetas del Sistema Solar pasando por altura en el espacio profundo (> 850m)
+    const planets = [
+      (name: 'Mercurio', alt: 980.0, xFrac: 0.24, r: 16.0, color: Color(0xFFB0BEC5), hasRing: false, hasBands: false),
+      (name: 'Venus', alt: 1220.0, xFrac: 0.76, r: 21.0, color: Color(0xFFFFCC80), hasRing: false, hasBands: false),
+      (name: 'Tierra', alt: 1480.0, xFrac: 0.28, r: 23.0, color: Color(0xFF42A5F5), hasRing: false, hasBands: false),
+      (name: 'Marte', alt: 1740.0, xFrac: 0.74, r: 19.0, color: Color(0xFFEF5350), hasRing: false, hasBands: false),
+      (name: 'Júpiter', alt: 2040.0, xFrac: 0.30, r: 30.0, color: Color(0xFFFFB74D), hasRing: false, hasBands: true),
+      (name: 'Saturno', alt: 2380.0, xFrac: 0.72, r: 25.0, color: Color(0xFFFFD54F), hasRing: true, hasBands: false),
+      (name: 'Urano', alt: 2720.0, xFrac: 0.26, r: 22.0, color: Color(0xFF80DEEA), hasRing: true, hasBands: false),
+      (name: 'Neptuno', alt: 3060.0, xFrac: 0.74, r: 22.0, color: Color(0xFF3F51B5), hasRing: false, hasBands: true),
+      (name: 'Plutón', alt: 3400.0, xFrac: 0.50, r: 14.0, color: Color(0xFFD7CCC8), hasRing: false, hasBands: false),
+    ];
+
+    for (final pl in planets) {
+      // Mapea la altura del planeta a su posición Y en pantalla (pasa de arriba hacia abajo conforme subes!)
+      final py = h * 0.45 + (altitude - pl.alt) * 2.4;
+      if (py < -90 || py > h + 90) continue;
+      final px = w * pl.xFrac;
       final ink = Paint()
-        ..color = Colors.white.withValues(alpha: 0.72 * fade)
+        ..color = Colors.white.withValues(alpha: 0.82)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.8;
 
-      // Saturno con anillo inclinado
-      final sx = w * 0.76;
-      final sy = ((altitude * 0.45 + 100) % (h + 180)) - 90;
-      canvas.drawCircle(Offset(sx, sy), 24, Paint()..color = const Color(0xFFFFCA28).withValues(alpha: 0.6 * fade));
-      canvas.drawCircle(Offset(sx, sy), 24, ink);
-      canvas.save();
-      canvas.translate(sx, sy);
-      canvas.rotate(-0.35);
-      canvas.drawOval(
-        Rect.fromCenter(center: Offset.zero, width: 78, height: 18),
-        ink..strokeWidth = 2.2,
-      );
-      canvas.restore();
+      canvas.drawCircle(Offset(px, py), pl.r, Paint()..color = pl.color.withValues(alpha: 0.85));
+      if (pl.name == 'Tierra') {
+        // Continentes verdes garabato
+        canvas.drawOval(
+          Rect.fromCenter(center: Offset(px - 5, py - 4), width: 14, height: 10),
+          Paint()..color = const Color(0xFF66BB6A),
+        );
+        canvas.drawOval(
+          Rect.fromCenter(center: Offset(px + 7, py + 6), width: 12, height: 8),
+          Paint()..color = const Color(0xFF66BB6A),
+        );
+      } else if (pl.hasBands) {
+        final band = Paint()
+          ..color = Colors.white.withValues(alpha: 0.35)
+          ..strokeWidth = 3.2;
+        canvas.drawLine(Offset(px - pl.r * 0.8, py - 6), Offset(px + pl.r * 0.8, py - 6), band);
+        canvas.drawLine(Offset(px - pl.r * 0.85, py + 5), Offset(px + pl.r * 0.85, py + 5), band);
+      }
+      canvas.drawCircle(Offset(px, py), pl.r, ink);
 
-      // Luna / planeta con cráteres
-      final mx = w * 0.24;
-      final my = ((altitude * 0.35 + 340) % (h + 180)) - 90;
-      canvas.drawCircle(Offset(mx, my), 20, Paint()..color = const Color(0xFFCE93D8).withValues(alpha: 0.55 * fade));
-      canvas.drawCircle(Offset(mx, my), 20, ink..strokeWidth = 1.6);
-      canvas.drawCircle(Offset(mx - 6, my - 5), 4, ink);
-      canvas.drawCircle(Offset(mx + 6, my + 5), 5.5, ink);
+      if (pl.hasRing) {
+        canvas.save();
+        canvas.translate(px, py);
+        canvas.rotate(pl.name == 'Urano' ? 1.15 : -0.35);
+        canvas.drawOval(
+          Rect.fromCenter(center: Offset.zero, width: pl.r * 3.1, height: pl.r * 0.72),
+          ink..strokeWidth = 2.2,
+        );
+        canvas.restore();
+      }
     }
   }
 

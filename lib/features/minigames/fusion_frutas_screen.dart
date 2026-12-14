@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math';
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/services/offline_sync_service.dart';
@@ -14,6 +15,10 @@ import '../lobby/data/lobby_repository.dart';
 import '../lobby/domain/couple_model.dart';
 import '../pet/data/pet_repository.dart';
 import '../pet/domain/pet_model.dart';
+
+/// FEATURE FLAG: cambia a `false` para desactivar la gravedad por inclinación del celular
+/// en Fusión de Frutas y volver a gravedad vertical fija.
+const bool kEnableFusionTiltGravity = true;
 
 class SuikaTierSpec {
   final int tier;
@@ -107,8 +112,9 @@ SuikaPhysicsStepResult stepSuikaPhysics({
   required double boardHeight,
   required double dt,
   required int Function() nextId,
+  double gravityX = 0.0,
+  double gravityY = 1050.0,
 }) {
-  const double gravity = 1050.0;
   const int subSteps = 4;
   final subDt = dt / subSteps;
 
@@ -118,9 +124,12 @@ SuikaPhysicsStepResult stepSuikaPhysics({
   final mergedTiers = <int>[];
 
   for (int step = 0; step < subSteps; step++) {
-    // 1. Integración de velocidad y posición
+    // 1. Integración de velocidad y posición (las frutas grandes pesan más y ruedan con inercia real)
     for (final b in bodies) {
-      b.vy += gravity * subDt;
+      final weightFactor = (1.0 - (b.tier * 0.045)).clamp(0.58, 1.0);
+      b.vx += gravityX * weightFactor * subDt;
+      b.vy += gravityY * subDt;
+      b.vx *= 0.996;
       b.x += b.vx * subDt;
       b.y += b.vy * subDt;
       b.angle += (b.vx * subDt) / max(b.radius, 1.0);
@@ -132,6 +141,12 @@ SuikaPhysicsStepResult stepSuikaPhysics({
       } else if (b.x + b.radius > boardWidth) {
         b.x = boardWidth - b.radius;
         b.vx = -b.vx * 0.25;
+      }
+
+      // Techo (cuando el usuario voltea el celular boca abajo, las frutas suben hacia la línea roja)
+      if (b.y - b.radius < 0) {
+        b.y = b.radius;
+        if (b.vy < 0) b.vy = -b.vy * 0.15;
       }
 
       // Suelo
@@ -323,6 +338,12 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
   double _dangerSeconds = 0.0;
   double _glowPhase = 0.0;
 
+  // Sensor de inclinación (controlado por kEnableFusionTiltGravity)
+  static const EventChannel _tiltChannel = EventChannel('com.garabu.app/tilt');
+  StreamSubscription<dynamic>? _tiltSub;
+  double _tiltGx = 0.0;
+  double _tiltGy = 1050.0;
+
   @override
   void initState() {
     super.initState();
@@ -335,11 +356,35 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
         }
       }
     }
+    _attachTiltSensor();
     _resetGame();
+  }
+
+  void _attachTiltSensor() {
+    if (!kEnableFusionTiltGravity) return;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      _tiltSub = _tiltChannel.receiveBroadcastStream().listen((event) {
+        if (event is List && event.length >= 2) {
+          final ax = (event[0] as num).toDouble(); // >0 inclinado a la izq, <0 a la der
+          final ay = (event[1] as num).toDouble(); // ~9.8 vertical normal, <0 boca abajo
+          // Gravedad ponderada para que se sientan con peso (ruedan sin flotar ni ser demasiado fáciles)
+          final targetGx = (-ax / 9.81).clamp(-1.0, 1.0) * 560.0;
+          final normY = (ay / 9.81).clamp(-1.0, 1.0);
+          final targetGy = normY >= -0.15
+              ? (normY.clamp(0.28, 1.0) * 1050.0)
+              : (normY * 920.0); // Si voltea el celular boca abajo, suben hacia la línea roja
+          // Filtro suave para evitar temblores
+          _tiltGx = _tiltGx * 0.78 + targetGx * 0.22;
+          _tiltGy = _tiltGy * 0.78 + targetGy * 0.22;
+        }
+      }, onError: (_) {});
+    } catch (_) {}
   }
 
   @override
   void dispose() {
+    _tiltSub?.cancel();
     _tickTimer?.cancel();
     super.dispose();
   }
@@ -412,6 +457,8 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
       boardHeight: _boardHeight,
       dt: dt,
       nextId: () => _nextBodyId++,
+      gravityX: kEnableFusionTiltGravity ? _tiltGx : 0.0,
+      gravityY: kEnableFusionTiltGravity ? _tiltGy : 1050.0,
     );
 
     if (result.pointsEarned > 0) {

@@ -8,7 +8,7 @@ import 'shop_bottom_sheet.dart';
 class FeedBottomSheet extends StatelessWidget {
   final PetModel pet;
   final void Function(FruitInfo fruit)? onFruitFed;
-  final void Function(FruitInfo fruit, Offset globalPosition)? onFruitDragStart;
+  final void Function(FruitInfo fruit, Offset globalPosition, int pointerId)? onFruitDragStart;
   final VoidCallback? onWaterGiven;
 
   const FeedBottomSheet({
@@ -23,12 +23,13 @@ class FeedBottomSheet extends StatelessWidget {
     required BuildContext context,
     required PetModel pet,
     required void Function(FruitInfo fruit) onFruitFed,
-    void Function(FruitInfo fruit, Offset globalPosition)? onFruitDragStart,
+    void Function(FruitInfo fruit, Offset globalPosition, int pointerId)? onFruitDragStart,
     VoidCallback? onWaterGiven,
   }) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      enableDrag: false,
       backgroundColor: Colors.transparent,
       builder: (_) => FeedBottomSheet(
         pet: pet,
@@ -189,10 +190,10 @@ class FeedBottomSheet extends StatelessWidget {
                       Navigator.of(context).pop();
                       onFruitFed?.call(fruit);
                     },
-                    onDragStart: (globalPos) {
+                    onDragStart: (globalPos, pointerId) {
                       Navigator.of(context).pop();
                       if (onFruitDragStart != null) {
-                        onFruitDragStart!(fruit, globalPos);
+                        onFruitDragStart!(fruit, globalPos, pointerId);
                       } else {
                         onFruitFed?.call(fruit);
                       }
@@ -233,7 +234,7 @@ class _DraggablePantryCell extends StatefulWidget {
   final String? imageUrl;
   final int count;
   final VoidCallback onTap;
-  final void Function(Offset globalPos) onDragStart;
+  final void Function(Offset globalPos, int pointerId) onDragStart;
 
   const _DraggablePantryCell({
     required this.fruit,
@@ -263,9 +264,9 @@ class _DraggablePantryCellState extends State<_DraggablePantryCell> {
       },
       onPointerMove: (e) {
         if (_dragTriggered || _downPos == null) return;
-        if ((e.position - _downPos!).distance > 8.0) {
+        if ((e.position - _downPos!).distance > 6.0) {
           _dragTriggered = true;
-          widget.onDragStart(e.position);
+          widget.onDragStart(e.position, e.pointer);
         }
       },
       onPointerUp: (e) {
