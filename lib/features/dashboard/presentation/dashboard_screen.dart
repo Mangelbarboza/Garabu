@@ -18,6 +18,7 @@ import '../../canvas/presentation/background_canvas_screen.dart';
 import '../../canvas/presentation/body_canvas_screen.dart';
 import '../../canvas/presentation/clothes_canvas_screen.dart';
 import '../../canvas/presentation/fruit_canvas_screen.dart';
+import '../../canvas/presentation/widget_note_canvas_screen.dart';
 import '../../canvas/presentation/widgets/eye_widget.dart';
 import '../../daily_question/domain/daily_question_bank.dart';
 import '../../daily_question/presentation/daily_question_bottom_sheet.dart';
@@ -117,6 +118,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   // Notificaciones minimalistas in-app y seguimiento de eventos de pareja
   StreamSubscription<InAppPetNotification>? _inAppNotifSub;
+  StreamSubscription<String>? _widgetActionSub;
+  bool _openingWidgetAction = false;
   InAppPetNotification? _activeBannerNotif;
   Timer? _bannerDismissTimer;
   Timer? _vitalRefreshTimer;
@@ -218,8 +221,156 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 userId: user.id,
               );
         }
+
+        // Escuchar toques desde el Widget de Android ("draw_note" o "view_note")
+        _widgetActionSub?.cancel();
+        _widgetActionSub = HomeWidgetService.widgetActions.listen(_handleWidgetAction);
+        HomeWidgetService.consumePendingWidgetAction().then((pending) {
+          if (pending != null && mounted) {
+            _handleWidgetAction(pending);
+          }
+        });
       }
     });
+  }
+
+  Future<void> _handleWidgetAction(String action) async {
+    if (!mounted || _openingWidgetAction) return;
+    final liveCouple =
+        ref.read(currentCoupleProvider(widget.couple.id)).value ?? widget.couple;
+    final activePetId = liveCouple.resolvedActivePetId;
+    final livePet = activePetId != null
+        ? ref.read(currentPetProvider(activePetId)).value
+        : null;
+    final myUid = ref.read(currentUserProvider)?.id ?? liveCouple.user1Id;
+
+    _openingWidgetAction = true;
+    try {
+      if (action == 'view_note') {
+        final received = liveCouple.receivedWidgetNoteFor(myUid);
+        if (received != null) {
+          await _showReceivedNoteFullscreen(liveCouple, livePet, received);
+          return;
+        }
+      }
+      // 'draw_note' (o 'view_note' si no hay nota vigente) -> abre el lienzo directo
+      if (mounted) {
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => WidgetNoteCanvasScreen(
+              couple: liveCouple,
+              pet: livePet,
+            ),
+          ),
+        );
+      }
+    } finally {
+      _openingWidgetAction = false;
+    }
+  }
+
+  Future<void> _showReceivedNoteFullscreen(
+    CoupleModel couple,
+    PetModel? pet,
+    Map<String, dynamic> note,
+  ) async {
+    final s = ref.read(appStringsProvider);
+    final imageUrl = (note['imageDataUrl'] as String?) ?? '';
+    final author = (note['senderName'] as String?) ?? '';
+    final caption = (note['caption'] as String?) ?? '';
+
+    await showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => Dialog(
+        backgroundColor: GarabuTheme.paperWhite,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(26),
+          side: const BorderSide(color: GarabuTheme.warmSand, width: 1.6),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.draw_rounded, size: 18, color: GarabuTheme.primaryBrown),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      author.isNotEmpty
+                          ? s.tr('Notita de $author', 'Note from $author')
+                          : s.tr('Notita recibida', 'Received Note'),
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: GarabuTheme.deepEspresso,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded, size: 20, color: GarabuTheme.textSecondary),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              AspectRatio(
+                aspectRatio: 1.0,
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: GarabuTheme.warmSand, width: 1.4),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: GarabuImage(imageUrl: imageUrl, fit: BoxFit.contain),
+                ),
+              ),
+              if (caption.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  caption,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: GarabuTheme.deepEspresso,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => WidgetNoteCanvasScreen(
+                          couple: couple,
+                          pet: pet,
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.brush_rounded, size: 17),
+                  label: Text(s.tr('Enviar una', 'Send one')),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: GarabuTheme.primaryBrown,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _scheduleWidgetFullAvatarCapture(PetModel pet, CoupleModel couple) {
@@ -258,6 +409,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             await HomeWidgetService.syncPetWidget(
               pet: pet,
               couple: couple,
+              currentUserId: ref.read(currentUserProvider)?.id,
               renderedAvatarBytes: pngBytes,
               force: true,
             );
@@ -409,10 +561,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     // Notificación de nueva Notita Dibujada para el Widget
     final prevNote = prev.widgetNote;
     final nextNote = next.widgetNote;
+    final nextNoteTs = nextNote?['lastUpdatedAt'] ?? nextNote?['updatedAt'];
+    final prevNoteTs = prevNote?['lastUpdatedAt'] ?? prevNote?['updatedAt'];
+    final nextSenderId = nextNote?['lastSenderId'] ?? nextNote?['senderId'];
     if (settings.lettersEnabled &&
         nextNote != null &&
-        nextNote['updatedAt'] != prevNote?['updatedAt'] &&
-        nextNote['senderId'] != myUid) {
+        nextNoteTs != null &&
+        nextNoteTs != prevNoteTs &&
+        nextSenderId != myUid) {
       notif.showImmediateNotification(
         title: petName,
         body: '$partnerName dejó una notita dibujada en tu widget',
@@ -554,6 +710,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     _happyResetTimer?.cancel();
     _happyStopTimer?.cancel();
     _inAppNotifSub?.cancel();
+    _widgetActionSub?.cancel();
     _bannerDismissTimer?.cancel();
     _vitalRefreshTimer?.cancel();
     super.dispose();
@@ -1208,6 +1365,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   /// para abrir la Pregunta Diaria con revelación oculta.
   Widget _buildDailyQuestionChip(PetModel pet, CoupleModel couple) {
     final s = ref.watch(appStringsProvider);
+    final isSoloLocked = couple.isSoloMode && !couple.hasActiveGuestVisit();
     final myUid = ref.watch(currentUserProvider)?.id ?? couple.user1Id;
     final partnerUid = myUid == couple.user1Id ? couple.user2Id : couple.user1Id;
     final today = dailyQuestionDateKey();
@@ -1219,8 +1377,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
     final iAnswered = answers.containsKey(myUid);
     final partnerAnswered = partnerUid != null && answers.containsKey(partnerUid);
-    final completed = couple.isSoloMode ? iAnswered : (iAnswered && partnerAnswered);
-    final partnerWaitingMe = !iAnswered && partnerAnswered && !couple.isSoloMode;
+    final completed = isSoloLocked ? true : (iAnswered && partnerAnswered);
+    final partnerWaitingMe = !isSoloLocked && !iAnswered && partnerAnswered;
 
     return Tooltip(
       message: s.tr('Pregunta de hoy', 'Today\'s question'),
@@ -1228,6 +1386,47 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         borderRadius: BorderRadius.circular(14),
         onTap: () {
           ref.read(audioServiceProvider).playTap();
+          if (isSoloLocked) {
+            showDialog(
+              context: context,
+              barrierDismissible: true,
+              builder: (_) => Dialog(
+                backgroundColor: GarabuTheme.paperWhite,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(22),
+                  side: const BorderSide(color: GarabuTheme.warmSand, width: 1.4),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.lock_outline_rounded,
+                        size: 26,
+                        color: GarabuTheme.primaryBrown,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        s.tr(
+                          'Sección de preguntas solamente disponible para parejas. Consigue una pareja o amigo con quien jugar para poder ingresar a esta sección.',
+                          'Questions section is only available for couples. Find a partner or friend to play with to unlock this section.',
+                        ),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          color: GarabuTheme.deepEspresso,
+                          height: 1.4,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+            return;
+          }
           DailyQuestionBottomSheet.show(
             context: context,
             couple: couple,
@@ -1240,9 +1439,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
               decoration: BoxDecoration(
-                color: partnerWaitingMe
-                    ? const Color(0xFFFFF3E0)
-                    : (completed ? const Color(0xFFF3EFE9) : GarabuTheme.paperWhite),
+                color: isSoloLocked
+                    ? const Color(0xFFF3EFE9)
+                    : (partnerWaitingMe
+                        ? const Color(0xFFFFF3E0)
+                        : (completed ? const Color(0xFFF3EFE9) : GarabuTheme.paperWhite)),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
                   color: partnerWaitingMe
@@ -1259,18 +1460,20 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 ],
               ),
               child: Icon(
-                completed
-                    ? Icons.forum_outlined
-                    : (partnerWaitingMe
-                        ? Icons.mark_chat_unread_rounded
-                        : Icons.contact_support_rounded),
+                isSoloLocked
+                    ? Icons.lock_outline_rounded
+                    : (completed
+                        ? Icons.forum_outlined
+                        : (partnerWaitingMe
+                            ? Icons.mark_chat_unread_rounded
+                            : Icons.contact_support_rounded)),
                 size: 16,
-                color: completed
+                color: (isSoloLocked || completed)
                     ? GarabuTheme.textSecondary
                     : GarabuTheme.primaryBrown,
               ),
             ),
-            if (!completed)
+            if (!completed && !isSoloLocked)
               Positioned(
                 top: -2,
                 right: -2,
@@ -2169,7 +2372,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     if (petAsync.value != null) {
       final livePet = petAsync.value!;
       _maybeSyncVitalNotifications(livePet);
-      HomeWidgetService.syncPetWidget(pet: livePet, couple: currentCouple);
+      HomeWidgetService.syncPetWidget(
+        pet: livePet,
+        couple: currentCouple,
+        currentUserId: ref.read(currentUserProvider)?.id,
+      );
       _scheduleWidgetFullAvatarCapture(livePet, currentCouple);
     }
 

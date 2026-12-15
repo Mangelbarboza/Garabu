@@ -85,30 +85,51 @@ void main() {
       expect(used.toSet().length, 100);
     });
 
-    test('saveWidgetNote y claimStreakMilestone persisten y serializan correctamente', () async {
+    test('saveWidgetNote envía solo al receptor, sobrescribe y caduca a las 24h', () async {
       final lobby = LobbyRepository();
-      final solo = await lobby.createSoloProfile(user1Id: 'u_solo', user1Name: 'Angel');
+      final inv = await lobby.createCoupleInvite(user1Id: 'u1', user1Name: 'Angel');
+      final couple = await lobby.joinWithCode(
+        code: inv.inviteCode,
+        user2Id: 'u2',
+        user2Name: 'Nicole',
+      );
 
+      // u1 envía notita -> u2 la recibe, u1 NO la ve en su widget
       await lobby.saveWidgetNote(
-        coupleId: solo.id,
+        coupleId: couple.id,
         imageDataUrl: 'data:image/png;base64,AAAA',
-        senderId: 'u_solo',
+        senderId: 'u1',
         senderName: 'Angel',
         caption: 'Te quiero',
         paperColor: 0xFFFFF9C4,
       );
 
-      final withNote = await lobby.getCouple(solo.id);
-      expect(withNote!.widgetNote?['caption'], 'Te quiero');
-      expect(withNote.widgetNote?['senderName'], 'Angel');
+      final afterFirst = await lobby.getCouple(couple.id);
+      expect(afterFirst!.receivedWidgetNoteFor('u1'), isNull);
+      expect(afterFirst.receivedWidgetNoteFor('u2')?['caption'], 'Te quiero');
+
+      // u1 envía una segunda notita antes de 24h -> sobrescribe la anterior de u2
+      await lobby.saveWidgetNote(
+        coupleId: couple.id,
+        imageDataUrl: 'data:image/png;base64,BBBB',
+        senderId: 'u1',
+        senderName: 'Angel',
+        caption: 'Nueva nota',
+      );
+      final afterSecond = await lobby.getCouple(couple.id);
+      expect(afterSecond!.receivedWidgetNoteFor('u2')?['caption'], 'Nueva nota');
+
+      // Pasadas 25 horas, caduca automáticamente
+      final in25h = DateTime.now().add(const Duration(hours: 25));
+      expect(afterSecond.receivedWidgetNoteFor('u2', in25h), isNull);
 
       // Racha inicial es 1 -> no debe dejar reclamar Día 3
-      final blocked = await lobby.claimStreakMilestone(coupleId: solo.id, milestoneDay: 3);
+      final blocked = await lobby.claimStreakMilestone(coupleId: couple.id, milestoneDay: 3);
       expect(blocked, false);
 
       // Serialización redonda
-      final roundTrip = CoupleModel.fromMap(withNote.toMap(), withNote.id);
-      expect(roundTrip.widgetNote?['caption'], 'Te quiero');
+      final roundTrip = CoupleModel.fromMap(afterSecond.toMap(), afterSecond.id);
+      expect(roundTrip.receivedWidgetNoteFor('u2')?['caption'], 'Nueva nota');
     });
 
     testWidgets('DailyQuestionBottomSheet muestra tarjeta bloqueada si solo respondió la pareja', (tester) async {

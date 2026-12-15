@@ -1013,7 +1013,8 @@ class LobbyRepository {
     return transferCustodyToWinner(coupleId: coupleId, winnerUserId: winnerId);
   }
 
-  /// Guarda la notita dibujada que aparece en el Widget rediseñado (0 streams extra).
+  /// Guarda la notita dibujada para el RECEPTOR (dura 24h y sobrescribe/elimina la anterior).
+  /// Quien la envía no la ve en su propio widget (en solitario sí se guarda para sí mismo).
   Future<void> saveWidgetNote({
     required String coupleId,
     required String imageDataUrl,
@@ -1023,23 +1024,64 @@ class LobbyRepository {
     int paperColor = 0xFFFFFBF2,
   }) async {
     final now = DateTime.now();
-    final noteData = <String, dynamic>{
+    final expiresAt = now.add(const Duration(hours: 24));
+    final current = await getCouple(coupleId);
+
+    String receiverId = senderId;
+    if (current != null) {
+      if (senderId == current.user1Id) {
+        if (current.user2Id != null && current.user2Id!.isNotEmpty) {
+          receiverId = current.user2Id!;
+        } else if (current.hasActiveGuestVisit(now) &&
+            current.guestVisitUserId != null &&
+            current.guestVisitUserId!.isNotEmpty) {
+          receiverId = current.guestVisitUserId!;
+        }
+      } else {
+        receiverId = current.user1Id;
+      }
+    }
+
+    final singleNote = <String, dynamic>{
       'imageDataUrl': imageDataUrl,
       'caption': caption.trim(),
       'paperColor': paperColor,
       'senderId': senderId,
       'senderName': senderName,
+      'receiverId': receiverId,
       'updatedAt': now.toIso8601String(),
+      'expiresAt': expiresAt.toIso8601String(),
     };
+
+    // Conserva únicamente notas vigentes (<24h) de los otros buzones y sobrescribe la del receptor
+    final nextMap = <String, dynamic>{};
+    if (current?.widgetNote != null) {
+      for (final entry in current!.widgetNote!.entries) {
+        if (!entry.key.startsWith('for_')) continue;
+        if (entry.key == 'for_$receiverId') continue;
+        if (entry.value is Map) {
+          final m = Map<String, dynamic>.from(entry.value as Map);
+          final exp = DateTime.tryParse((m['expiresAt'] as String?) ?? '');
+          if (exp == null || now.isBefore(exp)) {
+            nextMap[entry.key] = m;
+          }
+        }
+      }
+    }
+    nextMap['for_$receiverId'] = singleNote;
+    nextMap['lastSenderId'] = senderId;
+    nextMap['lastSenderName'] = senderName;
+    nextMap['lastReceiverId'] = receiverId;
+    nextMap['lastUpdatedAt'] = now.toIso8601String();
 
     if (_firestore != null) {
       await _firestore!.collection('couples').doc(coupleId).set({
-        'widgetNote': noteData,
+        'widgetNote': nextMap,
         'lastInteraction': now.toIso8601String(),
       }, SetOptions(merge: true));
     } else if (_mockCouples.containsKey(coupleId)) {
       final updated = _mockCouples[coupleId]!.copyWith(
-        widgetNote: noteData,
+        widgetNote: nextMap,
         lastInteraction: now,
       );
       _mockCouples[coupleId] = updated;

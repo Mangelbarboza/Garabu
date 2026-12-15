@@ -973,8 +973,10 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                                                 ),
                                               ),
                                               const SizedBox(height: 16),
-                                              Row(
-                                                mainAxisSize: MainAxisSize.min,
+                                              Wrap(
+                                                spacing: 8,
+                                                runSpacing: 8,
+                                                alignment: WrapAlignment.center,
                                                 children: [
                                                   if (_parkDuel != null)
                                                     ElevatedButton(
@@ -989,8 +991,28 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                                                       child: const Text('Volver al parquecito'),
                                                     )
                                                   else ...[
+                                                    ElevatedButton.icon(
+                                                      onPressed: () {
+                                                        ref.read(audioServiceProvider).playTap();
+                                                        setState(() {
+                                                          _isBotPractice = true;
+                                                          _matchFinished = false;
+                                                          _rewardClaimedForMatch = false;
+                                                          _state.resetMatch(_randomFruitKey());
+                                                        });
+                                                      },
+                                                      icon: const Icon(Icons.smart_toy_outlined, size: 16),
+                                                      label: const Text('Jugar con Bot'),
+                                                      style: ElevatedButton.styleFrom(
+                                                        backgroundColor: const Color(0xFFFF8F00),
+                                                        foregroundColor: Colors.white,
+                                                        shape: RoundedRectangleBorder(
+                                                          borderRadius: BorderRadius.circular(14),
+                                                        ),
+                                                      ),
+                                                    ),
                                                     if (_p2pState == P2PConnectionState.error ||
-                                                        _p2pState == P2PConnectionState.disconnected) ...[
+                                                        _p2pState == P2PConnectionState.disconnected)
                                                       OutlinedButton(
                                                         onPressed: _startP2PConnection,
                                                         style: OutlinedButton.styleFrom(
@@ -1002,13 +1024,11 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                                                         ),
                                                         child: const Text('Reintentar'),
                                                       ),
-                                                      const SizedBox(width: 8),
-                                                    ],
-                                                    ElevatedButton(
+                                                    OutlinedButton(
                                                       onPressed: () => Navigator.of(context).pop(),
-                                                      style: ElevatedButton.styleFrom(
-                                                        backgroundColor: GarabuTheme.primaryBrown,
-                                                        foregroundColor: Colors.white,
+                                                      style: OutlinedButton.styleFrom(
+                                                        foregroundColor: GarabuTheme.deepEspresso,
+                                                        side: const BorderSide(color: GarabuTheme.warmSand),
                                                         shape: RoundedRectangleBorder(
                                                           borderRadius: BorderRadius.circular(14),
                                                         ),

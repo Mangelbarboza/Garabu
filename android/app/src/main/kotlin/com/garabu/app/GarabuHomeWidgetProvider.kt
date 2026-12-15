@@ -59,7 +59,16 @@ class GarabuHomeWidgetProvider : AppWidgetProvider() {
             val isSleeping = prefs.getBoolean("is_sleeping", false)
             val noteAuthor = prefs.getString("note_author", "") ?: ""
             val noteCaption = prefs.getString("note_caption", "") ?: ""
-            val hasNote = prefs.getBoolean("has_note", false)
+            val noteExpiresAtMs = prefs.getLong("note_expires_at_ms", 0L)
+            val isNoteExpired = noteExpiresAtMs > 0L && System.currentTimeMillis() >= noteExpiresAtMs
+            val hasNote = prefs.getBoolean("has_note", false) && !isNoteExpired
+
+            if (isNoteExpired && prefs.getBoolean("has_note", false)) {
+                try {
+                    File(context.filesDir, "garabu_widget_note.png").delete()
+                    prefs.edit().putBoolean("has_note", false).apply()
+                } catch (_: Exception) {}
+            }
 
             val isLitToday = !isStreakFrozen && streakLitDate == todayIsoDate()
 
@@ -143,11 +152,13 @@ class GarabuHomeWidgetProvider : AppWidgetProvider() {
                 } else {
                     views.setViewVisibility(R.id.widget_note_caption, View.GONE)
                 }
+                views.setViewVisibility(R.id.widget_btn_send_note, View.VISIBLE)
             } else {
                 views.setViewVisibility(R.id.widget_note_image, View.GONE)
                 views.setViewVisibility(R.id.widget_empty_state, View.VISIBLE)
                 views.setViewVisibility(R.id.widget_note_author, View.GONE)
                 views.setViewVisibility(R.id.widget_note_caption, View.GONE)
+                views.setViewVisibility(R.id.widget_btn_send_note, View.GONE)
                 try {
                     val imgFile = File(context.filesDir, "garabu_widget_pet.png")
                     if (imgFile.exists()) {
@@ -159,16 +170,37 @@ class GarabuHomeWidgetProvider : AppWidgetProvider() {
                 } catch (_: Exception) {}
             }
 
-            val launchIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            fun makeActionIntent(action: String?, reqCode: Int): PendingIntent {
+                val intent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    if (action != null) {
+                        putExtra("garabu_widget_action", action)
+                        this.action = "com.garabu.app.WIDGET_ACTION_$action"
+                    }
+                }
+                return PendingIntent.getActivity(
+                    context,
+                    reqCode,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
             }
-            val pendingIntent = PendingIntent.getActivity(
-                context,
-                0,
-                launchIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+
+            // Tocar el centro del widget: abre la nota en grande (si hay una) o el lienzo (si está vacío)
+            views.setOnClickPendingIntent(
+                R.id.widget_note_container,
+                makeActionIntent(if (noteRendered) "view_note" else "draw_note", if (noteRendered) 202 else 201)
             )
-            views.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
+            // Tocar el botoncito "Enviar una": siempre abre directo el lienzo para dibujar
+            views.setOnClickPendingIntent(
+                R.id.widget_btn_send_note,
+                makeActionIntent("draw_note", 201)
+            )
+            // Tocar la franja de barritas abajo: abre la pantalla principal de Garabu
+            views.setOnClickPendingIntent(
+                R.id.widget_stats_bar,
+                makeActionIntent(null, 200)
+            )
 
             manager.updateAppWidget(appWidgetId, views)
         }

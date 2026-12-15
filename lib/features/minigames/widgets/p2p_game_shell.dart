@@ -1066,6 +1066,16 @@ class P2PWaitingOverlay extends StatelessWidget {
                         child: const Text('Volver al parquecito'),
                       )
                     else ...[
+                      ElevatedButton.icon(
+                        onPressed: room.startBotPractice,
+                        icon: const Icon(Icons.smart_toy_outlined, size: 16),
+                        label: const Text('Jugar con Bot'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFFFF8F00),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                      ),
                       if (isErr || room.state == P2PConnectionState.waitingForPartner)
                         OutlinedButton.icon(
                           onPressed: room.connect,
@@ -1077,11 +1087,11 @@ class P2PWaitingOverlay extends StatelessWidget {
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                           ),
                         ),
-                      ElevatedButton(
+                      OutlinedButton(
                         onPressed: () => Navigator.of(context).pop(),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: GarabuTheme.primaryBrown,
-                          foregroundColor: Colors.white,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: GarabuTheme.deepEspresso,
+                          side: const BorderSide(color: GarabuTheme.warmSand),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         ),
                         child: const Text('Volver'),

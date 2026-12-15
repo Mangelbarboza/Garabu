@@ -212,6 +212,47 @@ class CoupleModel {
     return false;
   }
 
+  /// Devuelve la notita dibujada RECIBIDA por `viewerUserId` si todavía no han pasado 24 horas.
+  /// Quien envía una notita no la ve en su propio widget (salvo en modo solitario sin pareja).
+  Map<String, dynamic>? receivedWidgetNoteFor(String? viewerUserId, [DateTime? now]) {
+    final raw = widgetNote;
+    if (raw == null || raw.isEmpty) return null;
+    final refNow = now ?? DateTime.now();
+
+    Map<String, dynamic>? candidate;
+    if (viewerUserId != null && viewerUserId.isNotEmpty) {
+      final slot = raw['for_$viewerUserId'];
+      if (slot is Map) {
+        candidate = Map<String, dynamic>.from(slot);
+      }
+    }
+
+    // Compatibilidad con notas anteriores guardadas en la raíz
+    if (candidate == null && raw['imageDataUrl'] is String) {
+      final senderId = raw['senderId'] as String?;
+      if (isSoloMode || viewerUserId == null || senderId != viewerUserId) {
+        candidate = Map<String, dynamic>.from(raw);
+      }
+    }
+
+    if (candidate == null) return null;
+    final img = candidate['imageDataUrl'] as String?;
+    if (img == null || img.isEmpty) return null;
+
+    // Expiración estricta a las 24 horas
+    final expRaw = candidate['expiresAt'] as String?;
+    final updRaw = candidate['updatedAt'] as String?;
+    DateTime? expiresAt = expRaw != null ? DateTime.tryParse(expRaw) : null;
+    if (expiresAt == null && updRaw != null) {
+      final upd = DateTime.tryParse(updRaw);
+      if (upd != null) expiresAt = upd.add(const Duration(hours: 24));
+    }
+    if (expiresAt != null && !refNow.isBefore(expiresAt)) {
+      return null;
+    }
+    return candidate;
+  }
+
   Map<String, dynamic> toMap() {
     return {
       'id': id,

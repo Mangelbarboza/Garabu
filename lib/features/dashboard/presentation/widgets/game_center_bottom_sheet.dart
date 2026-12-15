@@ -630,7 +630,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
 
     String? winsRecord(String key) {
       if (liveCouple == null) return null;
-      if (isSoloNoGuest) return s.tr('Requiere pareja o visita 24 h', 'Requires partner or 24h visit');
+      if (isSoloNoGuest) return s.tr('Modo prueba con Bot (temporal)', 'Bot test mode (temporary)');
       final r1 = liveCouple.gameRecords['${key}_${liveCouple.user1Id}'] ?? 0;
       final r2 = liveCouple.gameRecords['${key}_${liveCouple.user2Id}'] ?? 0;
       return '$u1 $r1 · $u2 $r2';
@@ -805,18 +805,16 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
             recordText: winsRecord(entry.id),
             howToPlay: entry.howToPlay,
             showDotAlert: !isSoloNoGuest && isPartnerWaitingP2P(entry.id),
-            isLocked: isSoloNoGuest,
-            onPlay: isSoloNoGuest
-                ? showNoPartnerDialog
-                : ((isOnline && liveCouple != null)
-                    ? () {
-                        ref.read(audioServiceProvider).playTap();
-                        Navigator.of(context).pop();
-                        Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => entry.builder()),
-                        );
-                      }
-                    : null),
+            isLocked: false,
+            onPlay: liveCouple != null
+                ? () {
+                    ref.read(audioServiceProvider).playTap();
+                    Navigator.of(context).pop();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => entry.builder()),
+                    );
+                  }
+                : null,
           ),
           const SizedBox(height: 10),
         ],

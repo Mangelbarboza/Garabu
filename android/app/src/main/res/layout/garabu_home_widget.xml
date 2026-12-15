@@ -73,28 +73,49 @@
             android:textStyle="bold"
             android:visibility="gone" />
 
-        <!-- Frase corta opcional abajo del dibujo -->
+        <!-- Frase corta opcional abajo a la izquierda -->
         <TextView
             android:id="@+id/widget_note_caption"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="bottom|center_horizontal"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="5dp"
             android:layout_marginBottom="4dp"
+            android:layout_marginEnd="68dp"
             android:background="@drawable/garabu_widget_streak_inactive_bg"
             android:ellipsize="end"
             android:maxLines="1"
-            android:paddingStart="7dp"
+            android:paddingStart="6dp"
             android:paddingTop="1dp"
-            android:paddingEnd="7dp"
+            android:paddingEnd="6dp"
             android:paddingBottom="1dp"
             android:textColor="#2C2420"
-            android:textSize="10sp"
+            android:textSize="9.5sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <!-- Botón chiquito "Enviar una" abajo a la derecha (abre el lienzo directo!) -->
+        <TextView
+            android:id="@+id/widget_btn_send_note"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="5dp"
+            android:background="@drawable/garabu_widget_streak_active_bg"
+            android:paddingStart="7dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="7dp"
+            android:paddingBottom="2dp"
+            android:text="Enviar una"
+            android:textColor="#5C4033"
+            android:textSize="9.5sp"
             android:textStyle="bold"
             android:visibility="gone" />
     </FrameLayout>
 
     <!-- Franja inferior ultraminimalista: mini barritas del Garabu + racha discreta -->
     <LinearLayout
+        android:id="@+id/widget_stats_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="5dp"

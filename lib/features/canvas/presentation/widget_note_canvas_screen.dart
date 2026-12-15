@@ -117,21 +117,27 @@ class _WidgetNoteCanvasScreenState
             paperColor: _paperColor.toARGB32(),
           );
 
-      // Refrescar inmediatamente el widget local de Android
-      if (widget.pet != null) {
+      // Si está en solitario actualiza de inmediato su widget local; en pareja el receptor la recibe en el suyo
+      if (widget.pet != null && widget.couple.isSoloMode) {
+        final now = DateTime.now();
         final updatedCouple = widget.couple.copyWith(
           widgetNote: {
-            'imageDataUrl': dataUrl,
-            'caption': caption,
-            'paperColor': _paperColor.toARGB32(),
-            'senderId': senderId,
-            'senderName': senderName,
-            'updatedAt': DateTime.now().toIso8601String(),
+            'for_$senderId': {
+              'imageDataUrl': dataUrl,
+              'caption': caption,
+              'paperColor': _paperColor.toARGB32(),
+              'senderId': senderId,
+              'senderName': senderName,
+              'receiverId': senderId,
+              'updatedAt': now.toIso8601String(),
+              'expiresAt': now.add(const Duration(hours: 24)).toIso8601String(),
+            },
           },
         );
         await HomeWidgetService.syncPetWidget(
           pet: widget.pet!,
           couple: updatedCouple,
+          currentUserId: senderId,
           force: true,
         );
       }
@@ -143,8 +149,8 @@ class _WidgetNoteCanvasScreenState
         SnackBar(
           content: Text(
             widget.couple.isSoloMode
-                ? s.tr('¡Notita guardada en tu widget!', 'Note saved to your widget!')
-                : s.tr('¡Notita enviada al widget de ambos!', 'Note sent to both widgets!'),
+                ? s.tr('¡Notita guardada en tu widget por 24h!', 'Note saved to your widget for 24h!')
+                : s.tr('¡Notita enviada al widget de tu pareja (24h)!', 'Note sent to your partner\'s widget (24h)!'),
           ),
           backgroundColor: GarabuTheme.primaryBrown,
         ),

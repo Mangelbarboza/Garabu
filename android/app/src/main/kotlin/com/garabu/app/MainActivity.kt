@@ -3,6 +3,7 @@ package com.garabu.app
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -23,11 +24,29 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     private val widgetChannel = "com.garabu.app/widget"
     private val tiltChannel = "com.garabu.app/tilt"
+    private var widgetMethodChannel: MethodChannel? = null
+    private var pendingWidgetAction: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         applyImmersiveFullscreen()
+        captureWidgetAction(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureWidgetAction(intent)
+    }
+
+    private fun captureWidgetAction(intent: Intent?) {
+        val action = intent?.getStringExtra("garabu_widget_action")
+        if (!action.isNullOrBlank()) {
+            pendingWidgetAction = action
+            intent.removeExtra("garabu_widget_action")
+            widgetMethodChannel?.invokeMethod("onWidgetAction", action)
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -96,9 +115,16 @@ class MainActivity : FlutterActivity() {
                     sensorManager = null
                 }
             })
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, widgetChannel)
-            .setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, widgetChannel)
+        widgetMethodChannel = channel
+        channel.setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "consumePendingWidgetAction" -> {
+                        val action = pendingWidgetAction
+                        pendingWidgetAction = null
+                        result.success(action)
+                    }
+
                     "updateWidget" -> {
                         try {
                             val prefs = getSharedPreferences(
@@ -121,6 +147,8 @@ class MainActivity : FlutterActivity() {
                             (call.argument<Boolean>("isSleeping"))?.let { editor.putBoolean("is_sleeping", it) }
                             (call.argument<String>("noteAuthor"))?.let { editor.putString("note_author", it) }
                             (call.argument<String>("noteCaption"))?.let { editor.putString("note_caption", it) }
+                            val expiresAtMs = (call.argument<Number>("noteExpiresAtMs"))?.toLong() ?: 0L
+                            editor.putLong("note_expires_at_ms", expiresAtMs)
 
                             val imageBytes = call.argument<ByteArray>("imageBytes")
                             if (imageBytes != null && imageBytes.isNotEmpty()) {

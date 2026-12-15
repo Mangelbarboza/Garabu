@@ -49,7 +49,6 @@ class HillBiomeSpec {
 }
 
 const List<HillBiomeSpec> kHillBiomes = [
-  // 0: 0m - Pradera Verde
   HillBiomeSpec(
     index: 0,
     nameEs: 'Pradera',
@@ -63,7 +62,6 @@ const List<HillBiomeSpec> kHillBiomes = [
     surface: Color(0xFF66BB6A),
     accent: Color(0xFFFFD54F),
   ),
-  // 1: 1000m - Desierto Dorado
   HillBiomeSpec(
     index: 1,
     nameEs: 'Desierto',
@@ -77,7 +75,6 @@ const List<HillBiomeSpec> kHillBiomes = [
     surface: Color(0xFFE6B85C),
     accent: Color(0xFF4CAF50),
   ),
-  // 2: 2000m - Ciudad al Atardecer
   HillBiomeSpec(
     index: 2,
     nameEs: 'Ciudad',
@@ -92,7 +89,6 @@ const List<HillBiomeSpec> kHillBiomes = [
     accent: Color(0xFFFFE082),
     isRoad: true,
   ),
-  // 3: 3000m - Bosque Otoñal
   HillBiomeSpec(
     index: 3,
     nameEs: 'Otoño',
@@ -106,7 +102,6 @@ const List<HillBiomeSpec> kHillBiomes = [
     surface: Color(0xFFD86C2F),
     accent: Color(0xFFE53935),
   ),
-  // 4: 4000m - Montaña Nevada
   HillBiomeSpec(
     index: 4,
     nameEs: 'Nieve',
@@ -120,7 +115,6 @@ const List<HillBiomeSpec> kHillBiomes = [
     surface: Color(0xFFF5FAFF),
     accent: Color(0xFF2E7D32),
   ),
-  // 5: 5000m - Costa Tropical
   HillBiomeSpec(
     index: 5,
     nameEs: 'Playa',
@@ -134,7 +128,6 @@ const List<HillBiomeSpec> kHillBiomes = [
     surface: Color(0xFFF5DEB3),
     accent: Color(0xFF2E7D32),
   ),
-  // 6: 6000m - Noche Estrellada
   HillBiomeSpec(
     index: 6,
     nameEs: 'Noche',
@@ -149,7 +142,6 @@ const List<HillBiomeSpec> kHillBiomes = [
     accent: Color(0xFFFFF59D),
     isNight: true,
   ),
-  // 7: 7000m - Cañón Volcánico
   HillBiomeSpec(
     index: 7,
     nameEs: 'Volcán',
@@ -164,7 +156,6 @@ const List<HillBiomeSpec> kHillBiomes = [
     accent: Color(0xFFFFAB00),
     isNight: true,
   ),
-  // 8: 8000m - Reino de Nubes
   HillBiomeSpec(
     index: 8,
     nameEs: 'Nubes',
@@ -179,7 +170,6 @@ const List<HillBiomeSpec> kHillBiomes = [
     accent: Color(0xFFFF80AB),
     gravityScale: 0.85,
   ),
-  // 9: 9000m+ - Espacio Lunar
   HillBiomeSpec(
     index: 9,
     nameEs: 'Espacio',
@@ -201,7 +191,7 @@ const List<HillBiomeSpec> kHillBiomes = [
 class HillBiomeBlend {
   final HillBiomeSpec current;
   final HillBiomeSpec next;
-  final double t; // 0.0 = 100% current, 0..1 = transición suave en los últimos 180m antes del cambio
+  final double t;
   final Color skyTop;
   final Color skyBottom;
   final Color farHill;
@@ -231,7 +221,6 @@ class HillBiomeBlend {
     required this.gravityScale,
   });
 
-  /// Calcula el degradado del bioma cada 1000 metros (con zona difuminada de 180m).
   static HillBiomeBlend forMeters(int meters) {
     const double span = 1000.0;
     const double fadeWindow = 180.0;
@@ -242,7 +231,6 @@ class HillBiomeBlend {
     final rawT = (idx == nextIdx)
         ? 0.0
         : ((within - (span - fadeWindow)) / fadeWindow).clamp(0.0, 1.0);
-    // Curva smoothstep para transición ultra tranquila
     final t = rawT * rawT * (3.0 - 2.0 * rawT);
 
     final a = kHillBiomes[idx];
@@ -264,6 +252,31 @@ class HillBiomeBlend {
       gravityScale: a.gravityScale * (1.0 - t) + b.gravityScale * t,
     );
   }
+}
+
+/// Obstáculos y peligros únicos según el escenario.
+enum HillHazardType {
+  rock,      // Pradera: roca que levanta la nariz del carro si vas muy rápido
+  quicksand, // Desierto / Playa: arenas movedizas que frenan y hunden
+  pothole,   // Ciudad / Noche: bache profundo que sacude y voltea si no frenas
+  log,       // Otoño / Noche: tronco caído que exige salto o equilibrio
+  ice,       // Nieve: placa de hielo resbalosa (pierdes tracción)
+  lava,      // Volcán: grieta de lava que lanza hacia arriba y quema gasolina
+  updraft,   // Reino de Nubes: ráfaga ascendente que te eleva (cuidado al caer!)
+  crater,    // Espacio: cráter lunar profundo con baja gravedad
+}
+
+class _HillHazard {
+  final double worldX;
+  final double width;
+  final HillHazardType type;
+  int lastHitFrame = -999;
+
+  _HillHazard({
+    required this.worldX,
+    required this.width,
+    required this.type,
+  });
 }
 
 class _HillPickup {
@@ -315,11 +328,11 @@ class _FloatingText {
   });
 }
 
-/// Minijuego pulido inspirado en Hill Drive de Pou:
-/// - Llantas pegadas exactamente a la superficie (cero clipping con el pasto)
-/// - Suspensión elástica de 2 ruedas + cámara con anticipación de velocidad
-/// - 10 escenarios dibujados que cambian con degradado suave cada 1,000m
-/// - Acrobacias en el aire, bidones de gasolina y frutas dibujadas por ti
+/// Minijuego pulido y fluido a 60 FPS inspirado en Hill Drive de Pou:
+/// - Aislamiento de repintado (`ValueNotifier` + `RepaintBoundary`) -> 60 FPS constantes en Ciudad y todos los biomas
+/// - Nubes en espacio de mundo (jamás se reinician ni parpadean)
+/// - Pedales multitáctiles sin vibración molesta con cambio claro de tono al presionar
+/// - 10 escenarios con degradado cada 1,000m + obstáculos únicos por bioma (arenas movedizas, baches, troncos, hielo, lava, ráfagas, cráteres)
 class GarabuColinasScreen extends ConsumerStatefulWidget {
   final PetModel pet;
   final CoupleModel? couple;
@@ -346,26 +359,33 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
     'agua',
   ];
 
-  // Geometría exacta 1:1 (px mundo == px pantalla) para que las llantas nunca traspasen el pasto
   static const double _wheelRadius = 15.5;
   static const double _wheelHalfSpan = 31.0;
-  static const double _chassisRestHeight = 20.0; // altura del chasis sobre el eje de las ruedas
+  static const double _chassisRestHeight = 20.0;
   static const double _pxPerMeter = 14.0;
 
   final Random _rng = Random();
   late Map<String, Uint8List> _decodedFruits;
   Timer? _loop;
 
+  // Notificadores ligeros para no reconstruir el Scaffold/Avatar 60 veces por segundo
+  final ValueNotifier<int> _frameTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> _hudTick = ValueNotifier<int>(0);
+
+  // Control multitáctil exacto por pointer ID (cero fallos y cero vibración molesta)
+  final Set<int> _gasPointers = {};
+  final Set<int> _brakePointers = {};
+  bool get _gasDown => _gasPointers.isNotEmpty;
+  bool get _brakeDown => _brakePointers.isNotEmpty;
+
   bool _gameOver = false;
-  bool _gasDown = false;
-  bool _brakeDown = false;
 
   // Estado físico del carrito
   double _carX = 120.0;
-  double _carY = 40.0; // centro del chasis (+Y hacia arriba)
+  double _carY = 40.0;
   double _vx = 0.0;
   double _vy = 0.0;
-  double _angle = 0.0; // radianes (+ = nariz arriba)
+  double _angle = 0.0;
   double _angVel = 0.0;
   double _wheelSpin = 0.0;
   double _rearWheelWorldY = 15.5;
@@ -376,7 +396,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
   double _cameraLookAhead = 0.0;
   double _smoothedCamY = 0.0;
 
-  // Combustible, puntaje y biomas
+  // Combustible, puntaje, peligros y biomas
   double _fuel = 1.0;
   double _emptyFuelStallSec = 0.0;
   int _maxMeters = 0;
@@ -385,10 +405,15 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
   String? _biomeBannerText;
   double _biomeBannerAlpha = 0.0;
   double _nextSpawnX = 340.0;
-  double _nextFuelX = 680.0;
+  double _nextFuelX = 690.0;
+  double _nextHazardX = 3900.0; // arranca cerca de ~270m
   int _frame = 0;
 
+  // Avatar cacheado en RepaintBoundary para máximo rendimiento
+  late Widget _cachedPetDriver;
+
   final List<_HillPickup> _pickups = [];
+  final List<_HillHazard> _hazards = [];
   final List<_ParticlePuff> _puffs = [];
   final List<_FloatingText> _popups = [];
 
@@ -398,29 +423,64 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
   void initState() {
     super.initState();
     _decodedFruits = decodePetFruits(widget.pet);
+    _cachedPetDriver = RepaintBoundary(
+      child: GarabuPetAvatar(
+        pet: widget.pet,
+        size: 52,
+        emotion: PetEmotion.happy,
+        eyesOpen: true,
+      ),
+    );
     _reset(notify: false);
   }
 
-  /// Altura del terreno (+Y hacia arriba): colinas orgánicas que suben en reto
-  /// sin paredes imposibles, manteniendo una conducción divertida y fluida.
+  /// Altura del terreno (+Y hacia arriba): empieza amigable (0-250m) y gana colinas
+  /// cada vez más retadoras con crestas pronunciadas y saltos reales.
   double _terrainY(double wx) {
     if (wx <= 180.0) return 0.0;
-    final blend = ((wx - 180.0) / 360.0).clamp(0.0, 1.0);
+    final blend = ((wx - 180.0) / 340.0).clamp(0.0, 1.0);
     final smoothBlend = blend * blend * (3.0 - 2.0 * blend);
     final meters = max(0.0, (wx - 120.0) / _pxPerMeter);
-    final difficulty = (1.0 + (meters / 1800.0)).clamp(1.0, 2.35);
-    final amp = 32.0 * difficulty;
-    final h = sin(wx * 0.0044) * amp +
-        sin(wx * 0.0089 + 1.1) * (amp * 0.36) +
-        cos(wx * 0.0021 - 0.5) * (amp * 0.45);
+    // Dificultad progresiva real: al principio suave, luego subidas/bajadas exigentes
+    final difficulty = (1.0 + (meters / 1150.0)).clamp(1.0, 2.85);
+    final amp = 34.0 * difficulty;
+    final h = sin(wx * 0.0046) * amp +
+        sin(wx * 0.0096 + 1.1) * (amp * 0.42) +
+        cos(wx * 0.0023 - 0.5) * (amp * 0.46) +
+        sin(wx * 0.0155 + 0.4) * (amp * 0.14 * ((meters - 300) / 600).clamp(0.0, 1.0));
     return h * smoothBlend;
+  }
+
+  HillHazardType _hazardTypeForBiome(int biomeIdx) {
+    switch (biomeIdx) {
+      case 0:
+        return HillHazardType.rock;
+      case 1:
+        return HillHazardType.quicksand;
+      case 2:
+        return HillHazardType.pothole;
+      case 3:
+        return HillHazardType.log;
+      case 4:
+        return HillHazardType.ice;
+      case 5:
+        return HillHazardType.quicksand;
+      case 6:
+        return _rng.nextBool() ? HillHazardType.pothole : HillHazardType.log;
+      case 7:
+        return HillHazardType.lava;
+      case 8:
+        return HillHazardType.updraft;
+      default:
+        return HillHazardType.crater;
+    }
   }
 
   void _reset({bool notify = true}) {
     _loop?.cancel();
     _gameOver = false;
-    _gasDown = false;
-    _brakeDown = false;
+    _gasPointers.clear();
+    _brakePointers.clear();
     _carX = 120.0;
     final startGround = _terrainY(_carX);
     _rearWheelWorldY = startGround + _wheelRadius;
@@ -444,13 +504,17 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
     _biomeBannerText = null;
     _biomeBannerAlpha = 0.0;
     _nextSpawnX = 340.0;
-    _nextFuelX = 680.0;
+    _nextFuelX = 690.0;
+    _nextHazardX = 120.0 + 250.0 * _pxPerMeter; // primer obstáculo a los ~250m
     _frame = 0;
     _pickups.clear();
+    _hazards.clear();
     _puffs.clear();
     _popups.clear();
     _ensureWorldSpawned();
     if (notify && mounted) {
+      _hudTick.value++;
+      _frameTick.value++;
       setState(() {});
     }
     _loop = Timer.periodic(const Duration(milliseconds: 16), (_) => _step(0.016));
@@ -458,6 +522,8 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
 
   void _ensureWorldSpawned() {
     final targetX = _carX + 1650.0;
+
+    // 1. Frutas y bidones de gasolina
     while (_nextSpawnX < targetX) {
       if (_nextSpawnX >= _nextFuelX) {
         _pickups.add(_HillPickup(
@@ -465,10 +531,11 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
           yOffset: 28.0,
           isFuel: true,
         ));
-        // Bidón con buen margen para no quedar sin gasolina si manejas bien
-        _nextFuelX = _nextSpawnX + 580.0 + _rng.nextDouble() * 160.0;
-        // Separación clara entre bidón y frutas para que no se solapen ni sus sonidos
-        _nextSpawnX += 155.0;
+        // Bidones ligeramente más espaciados conforme avanzas para exigir buena conducción
+        final meters = max(0.0, (_nextSpawnX - 120.0) / _pxPerMeter);
+        final extraGap = (meters * 0.045).clamp(0.0, 170.0);
+        _nextFuelX = _nextSpawnX + 610.0 + extraGap + _rng.nextDouble() * 140.0;
+        _nextSpawnX += 160.0;
       } else {
         final fruitKey = _fruitKeys[_rng.nextInt(_fruitKeys.length)];
         final count = 3 + _rng.nextInt(2);
@@ -480,10 +547,30 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
             fruitKey: fruitKey,
           ));
         }
-        _nextSpawnX += count * 56.0 + 145.0 + _rng.nextDouble() * 95.0;
+        _nextSpawnX += count * 56.0 + 150.0 + _rng.nextDouble() * 95.0;
       }
     }
     _pickups.removeWhere((p) => p.collected || p.worldX < _carX - 520.0);
+
+    // 2. Obstáculos creativos únicos por bioma (cada vez más frecuentes conforme suben los metros)
+    while (_nextHazardX < targetX) {
+      final meters = max(0, ((_nextHazardX - 120.0) / _pxPerMeter).floor());
+      final biomeIdx = (meters ~/ 1000).clamp(0, kHillBiomes.length - 1);
+      final hType = _hazardTypeForBiome(biomeIdx);
+      final hWidth = (hType == HillHazardType.quicksand ||
+              hType == HillHazardType.ice ||
+              hType == HillHazardType.updraft)
+          ? 125.0
+          : (hType == HillHazardType.pothole ||
+                  hType == HillHazardType.crater ||
+                  hType == HillHazardType.lava)
+              ? 64.0
+              : 34.0;
+      _hazards.add(_HillHazard(worldX: _nextHazardX, width: hWidth, type: hType));
+      final spacing = (540.0 - (meters * 0.045)).clamp(290.0, 540.0);
+      _nextHazardX += spacing + _rng.nextDouble() * 190.0;
+    }
+    _hazards.removeWhere((hz) => hz.worldX < _carX - 560.0);
   }
 
   void _step(double dt) {
@@ -492,12 +579,113 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
 
     final biomeBlend = HillBiomeBlend.forMeters(_maxMeters);
 
-    // 1. Consumo de combustible balanceado
-    final drainRate = (_gasDown || _brakeDown) ? 0.048 : 0.018;
+    // 1. Consumo de combustible exigente (acelerar a fondo todo el rato gasta más rápido)
+    final drainRate = _gasDown
+        ? 0.062
+        : (_brakeDown ? 0.045 : 0.020);
     _fuel = (_fuel - drainRate * dt).clamp(0.0, 1.0);
     final hasFuel = _fuel > 0.0;
 
-    // 2. Posición exacta de las 2 ruedas respecto al chasis (1:1 con el terreno)
+    // 2. Verificar si estamos sobre algún obstáculo del bioma actual
+    bool onQuicksand = false;
+    bool onIce = false;
+    for (final hz in _hazards) {
+      final dx = (_carX - hz.worldX).abs();
+      if (dx > hz.width * 0.56) continue;
+      final groundAtHz = _terrainY(hz.worldX);
+      final nearGround = (_carY - _chassisRestHeight - _wheelRadius) <= groundAtHz + 24.0;
+
+      switch (hz.type) {
+        case HillHazardType.quicksand:
+          if (nearGround) {
+            onQuicksand = true;
+            _vx *= 0.935;
+            if (_frame % 7 == 0) {
+              _puffs.add(_ParticlePuff(
+                worldX: _carX + (_rng.nextDouble() - 0.5) * 32,
+                worldY: groundAtHz + 4,
+                vx: -_vx * 0.15,
+                vy: 28,
+                radius: 4.5,
+                color: const Color(0xFFD99B4E),
+              ));
+            }
+          }
+          break;
+        case HillHazardType.ice:
+          if (nearGround) {
+            onIce = true;
+          }
+          break;
+        case HillHazardType.rock:
+        case HillHazardType.log:
+          if (nearGround && _frame - hz.lastHitFrame > 26 && _vx.abs() > 85) {
+            hz.lastHitFrame = _frame;
+            // Golpear piedra/tronco muy rápido levanta fuerte la nariz -> obliga a controlar el ángulo!
+            final kick = (_vx.abs() / 360.0).clamp(0.4, 1.45);
+            _vy = max(_vy, 145.0 * kick);
+            _angVel += (hz.type == HillHazardType.log ? 2.6 : 2.0) * kick;
+            _vx *= 0.80;
+            ref.read(audioServiceProvider).playTap();
+          }
+          break;
+        case HillHazardType.pothole:
+        case HillHazardType.crater:
+          if (nearGround && _frame - hz.lastHitFrame > 28 && _vx.abs() > 110) {
+            hz.lastHitFrame = _frame;
+            // Bache/cráter hunde la trompa hacia adelante si entras sin frenar
+            final jolt = (_vx.abs() / 340.0).clamp(0.45, 1.5);
+            _vx *= 0.72;
+            _vy = max(_vy, 110.0 * jolt);
+            _angVel -= 2.5 * jolt;
+            ref.read(audioServiceProvider).playTap();
+            final s = ref.read(appStringsProvider);
+            _popups.add(_FloatingText(
+              screenX: 0.42,
+              screenY: 0.44,
+              text: hz.type == HillHazardType.pothole
+                  ? s.tr('¡Bache!', 'Pothole!')
+                  : s.tr('¡Cráter!', 'Crater!'),
+              color: const Color(0xFFD84315),
+            ));
+          }
+          break;
+        case HillHazardType.lava:
+          if (nearGround && _frame - hz.lastHitFrame > 32) {
+            hz.lastHitFrame = _frame;
+            _vy = max(_vy, 210.0);
+            _angVel += 2.2;
+            _fuel = (_fuel - 0.11).clamp(0.0, 1.0);
+            ref.read(audioServiceProvider).playBomb();
+            final s = ref.read(appStringsProvider);
+            _popups.add(_FloatingText(
+              screenX: 0.40,
+              screenY: 0.40,
+              text: s.tr('¡Lava -Fuel!', 'Lava -Fuel!'),
+              color: const Color(0xFFE53935),
+            ));
+          }
+          break;
+        case HillHazardType.updraft:
+          // Ráfaga ascendente en Reino de Nubes: eleva el carro con viento!
+          if ((_carY - groundAtHz) < 210.0) {
+            _vy += 980.0 * dt;
+            if (_frame % 5 == 0) {
+              _puffs.add(_ParticlePuff(
+                worldX: hz.worldX + (_rng.nextDouble() - 0.5) * hz.width * 0.7,
+                worldY: groundAtHz + 10,
+                vx: 0,
+                vy: 150,
+                radius: 5.5,
+                color: Colors.white.withValues(alpha: 0.75),
+              ));
+            }
+          }
+          break;
+      }
+    }
+
+    // 3. Posición exacta de las 2 ruedas respecto al chasis
     final cosA = cos(_angle);
     final sinA = sin(_angle);
     final rearX = _carX - cosA * _wheelHalfSpan;
@@ -515,27 +703,25 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
     final frontTouch = frontPen >= -2.5;
     final anyGround = rearTouch || frontTouch;
 
-    // 3. Gravedad adaptada al bioma (más ligera en Nubes y Espacio Lunar!)
-    final gravity = 690.0 * biomeBlend.gravityScale;
+    // 4. Gravedad adaptada al bioma
+    final gravity = 710.0 * biomeBlend.gravityScale;
     _vy -= gravity * dt;
 
     if (anyGround) {
-      // Polvito al aterrizar fuerte
-      if (_wasAirborne && _vy < -160) {
+      if (_wasAirborne && _vy < -175) {
         final dustCol = Color.lerp(biomeBlend.surface, Colors.white, 0.35)!;
         for (int i = 0; i < 4; i++) {
           _puffs.add(_ParticlePuff(
-            worldX: _carX + (_rng.nextDouble() - 0.5) * 56,
+            worldX: _carX + (_rng.nextDouble() - 0.5) * 52,
             worldY: _terrainY(_carX) + 4,
-            vx: (_rng.nextDouble() - 0.5) * 90,
-            vy: 25 + _rng.nextDouble() * 45,
-            radius: 4.5 + _rng.nextDouble() * 3.5,
+            vx: (_rng.nextDouble() - 0.5) * 85,
+            vy: 24 + _rng.nextDouble() * 42,
+            radius: 4.5 + _rng.nextDouble() * 3.0,
             color: dustCol,
           ));
         }
       }
 
-      // Bonus por vuelta completa (flip) en el aire
       if (_isAirborne && _airFlipAccum.abs() >= pi * 1.65) {
         final flips = (_airFlipAccum.abs() / (pi * 1.75)).floor().clamp(1, 3);
         final bonus = flips * 100;
@@ -555,28 +741,19 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
 
       final slopeAngle = atan2(groundFrontCenter - groundRearCenter, frontX - rearX);
 
-      // Suspensión resorte-amortiguador suave (nunca deja caer el chasis bajo la superficie)
-      final minChassisY =
-          max(groundRearCenter, groundFrontCenter) * 0.35 +
-          ((groundRearCenter + groundFrontCenter) * 0.5) * 0.65 +
-          _chassisRestHeight * max(0.3, cosA.abs());
+      final sinkOffset = onQuicksand ? 5.5 : 0.0;
       final targetChassisY = ((groundRearCenter + groundFrontCenter) * 0.5) +
-          _chassisRestHeight * max(0.35, cosA.abs());
+          _chassisRestHeight * max(0.35, cosA.abs()) -
+          sinkOffset;
 
       if (_carY < targetChassisY) {
         final depth = targetChassisY - _carY;
         _vy += depth * 22.0 * dt;
         _carY += depth * 0.58;
-        if (_vy < 0) {
-          _vy *= 0.22;
-        }
-      }
-      if (_carY < minChassisY - 6.0) {
-        _carY = minChassisY - 6.0;
-        if (_vy < 0) _vy = 0;
+        if (_vy < 0) _vy *= 0.22;
       }
 
-      // Alinear inclinación a la pendiente con amortiguación realista
+      // Alinear chasis a la pendiente (en hielo gira más suelto y cuesta mantener control)
       double angleDiff = slopeAngle - _angle;
       while (angleDiff > pi) {
         angleDiff -= 2 * pi;
@@ -584,62 +761,62 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
       while (angleDiff < -pi) {
         angleDiff += 2 * pi;
       }
-      _angVel += angleDiff * 26.0 * dt;
-      _angVel *= 0.78;
+      _angVel += angleDiff * (onIce ? 18.0 : 25.0) * dt;
+      _angVel *= onIce ? 0.88 : 0.78;
 
-      // Gravedad a lo largo de la cuesta
-      _vx -= sin(slopeAngle) * 355.0 * biomeBlend.gravityScale * dt;
+      _vx -= sin(slopeAngle) * 370.0 * biomeBlend.gravityScale * dt;
 
-      // Acelerador y freno con tracción y sensación de torque real
+      final grip = onIce ? 0.42 : (onQuicksand ? 0.52 : 1.0);
       if (_gasDown && hasFuel) {
-        final accel = rearTouch ? 560.0 : 280.0;
+        final accel = (rearTouch ? 570.0 : 270.0) * grip;
         _vx += cos(slopeAngle) * accel * dt;
-        // Torque suave (hace caballito ligero en subidas empinadas)
-        _angVel += 0.95 * dt;
-        if (_frame % 4 == 0) {
+        // Torque más marcado en subidas: acelerar a lo loco en una cuesta empinada puede hacer caballito y voltearte!
+        final wheelieTorque = 1.45 + max(0.0, sin(slopeAngle)) * 2.2;
+        _angVel += wheelieTorque * dt;
+        if (_frame % 5 == 0) {
           _puffs.add(_ParticlePuff(
             worldX: rearX - cosA * 18,
             worldY: _carY - sinA * 10 - 2,
-            vx: -48 - _rng.nextDouble() * 32,
-            vy: 16 + _rng.nextDouble() * 22,
-            radius: 4.5 + _rng.nextDouble() * 3.5,
-            color: Colors.white.withValues(alpha: 0.78),
+            vx: -46 - _rng.nextDouble() * 28,
+            vy: 16 + _rng.nextDouble() * 20,
+            radius: 4.5 + _rng.nextDouble() * 3.0,
+            color: Colors.white.withValues(alpha: 0.75),
           ));
         }
       } else if (_brakeDown && hasFuel) {
         if (_vx > 20) {
-          _vx -= 690.0 * dt;
+          _vx -= 690.0 * grip * dt;
         } else {
-          _vx -= cos(slopeAngle) * 370.0 * dt;
+          _vx -= cos(slopeAngle) * 370.0 * grip * dt;
         }
-        _angVel -= 0.85 * dt;
+        _angVel -= 1.25 * dt;
       } else {
-        _vx *= 0.991;
+        _vx *= onIce ? 0.998 : 0.990;
       }
 
-      // Despegue natural al coronar una cresta rápido
-      if (_vx > 135 && sin(slopeAngle) > 0.14 && rearTouch && frontTouch) {
-        final launchVy = _vx * sin(slopeAngle) * 0.80;
+      // Despegue real al coronar crestas con velocidad
+      if (_vx > 140 && sin(slopeAngle) > 0.14 && rearTouch && frontTouch) {
+        final launchVy = _vx * sin(slopeAngle) * 0.88;
         if (launchVy > _vy) {
           _vy = launchVy;
         }
       }
     } else {
-      // En el aire: control fino del cabeceo para aterrizar nivelado o hacer flips
+      // En el aire: el torque de GAS/FRENO rota con fuerza (fácil voltearse si no sueltas GAS en saltos!)
       _wasAirborne = true;
       _isAirborne = true;
       if (_gasDown) {
-        _angVel += 4.6 * dt;
+        _angVel += 5.4 * dt;
       }
       if (_brakeDown) {
-        _angVel -= 4.6 * dt;
+        _angVel -= 5.4 * dt;
       }
-      _angVel *= 0.968;
+      _angVel *= 0.974;
       _airFlipAccum += _angVel * dt;
     }
 
-    _vx = _vx.clamp(-240.0, 560.0);
-    _angVel = _angVel.clamp(-6.8, 6.8);
+    _vx = _vx.clamp(-240.0, 580.0);
+    _angVel = _angVel.clamp(-7.4, 7.4);
 
     _carX += _vx * dt;
     _carY += _vy * dt;
@@ -651,37 +828,35 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
       if (_vx < 0) _vx = 0;
     }
 
-    // Recalcular altura exacta de cada llanta: NUNCA penetra por debajo de terrainY + wheelRadius!
+    // Altura exacta de las llantas (nunca traspasan el pasto, salvo hundirse ligeramente en arenas movedizas)
     final nCosA = cos(_angle);
     final nSinA = sin(_angle);
     final nextRearX = _carX - nCosA * _wheelHalfSpan;
     final nextFrontX = _carX + nCosA * _wheelHalfSpan;
     final nomRearY = _carY - nSinA * _wheelHalfSpan - nCosA * _chassisRestHeight;
     final nomFrontY = _carY + nSinA * _wheelHalfSpan - nCosA * _chassisRestHeight;
-    final minRearY = _terrainY(nextRearX) + _wheelRadius;
-    final minFrontY = _terrainY(nextFrontX) + _wheelRadius;
-    _rearWheelWorldY = max(nomRearY, minRearY);
-    _frontWheelWorldY = max(nomFrontY, minFrontY);
+    final sinkPx = onQuicksand ? 5.0 : 0.0;
+    _rearWheelWorldY = max(nomRearY, _terrainY(nextRearX) + _wheelRadius - sinkPx);
+    _frontWheelWorldY = max(nomFrontY, _terrainY(nextFrontX) + _wheelRadius - sinkPx);
 
-    // Suavizado de cámara (look-ahead según velocidad para ver colinas que vienen)
-    final targetLookAhead = (_vx * 0.20).clamp(-20.0, 95.0);
+    final targetLookAhead = (_vx * 0.21).clamp(-18.0, 96.0);
     _cameraLookAhead += (targetLookAhead - _cameraLookAhead) * 0.08;
     _smoothedCamY += ((_carY - 12.0) - _smoothedCamY) * 0.14;
 
-    // 4. Volcarse boca abajo (golpe de cabeza)
+    // 5. Detección de volcadura (golpe de cabeza real — más fiel y exigente!)
     final headX = _carX - sin(_angle) * 38.0;
     final headY = _carY + cos(_angle) * 38.0;
     final headGround = _terrainY(headX);
-    if (cos(_angle) < -0.35 && headY <= headGround + 10.0) {
+    if (cos(_angle) < -0.18 && headY <= headGround + 16.0) {
       _endGame();
       return;
     }
 
-    // 5. Sin gasolina y carro detenido
+    // 6. Sin gasolina y detenido
     if (_fuel <= 0.0) {
-      if (_vx.abs() < 26.0) {
+      if (_vx.abs() < 28.0) {
         _emptyFuelStallSec += dt;
-        if (_emptyFuelStallSec >= 1.1) {
+        if (_emptyFuelStallSec >= 1.0) {
           _endGame();
           return;
         }
@@ -690,10 +865,12 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
       }
     }
 
-    // 6. Distancia en metros y anuncio discreto de nuevo escenario cada 1000m
+    // 7. Metros y transición de bioma cada 1,000m
     final meters = max(0, ((_carX - 120.0) / _pxPerMeter).floor());
+    bool hudDirty = false;
     if (meters > _maxMeters) {
       _maxMeters = meters;
+      hudDirty = true;
       final curBiomeIdx = (_maxMeters ~/ 1000).clamp(0, kHillBiomes.length - 1);
       if (curBiomeIdx > _lastAnnouncedBiome) {
         _lastAnnouncedBiome = curBiomeIdx;
@@ -708,7 +885,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
       if (_biomeBannerAlpha <= 0) _biomeBannerText = null;
     }
 
-    // 7. Recolección de bidones y frutas (con audio que ya no se corta entre sí!)
+    // 8. Recolección de bidones y frutas
     bool pickedFuelThisFrame = false;
     bool pickedFruitThisFrame = false;
     for (final p in _pickups) {
@@ -717,6 +894,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
       final dist = sqrt(pow(p.worldX - _carX, 2) + pow(py - _carY, 2));
       if (dist < 50.0) {
         p.collected = true;
+        hudDirty = true;
         if (p.isFuel) {
           _fuel = 1.0;
           _emptyFuelStallSec = 0.0;
@@ -748,32 +926,42 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
       ref.read(audioServiceProvider).playCoin();
     }
 
-    // 8. Partículas y textos flotantes
+    // 9. Partículas (límite máximo para mantener 60 FPS en móvil)
+    if (_puffs.length > 26) {
+      _puffs.removeRange(0, _puffs.length - 26);
+    }
     for (final pf in _puffs) {
       pf.worldX += pf.vx * dt;
       pf.worldY += pf.vy * dt;
-      pf.radius += 7.5 * dt;
-      pf.life -= 1.85 * dt;
+      pf.radius += 7.0 * dt;
+      pf.life -= 1.95 * dt;
     }
     _puffs.removeWhere((p) => p.life <= 0);
 
     for (final pop in _popups) {
       pop.screenY -= 0.14 * dt;
-      pop.life -= 1.2 * dt;
+      pop.life -= 1.25 * dt;
     }
     _popups.removeWhere((p) => p.life <= 0);
 
     _ensureWorldSpawned();
-    setState(() {});
+
+    // Repintar SOLO el mundo a 60Hz y el HUD a ~10Hz (elimina el lag en Ciudad y móviles!)
+    _frameTick.value++;
+    if (hudDirty || _frame % 6 == 0) {
+      _hudTick.value++;
+    }
   }
 
   void _endGame() {
     if (_gameOver) return;
     _gameOver = true;
     _loop?.cancel();
-    _gasDown = false;
-    _brakeDown = false;
+    _gasPointers.clear();
+    _brakePointers.clear();
     ref.read(audioServiceProvider).playBomb();
+    _hudTick.value++;
+    _frameTick.value++;
     setState(() {});
     finishSoloMinigame(
       context: context,
@@ -791,6 +979,8 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
   @override
   void dispose() {
     _loop?.cancel();
+    _frameTick.dispose();
+    _hudTick.dispose();
     super.dispose();
   }
 
@@ -798,268 +988,300 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
   Widget build(BuildContext context) {
     final s = ref.watch(appStringsProvider);
     final isEn = s.locale.languageCode == 'en';
-    final lowFuel = _fuel < 0.25;
-    final biomeBlend = HillBiomeBlend.forMeters(_maxMeters);
-    final kmh = (_vx.abs() * 0.16).round();
 
     return Scaffold(
-      backgroundColor: biomeBlend.skyTop,
+      backgroundColor: const Color(0xFF90CAF9),
       body: SafeArea(
         child: Column(
           children: [
-            // HUD superior minimalista
-            MinigameHudBar(
-              onClose: () {
-                _loop?.cancel();
-                Navigator.of(context).pop();
-              },
-              score: _score,
-              couple: widget.couple,
-              gameKey: 'garabu_colinas',
-              centerPill: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.94),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: lowFuel ? const Color(0xFFE53935) : GarabuTheme.warmSand,
-                    width: lowFuel ? 1.8 : 1.2,
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.local_gas_station_rounded,
-                      size: 16,
-                      color: lowFuel ? const Color(0xFFE53935) : const Color(0xFFD84315),
-                    ),
-                    const SizedBox(width: 6),
-                    SizedBox(
-                      width: 66,
-                      height: 9,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(5),
-                        child: LinearProgressIndicator(
-                          value: _fuel,
-                          backgroundColor: GarabuTheme.warmSand.withValues(alpha: 0.45),
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            lowFuel
-                                ? const Color(0xFFE53935)
-                                : (_fuel < 0.5
-                                    ? const Color(0xFFFFA000)
-                                    : const Color(0xFF43A047)),
-                          ),
-                        ),
+            // HUD superior actualizado únicamente a ~10Hz / cambios (cero rebuilds innecesarios)
+            ValueListenableBuilder<int>(
+              valueListenable: _hudTick,
+              builder: (_, __, ___) {
+                final lowFuel = _fuel < 0.25;
+                return MinigameHudBar(
+                  onClose: () {
+                    _loop?.cancel();
+                    Navigator.of(context).pop();
+                  },
+                  score: _score,
+                  couple: widget.couple,
+                  gameKey: 'garabu_colinas',
+                  centerPill: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.94),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: lowFuel ? const Color(0xFFE53935) : GarabuTheme.warmSand,
+                        width: lowFuel ? 1.8 : 1.2,
                       ),
                     ),
-                  ],
-                ),
-              ),
-              extraRight: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.92),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: GarabuTheme.warmSand),
-                ),
-                child: Text(
-                  '${_maxMeters}m',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w900,
-                    color: GarabuTheme.deepEspresso,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.local_gas_station_rounded,
+                          size: 16,
+                          color: lowFuel ? const Color(0xFFE53935) : const Color(0xFFD84315),
+                        ),
+                        const SizedBox(width: 6),
+                        SizedBox(
+                          width: 66,
+                          height: 9,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(5),
+                            child: LinearProgressIndicator(
+                              value: _fuel,
+                              backgroundColor: GarabuTheme.warmSand.withValues(alpha: 0.45),
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                lowFuel
+                                    ? const Color(0xFFE53935)
+                                    : (_fuel < 0.5
+                                        ? const Color(0xFFFFA000)
+                                        : const Color(0xFF43A047)),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ),
+                  extraRight: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: GarabuTheme.warmSand),
+                    ),
+                    child: Text(
+                      '${_maxMeters}m',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w900,
+                        color: GarabuTheme.deepEspresso,
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
 
-            // Escena de las colinas + 10 biomas + carrito + pedales
+            // Escena del juego aislada en su propio ValueListenableBuilder + pedales independientes
             Expanded(
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final w = constraints.maxWidth;
                   final h = constraints.maxHeight;
-                  final cameraX = _carX - w * 0.28 + _cameraLookAhead;
-                  final baseGroundScreenY = h * 0.65;
-                  final cameraY = _smoothedCamY;
-
-                  // Escala exacta 1:1 mundo <-> pantalla (llantas nunca se hunden en el pasto)
-                  double worldToScreenX(double wx) => wx - cameraX;
-                  double worldToScreenY(double wy) => baseGroundScreenY - (wy - cameraY);
-
-                  final carScreenX = worldToScreenX(_carX);
-                  final carScreenY = worldToScreenY(_carY);
 
                   return Stack(
                     clipBehavior: Clip.hardEdge,
                     children: [
-                      // Mundo + 10 escenarios con degradado suave + terreno + bidones + carrito
+                      // Capa de juego a 60 FPS sin tocar los pedales ni el HUD
                       Positioned.fill(
-                        child: CustomPaint(
-                          painter: _HillDriveWorldPainter(
-                            cameraX: cameraX,
-                            cameraY: cameraY,
-                            baseGroundScreenY: baseGroundScreenY,
-                            terrainY: _terrainY,
-                            biome: biomeBlend,
-                            carX: _carX,
-                            carY: _carY,
-                            carAngle: _angle,
-                            wheelSpin: _wheelSpin,
-                            wheelRadius: _wheelRadius,
-                            wheelHalfSpan: _wheelHalfSpan,
-                            rearWheelWorldY: _rearWheelWorldY,
-                            frontWheelWorldY: _frontWheelWorldY,
-                            puffs: _puffs,
-                            pickups: _pickups,
-                            clockFrame: _frame,
-                          ),
-                        ),
-                      ),
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: _frameTick,
+                          builder: (_, __, ___) {
+                            final biomeBlend = HillBiomeBlend.forMeters(_maxMeters);
+                            final cameraX = _carX - w * 0.28 + _cameraLookAhead;
+                            final baseGroundScreenY = h * 0.65;
+                            final cameraY = _smoothedCamY;
 
-                      // Frutas dibujadas por el usuario (Positioned directo dentro del Stack)
-                      for (final p in _pickups)
-                        if (!p.collected &&
-                            !p.isFuel &&
-                            worldToScreenX(p.worldX) >= -40 &&
-                            worldToScreenX(p.worldX) <= w + 40)
-                          Positioned(
-                            left: worldToScreenX(p.worldX) - 18,
-                            top: worldToScreenY(_terrainY(p.worldX) + p.yOffset) - 18,
-                            child: IgnorePointer(
-                              child: GarabuFruitSprite(
-                                pet: widget.pet,
-                                fruitKey: p.fruitKey ?? 'manzana',
-                                decodedFruits: _decodedFruits,
-                                size: 36,
-                              ),
-                            ),
-                          ),
+                            double worldToScreenX(double wx) => wx - cameraX;
+                            double worldToScreenY(double wy) =>
+                                baseGroundScreenY - (wy - cameraY);
 
-                      // Tu Garabu sentado conduciendo el carrito (rotando exactamente con el chasis)
-                      Positioned(
-                        left: carScreenX - 27,
-                        top: carScreenY - 52,
-                        child: IgnorePointer(
-                          child: Transform(
-                            alignment: const Alignment(0, 1.0),
-                            transform: Matrix4.identity()..rotateZ(-_angle),
-                            child: GarabuPetAvatar(
-                              pet: widget.pet,
-                              size: 52,
-                              emotion: _gameOver ? PetEmotion.sad : PetEmotion.happy,
-                              eyesOpen: !_gameOver,
-                            ),
-                          ),
-                        ),
-                      ),
+                            final carScreenX = worldToScreenX(_carX);
+                            final carScreenY = worldToScreenY(_carY);
+                            final kmh = (_vx.abs() * 0.16).round();
 
-                      // Etiqueta discreta del bioma actual + velocímetro chiquito arriba a la izquierda
-                      Positioned(
-                        left: 12,
-                        top: 8,
-                        child: IgnorePointer(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.82),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: GarabuTheme.warmSand.withValues(alpha: 0.8),
-                              ),
-                            ),
-                            child: Text(
-                              '${biomeBlend.current.name(isEn)} · $kmh km/h',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                color: GarabuTheme.deepEspresso,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-
-                      // Banner suave al entrar a un nuevo escenario cada 1,000m
-                      if (_biomeBannerText != null && _biomeBannerAlpha > 0.02)
-                        Positioned(
-                          top: 46,
-                          left: 0,
-                          right: 0,
-                          child: IgnorePointer(
-                            child: Center(
-                              child: Opacity(
-                                opacity: _biomeBannerAlpha.clamp(0.0, 1.0),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 6,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: GarabuTheme.deepEspresso.withValues(alpha: 0.82),
-                                    borderRadius: BorderRadius.circular(18),
-                                  ),
-                                  child: Text(
-                                    _biomeBannerText!,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w800,
+                            return Stack(
+                              clipBehavior: Clip.hardEdge,
+                              children: [
+                                Positioned.fill(
+                                  child: RepaintBoundary(
+                                    child: CustomPaint(
+                                      painter: _HillDriveWorldPainter(
+                                        cameraX: cameraX,
+                                        cameraY: cameraY,
+                                        baseGroundScreenY: baseGroundScreenY,
+                                        terrainY: _terrainY,
+                                        biome: biomeBlend,
+                                        carX: _carX,
+                                        carY: _carY,
+                                        carAngle: _angle,
+                                        wheelSpin: _wheelSpin,
+                                        wheelRadius: _wheelRadius,
+                                        wheelHalfSpan: _wheelHalfSpan,
+                                        rearWheelWorldY: _rearWheelWorldY,
+                                        frontWheelWorldY: _frontWheelWorldY,
+                                        puffs: _puffs,
+                                        pickups: _pickups,
+                                        hazards: _hazards,
+                                        clockFrame: _frame,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            ),
-                          ),
-                        ),
 
-                      // Textos flotantes (+15, ¡Vuelta +100!, ¡Gasolina!)
-                      for (final pop in _popups)
-                        Positioned(
-                          left: pop.screenX * w - 45,
-                          top: pop.screenY * h,
-                          child: IgnorePointer(
-                            child: Opacity(
-                              opacity: pop.life.clamp(0.0, 1.0),
-                              child: Text(
-                                pop.text,
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w900,
-                                  color: pop.color,
-                                  shadows: const [
-                                    Shadow(color: Colors.white, blurRadius: 5),
-                                  ],
+                                // Frutas dibujadas por el usuario
+                                for (final p in _pickups)
+                                  if (!p.collected &&
+                                      !p.isFuel &&
+                                      worldToScreenX(p.worldX) >= -40 &&
+                                      worldToScreenX(p.worldX) <= w + 40)
+                                    Positioned(
+                                      left: worldToScreenX(p.worldX) - 18,
+                                      top: worldToScreenY(_terrainY(p.worldX) + p.yOffset) - 18,
+                                      child: IgnorePointer(
+                                        child: GarabuFruitSprite(
+                                          pet: widget.pet,
+                                          fruitKey: p.fruitKey ?? 'manzana',
+                                          decodedFruits: _decodedFruits,
+                                          size: 36,
+                                        ),
+                                      ),
+                                    ),
+
+                                // Tu Garabu sentado conduciendo (cacheado en GPU via RepaintBoundary)
+                                Positioned(
+                                  left: carScreenX - 27,
+                                  top: carScreenY - 52,
+                                  child: IgnorePointer(
+                                    child: Transform(
+                                      alignment: const Alignment(0, 1.0),
+                                      transform: Matrix4.identity()..rotateZ(-_angle),
+                                      child: _cachedPetDriver,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
-                          ),
-                        ),
 
-                      // Pedal izquierdo: FRENO / REVERSA
+                                // Bioma actual + velocidad
+                                Positioned(
+                                  left: 12,
+                                  top: 8,
+                                  child: IgnorePointer(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 9,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withValues(alpha: 0.85),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: GarabuTheme.warmSand.withValues(alpha: 0.8),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        '${biomeBlend.current.name(isEn)} · $kmh km/h',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          color: GarabuTheme.deepEspresso,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+
+                                // Banner suave al cambiar de escenario cada 1,000m
+                                if (_biomeBannerText != null && _biomeBannerAlpha > 0.02)
+                                  Positioned(
+                                    top: 46,
+                                    left: 0,
+                                    right: 0,
+                                    child: IgnorePointer(
+                                      child: Center(
+                                        child: Opacity(
+                                          opacity: _biomeBannerAlpha.clamp(0.0, 1.0),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 14,
+                                              vertical: 6,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: GarabuTheme.deepEspresso
+                                                  .withValues(alpha: 0.82),
+                                              borderRadius: BorderRadius.circular(18),
+                                            ),
+                                            child: Text(
+                                              _biomeBannerText!,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+
+                                // Textos flotantes
+                                for (final pop in _popups)
+                                  Positioned(
+                                    left: pop.screenX * w - 45,
+                                    top: pop.screenY * h,
+                                    child: IgnorePointer(
+                                      child: Opacity(
+                                        opacity: pop.life.clamp(0.0, 1.0),
+                                        child: Text(
+                                          pop.text,
+                                          style: TextStyle(
+                                            fontSize: 17,
+                                            fontWeight: FontWeight.w900,
+                                            color: pop.color,
+                                            shadows: const [
+                                              Shadow(color: Colors.white, blurRadius: 5),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+
+                      // Pedal izquierdo: FRENO / REVERSA (sin vibración, multitáctil exacto, tono oscuro al presionar)
                       Positioned(
-                        left: 16,
-                        bottom: 18,
+                        left: 14,
+                        bottom: 16,
                         child: _buildPedalButton(
                           label: s.tr('FRENO', 'BRAKE'),
                           icon: Icons.fast_rewind_rounded,
                           pressed: _brakeDown,
-                          color: const Color(0xFFD32F2F),
-                          onChanged: (down) => setState(() => _brakeDown = down),
+                          idleColor: const Color(0xFFE53935),
+                          pressedColor: const Color(0xFF8E0000),
+                          onPointerAdd: (id) {
+                            setState(() => _brakePointers.add(id));
+                          },
+                          onPointerRemove: (id) {
+                            setState(() => _brakePointers.remove(id));
+                          },
                         ),
                       ),
 
                       // Pedal derecho: ACELERADOR / GAS
                       Positioned(
-                        right: 16,
-                        bottom: 18,
+                        right: 14,
+                        bottom: 16,
                         child: _buildPedalButton(
                           label: s.tr('GAS', 'GAS'),
                           icon: Icons.fast_forward_rounded,
                           pressed: _gasDown,
-                          color: const Color(0xFF2E7D32),
-                          onChanged: (down) => setState(() => _gasDown = down),
+                          idleColor: const Color(0xFF43A047),
+                          pressedColor: const Color(0xFF1B5E20),
+                          onPointerAdd: (id) {
+                            setState(() => _gasPointers.add(id));
+                          },
+                          onPointerRemove: (id) {
+                            setState(() => _gasPointers.remove(id));
+                          },
                         ),
                       ),
                     ],
@@ -1077,47 +1299,52 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen> {
     required String label,
     required IconData icon,
     required bool pressed,
-    required Color color,
-    required ValueChanged<bool> onChanged,
+    required Color idleColor,
+    required Color pressedColor,
+    required ValueChanged<int> onPointerAdd,
+    required ValueChanged<int> onPointerRemove,
   }) {
     return Listener(
       behavior: HitTestBehavior.opaque,
-      onPointerDown: (_) {
-        ref.read(audioServiceProvider).hapticSelection();
-        onChanged(true);
-      },
-      onPointerUp: (_) => onChanged(false),
-      onPointerCancel: (_) => onChanged(false),
-      child: AnimatedScale(
-        scale: pressed ? 0.92 : 1.0,
-        duration: const Duration(milliseconds: 70),
+      onPointerDown: (e) => onPointerAdd(e.pointer),
+      onPointerUp: (e) => onPointerRemove(e.pointer),
+      onPointerCancel: (e) => onPointerRemove(e.pointer),
+      child: Transform.translate(
+        offset: Offset(0, pressed ? 4.0 : 0.0),
         child: Container(
-          width: 96,
-          height: 68,
+          width: 108,
+          height: 74,
           decoration: BoxDecoration(
-            color: pressed ? color : color.withValues(alpha: 0.88),
+            color: pressed ? pressedColor : idleColor.withValues(alpha: 0.90),
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: Colors.white, width: 2.5),
+            border: Border.all(
+              color: pressed ? const Color(0xFFFFF59D) : Colors.white,
+              width: pressed ? 3.2 : 2.2,
+            ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: pressed ? 0.12 : 0.22),
-                blurRadius: pressed ? 4 : 10,
-                offset: Offset(0, pressed ? 2 : 5),
+                color: Colors.black.withValues(alpha: pressed ? 0.08 : 0.24),
+                blurRadius: pressed ? 2 : 9,
+                offset: Offset(0, pressed ? 1 : 5),
               ),
             ],
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, color: Colors.white, size: 24),
+              Icon(
+                icon,
+                color: pressed ? const Color(0xFFFFF59D) : Colors.white,
+                size: 26,
+              ),
               const SizedBox(height: 2),
               Text(
                 label,
-                style: const TextStyle(
-                  fontSize: 12,
+                style: TextStyle(
+                  fontSize: 12.5,
                   fontWeight: FontWeight.w900,
-                  color: Colors.white,
-                  letterSpacing: 0.6,
+                  color: pressed ? const Color(0xFFFFF59D) : Colors.white,
+                  letterSpacing: 0.7,
                 ),
               ),
             ],
@@ -1144,6 +1371,7 @@ class _HillDriveWorldPainter extends CustomPainter {
   final double frontWheelWorldY;
   final List<_ParticlePuff> puffs;
   final List<_HillPickup> pickups;
+  final List<_HillHazard> hazards;
   final int clockFrame;
 
   const _HillDriveWorldPainter({
@@ -1162,6 +1390,7 @@ class _HillDriveWorldPainter extends CustomPainter {
     required this.frontWheelWorldY,
     required this.puffs,
     required this.pickups,
+    required this.hazards,
     required this.clockFrame,
   });
 
@@ -1182,33 +1411,38 @@ class _HillDriveWorldPainter extends CustomPainter {
       ).createShader(Rect.fromLTWH(0, 0, w, h));
     canvas.drawRect(Rect.fromLTWH(0, 0, w, h), skyPaint);
 
-    // 2. Cielo nocturno / espacial (estrellas, luna o planeta con anillos) + sol diurno
+    // 2. Sol / estrellas / luna / planeta
     _drawSkyBodies(canvas, w, h);
 
-    // 3. Nubes suaves (más visibles en biomas diurnos y Reino de Nubes)
-    final cloudAlpha = (1.0 - biome.nightAlpha * 0.72).clamp(0.15, 0.92);
+    // 3. Nubes en coordenadas de mundo (jamás se reinician ni cambian de tamaño al desplazarse!)
+    final cloudAlpha = (1.0 - biome.nightAlpha * 0.72).clamp(0.15, 0.90);
     final cloudFill = Paint()..color = Colors.white.withValues(alpha: cloudAlpha);
     final cloudStroke = Paint()
-      ..color = GarabuTheme.deepEspresso.withValues(alpha: 0.14 * cloudAlpha)
+      ..color = GarabuTheme.deepEspresso.withValues(alpha: 0.13 * cloudAlpha)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.3;
-    for (int i = -1; i < 6; i++) {
-      final cx = ((i * 205.0) - (cameraX * 0.15) % 205.0);
-      final cy = 58.0 + (i.abs() % 3) * 30.0;
-      _drawFluffyCloud(canvas, Offset(cx, cy), 30.0 + (i.abs() % 2) * 10.0, cloudFill, cloudStroke);
+    const cloudSpacing = 225.0;
+    final cloudScroll = cameraX * 0.14;
+    final firstCloud = ((cloudScroll - 130.0) / cloudSpacing).floor();
+    final lastCloud = ((cloudScroll + w + 130.0) / cloudSpacing).ceil();
+    for (int slot = firstCloud; slot <= lastCloud; slot++) {
+      final hash = (slot * 1103515245 + 12345).abs();
+      final cx = slot * cloudSpacing - cloudScroll + (hash % 45);
+      final cy = 48.0 + ((hash ~/ 7) % 74);
+      final r = 27.0 + ((hash ~/ 19) % 14);
+      _drawFluffyCloud(canvas, Offset(cx, cy), r, cloudFill, cloudStroke);
     }
 
-    // 4. Fondo con paralaje (colinas lejanas + siluetas de ciudad/montañas/dunas)
+    // 4. Capas de fondo con paralaje (ciudad optimizada en 1 solo Path para ventanas = 60 FPS!)
     _drawParallaxLayers(canvas, w, h);
 
-    // 5. Terreno jugable: la superficie superior se dibuja HACIA ABAJO de terrainY
-    // para que las llantas apoyen justo encima de la línea superior sin traspasar jamás!
+    // 5. Terreno jugable (paso de 14px para fluidez total)
     final groundPath = Path();
     final surfaceBandPath = Path();
     final topEdgePath = Path();
     final surfacePoints = <Offset>[];
 
-    for (double sx = -12; sx <= w + 24; sx += 10) {
+    for (double sx = -14; sx <= w + 28; sx += 14) {
       final wx = sx + cameraX;
       final sy = _sy(terrainY(wx));
       surfacePoints.add(Offset(sx, sy));
@@ -1226,50 +1460,48 @@ class _HillDriveWorldPainter extends CustomPainter {
       groundPath.lineTo(surfacePoints.last.dx, h + 90);
       groundPath.close();
 
-      // Banda de pasto / arena / asfalto / nieve de 13px HACIA ABAJO del borde superior
       for (int i = surfacePoints.length - 1; i >= 0; i--) {
         surfaceBandPath.lineTo(surfacePoints[i].dx, surfacePoints[i].dy + 13.0);
       }
       surfaceBandPath.close();
 
-      // Tierra principal
       canvas.drawPath(groundPath, Paint()..color = biome.soil);
 
-      // Piedritas / detalles sutiles bajo tierra estilo garabato
-      final detailPaint = Paint()..color = biome.soilDetail;
-      final firstCol = ((cameraX - 40) / 85).floor();
-      final lastCol = ((cameraX + w + 60) / 85).ceil();
+      // Piedritas bajo tierra agrupadas en 1 solo Path (ultra liviano)
+      final detailPath = Path();
+      final firstCol = ((cameraX - 40) / 96).floor();
+      final lastCol = ((cameraX + w + 60) / 96).ceil();
       for (int c = firstCol; c <= lastCol; c++) {
-        final wx = c * 85.0 + (c.abs() % 3) * 14.0;
+        final wx = c * 96.0 + (c.abs() % 3) * 14.0;
         final sx = _sx(wx);
         final topY = _sy(terrainY(wx));
-        final dy = 34.0 + ((c * 37).abs() % 64);
-        final r = 4.0 + ((c * 13).abs() % 5);
-        canvas.drawOval(
+        final dy = 36.0 + ((c * 37).abs() % 64);
+        final r = 4.0 + ((c * 13).abs() % 4);
+        detailPath.addOval(
           Rect.fromCenter(center: Offset(sx, topY + dy), width: r * 2.2, height: r * 1.3),
-          detailPaint,
+        );
+      }
+      canvas.drawPath(detailPath, Paint()..color = biome.soilDetail);
+
+      canvas.drawPath(surfaceBandPath, Paint()..color = biome.surface);
+
+      // Líneas punteadas blancas en Ciudad (asfalto) agrupadas en 1 Path
+      if (biome.roadAlpha > 0.05) {
+        final dashPath = Path();
+        for (int i = 0; i < surfacePoints.length - 2; i += 3) {
+          dashPath.moveTo(surfacePoints[i].dx, surfacePoints[i].dy + 6.5);
+          dashPath.lineTo(surfacePoints[i + 1].dx, surfacePoints[i + 1].dy + 6.5);
+        }
+        canvas.drawPath(
+          dashPath,
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.78 * biome.roadAlpha)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.4
+            ..strokeCap = StrokeCap.round,
         );
       }
 
-      // Franja superior de superficie (pasto, arena, asfalto, nieve...)
-      canvas.drawPath(surfaceBandPath, Paint()..color = biome.surface);
-
-      // Líneas punteadas blancas si estamos en Ciudad (asfalto)
-      if (biome.roadAlpha > 0.05) {
-        final dashPaint = Paint()
-          ..color = Colors.white.withValues(alpha: 0.75 * biome.roadAlpha)
-          ..strokeWidth = 2.4
-          ..strokeCap = StrokeCap.round;
-        for (int i = 0; i < surfacePoints.length - 2; i += 4) {
-          canvas.drawLine(
-            Offset(surfacePoints[i].dx, surfacePoints[i].dy + 6.5),
-            Offset(surfacePoints[i + 2].dx, surfacePoints[i + 2].dy + 6.5),
-            dashPaint,
-          );
-        }
-      }
-
-      // Contorno de lápiz exacto en la superficie de contacto
       canvas.drawPath(
         topEdgePath,
         Paint()
@@ -1280,10 +1512,13 @@ class _HillDriveWorldPainter extends CustomPainter {
       );
     }
 
-    // 6. Decoración del escenario sobre el terreno (árboles, cactus, farolas, pinos, palmeras...)
+    // 6. Decoración del bioma
     _drawBiomeProps(canvas, w);
 
-    // 7. Bidones de gasolina rojos
+    // 7. Obstáculos / peligros únicos de cada escenario (arenas movedizas, baches, troncos, hielo, lava...)
+    _drawHazards(canvas, w);
+
+    // 8. Bidones de gasolina rojos
     for (final p in pickups) {
       if (p.collected || !p.isFuel) continue;
       final sx = _sx(p.worldX);
@@ -1292,7 +1527,7 @@ class _HillDriveWorldPainter extends CustomPainter {
       _drawFuelCan(canvas, Offset(sx, sy));
     }
 
-    // 8. Partículas de escape y polvo al aterrizar
+    // 9. Partículas
     for (final pf in puffs) {
       final px = _sx(pf.worldX);
       final py = _sy(pf.worldY);
@@ -1303,12 +1538,145 @@ class _HillDriveWorldPainter extends CustomPainter {
       );
     }
 
-    // 9. Carrito doodle con amortiguadores y llantas apoyadas exactamente sobre la superficie
+    // 10. Carrito doodle con llantas pegadas exactamente a la superficie
     _drawDoodleCar(canvas);
   }
 
+  void _drawHazards(Canvas canvas, double w) {
+    final ink = Paint()
+      ..color = GarabuTheme.deepEspresso
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    for (final hz in hazards) {
+      final sx = _sx(hz.worldX);
+      if (sx < -hz.width - 20 || sx > w + hz.width + 20) continue;
+      final sy = _sy(terrainY(hz.worldX));
+      final halfW = hz.width * 0.5;
+
+      switch (hz.type) {
+        case HillHazardType.rock:
+          final rock = Path()
+            ..moveTo(sx - 16, sy + 2)
+            ..lineTo(sx - 11, sy - 14)
+            ..lineTo(sx + 2, sy - 17)
+            ..lineTo(sx + 16, sy - 6)
+            ..lineTo(sx + 15, sy + 2)
+            ..close();
+          canvas.drawPath(rock, Paint()..color = const Color(0xFF90A4AE));
+          canvas.drawPath(rock, ink);
+          break;
+
+        case HillHazardType.quicksand:
+          // Zona ondulada de arenas movedizas doradas oscuras
+          final qs = RRect.fromRectAndRadius(
+            Rect.fromCenter(center: Offset(sx, sy + 5), width: hz.width, height: 14),
+            const Radius.circular(7),
+          );
+          canvas.drawRRect(qs, Paint()..color = const Color(0xFFB8762E));
+          canvas.drawRRect(qs, ink..strokeWidth = 1.5);
+          // Onditas animadas
+          final wavePaint = Paint()
+            ..color = const Color(0xFFFFE082)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6;
+          final shift = sin(clockFrame * 0.12) * 5.0;
+          canvas.drawLine(Offset(sx - halfW * 0.6 + shift, sy + 5), Offset(sx - halfW * 0.15 + shift, sy + 5), wavePaint);
+          canvas.drawLine(Offset(sx + halfW * 0.1 - shift, sy + 7), Offset(sx + halfW * 0.55 - shift, sy + 7), wavePaint);
+          break;
+
+        case HillHazardType.pothole:
+        case HillHazardType.crater:
+          final dip = Path()
+            ..moveTo(sx - halfW, sy)
+            ..quadraticBezierTo(sx, sy + 18, sx + halfW, sy)
+            ..close();
+          canvas.drawPath(
+            dip,
+            Paint()
+              ..color = hz.type == HillHazardType.pothole
+                  ? const Color(0xFF1E272C)
+                  : const Color(0xFF3A3F52),
+          );
+          canvas.drawPath(dip, ink..strokeWidth = 1.8);
+          // Cono naranja de advertencia antes del bache en Ciudad
+          if (hz.type == HillHazardType.pothole) {
+            final cx = sx - halfW - 10;
+            final cy = _sy(terrainY(hz.worldX - halfW - 10));
+            final cone = Path()
+              ..moveTo(cx, cy - 16)
+              ..lineTo(cx - 7, cy)
+              ..lineTo(cx + 7, cy)
+              ..close();
+            canvas.drawPath(cone, Paint()..color = const Color(0xFFFF6D00));
+            canvas.drawLine(
+              Offset(cx - 4, cy - 6),
+              Offset(cx + 4, cy - 6),
+              Paint()
+                ..color = Colors.white
+                ..strokeWidth = 2.4,
+            );
+            canvas.drawPath(cone, ink..strokeWidth = 1.4);
+          }
+          break;
+
+        case HillHazardType.log:
+          // Tronco caído redondo de madera
+          canvas.drawCircle(Offset(sx, sy - 9), 11, Paint()..color = const Color(0xFF6D4C41));
+          canvas.drawCircle(Offset(sx, sy - 9), 7, Paint()..color = const Color(0xFFBCAAA4));
+          canvas.drawCircle(Offset(sx, sy - 9), 3, Paint()..color = const Color(0xFF8D6E63));
+          canvas.drawCircle(Offset(sx, sy - 9), 11, ink..strokeWidth = 2.0);
+          break;
+
+        case HillHazardType.ice:
+          final iceRect = RRect.fromRectAndRadius(
+            Rect.fromCenter(center: Offset(sx, sy + 4), width: hz.width, height: 11),
+            const Radius.circular(6),
+          );
+          canvas.drawRRect(iceRect, Paint()..color = const Color(0xFF80D8FF).withValues(alpha: 0.90));
+          canvas.drawLine(
+            Offset(sx - halfW * 0.5, sy + 2),
+            Offset(sx - halfW * 0.1, sy + 2),
+            Paint()
+              ..color = Colors.white
+              ..strokeWidth = 2.0
+              ..strokeCap = StrokeCap.round,
+          );
+          break;
+
+        case HillHazardType.lava:
+          final lavaRect = RRect.fromRectAndRadius(
+            Rect.fromCenter(center: Offset(sx, sy + 4), width: hz.width, height: 13),
+            const Radius.circular(6),
+          );
+          canvas.drawRRect(lavaRect, Paint()..color = const Color(0xFFFF3D00));
+          canvas.drawCircle(
+            Offset(sx + sin(clockFrame * 0.15) * 10, sy - 2),
+            4.5,
+            Paint()..color = const Color(0xFFFFD600),
+          );
+          break;
+
+        case HillHazardType.updraft:
+          final windPaint = Paint()
+            ..color = Colors.white.withValues(alpha: 0.55)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.4
+            ..strokeCap = StrokeCap.round;
+          final lift = (clockFrame * 3.0) % 70.0;
+          for (int k = -1; k <= 1; k++) {
+            final wx = sx + k * 24.0;
+            final wy = sy - 10 - ((lift + (k + 1) * 22) % 90);
+            canvas.drawLine(Offset(wx, wy), Offset(wx, wy - 24), windPaint);
+          }
+          break;
+      }
+    }
+  }
+
   void _drawSkyBodies(Canvas canvas, double w, double h) {
-    // Sol diurno (se desvanece en noche/espacio)
     final dayAlpha = (1.0 - biome.nightAlpha).clamp(0.0, 1.0);
     if (dayAlpha > 0.05) {
       final sunCenter = Offset(w * 0.82, 66);
@@ -1324,18 +1692,16 @@ class _HillDriveWorldPainter extends CustomPainter {
       );
     }
 
-    // Estrellas y luna / planeta en biomas nocturnos y espaciales
     if (biome.nightAlpha > 0.05) {
       final starPaint = Paint()
         ..color = Colors.white.withValues(alpha: 0.85 * biome.nightAlpha);
-      for (int i = 0; i < 28; i++) {
-        final sx = ((i * 73.0 + 19.0) - cameraX * 0.03) % (w + 20);
-        final sy = 16.0 + ((i * 41) % (h * 0.42).round());
-        final twinkle = 1.2 + 0.9 * sin(clockFrame * 0.08 + i).abs();
+      for (int i = 0; i < 22; i++) {
+        final sx = ((i * 83.0 + 19.0) - cameraX * 0.025) % (w + 20);
+        final sy = 16.0 + ((i * 41) % (h * 0.40).round());
+        final twinkle = 1.2 + 0.8 * sin(clockFrame * 0.08 + i).abs();
         canvas.drawCircle(Offset(sx < 0 ? sx + w : sx, sy), twinkle, starPaint);
       }
 
-      // Planeta anillado en Espacio Lunar (bioma 9) o Luna en Noche (bioma 6)
       final isSpace = biome.current.index == 9 || biome.next.index == 9;
       final celestial = Offset(w * 0.80, 72);
       if (isSpace) {
@@ -1369,7 +1735,6 @@ class _HillDriveWorldPainter extends CustomPainter {
       }
     }
 
-    // Arcoíris sutil en Reino de Nubes (bioma 8)
     final cloudRealmAlpha = (biome.current.index == 8 ? (1.0 - biome.t) : 0.0) +
         (biome.next.index == 8 ? biome.t : 0.0);
     if (cloudRealmAlpha > 0.05) {
@@ -1397,9 +1762,8 @@ class _HillDriveWorldPainter extends CustomPainter {
   }
 
   void _drawParallaxLayers(Canvas canvas, double w, double h) {
-    // Capa lejana
     final farPath = Path()..moveTo(0, h);
-    for (double sx = 0; sx <= w + 18; sx += 18) {
+    for (double sx = 0; sx <= w + 24; sx += 24) {
       final wx = sx + cameraX * 0.25;
       final fy = h * 0.55 - sin(wx * 0.0026) * 36 - cos(wx * 0.0052) * 18;
       farPath.lineTo(sx, fy);
@@ -1408,34 +1772,37 @@ class _HillDriveWorldPainter extends CustomPainter {
     farPath.close();
     canvas.drawPath(farPath, Paint()..color = biome.farHill.withValues(alpha: 0.78));
 
-    // Silueta de edificios si estamos en Ciudad (bioma 2)
+    // Ciudad optimizada: TODOS los edificios en 1 Path y TODAS las ventanas en 1 solo Path (cero lag!)
     final cityAlpha = (biome.current.index == 2 ? (1.0 - biome.t) : 0.0) +
         (biome.next.index == 2 ? biome.t : 0.0);
     if (cityAlpha > 0.05) {
-      final bldPaint = Paint()
-        ..color = const Color(0xFF39325A).withValues(alpha: 0.65 * cityAlpha);
-      final winPaint = Paint()
-        ..color = const Color(0xFFFFE082).withValues(alpha: 0.70 * cityAlpha);
-      final firstB = ((cameraX * 0.35 - 80) / 72).floor();
-      final lastB = ((cameraX * 0.35 + w + 80) / 72).ceil();
+      final bldPath = Path();
+      final winPath = Path();
+      final firstB = ((cameraX * 0.32 - 90) / 86).floor();
+      final lastB = ((cameraX * 0.32 + w + 90) / 86).ceil();
       for (int i = firstB; i <= lastB; i++) {
-        final bx = i * 72.0 - cameraX * 0.35;
-        final bh = 55.0 + ((i * 43).abs() % 85);
-        final bw = 44.0 + ((i * 19).abs() % 20);
+        final bx = i * 86.0 - cameraX * 0.32;
+        final bh = 56.0 + ((i * 43).abs() % 82);
+        final bw = 54.0 + ((i * 19).abs() % 20);
         final top = h * 0.62 - bh;
-        canvas.drawRect(Rect.fromLTWH(bx, top, bw, bh + 120), bldPaint);
-        for (double wy = top + 10; wy < h * 0.58; wy += 16) {
-          canvas.drawRect(Rect.fromLTWH(bx + 8, wy, 7, 7), winPaint);
-          if (bw > 48) {
-            canvas.drawRect(Rect.fromLTWH(bx + 24, wy, 7, 7), winPaint);
-          }
+        bldPath.addRect(Rect.fromLTWH(bx, top, bw, bh + 120));
+        for (double wy = top + 12; wy < h * 0.56; wy += 22) {
+          winPath.addRect(Rect.fromLTWH(bx + 10, wy, 9, 8));
+          winPath.addRect(Rect.fromLTWH(bx + 28, wy, 9, 8));
         }
       }
+      canvas.drawPath(
+        bldPath,
+        Paint()..color = const Color(0xFF39325A).withValues(alpha: 0.65 * cityAlpha),
+      );
+      canvas.drawPath(
+        winPath,
+        Paint()..color = const Color(0xFFFFE082).withValues(alpha: 0.72 * cityAlpha),
+      );
     }
 
-    // Capa intermedia
     final midPath = Path()..moveTo(0, h);
-    for (double sx = 0; sx <= w + 16; sx += 16) {
+    for (double sx = 0; sx <= w + 22; sx += 22) {
       final wx = sx + cameraX * 0.45;
       final my = h * 0.64 - sin(wx * 0.0038 + 1.4) * 28 - cos(wx * 0.0071) * 12;
       midPath.lineTo(sx, my);
@@ -1446,8 +1813,8 @@ class _HillDriveWorldPainter extends CustomPainter {
   }
 
   void _drawBiomeProps(Canvas canvas, double w) {
-    final firstProp = ((cameraX - 60) / 210).floor();
-    final lastProp = ((cameraX + w + 80) / 210).ceil();
+    final firstProp = ((cameraX - 60) / 230).floor();
+    final lastProp = ((cameraX + w + 80) / 230).ceil();
 
     void paintSet(int biomeIdx, double alpha) {
       if (alpha <= 0.04) return;
@@ -1458,12 +1825,12 @@ class _HillDriveWorldPainter extends CustomPainter {
         ..strokeCap = StrokeCap.round;
 
       for (int i = firstProp; i <= lastProp; i++) {
-        final wx = i * 210.0 + ((i * 53).abs() % 65);
+        final wx = i * 230.0 + ((i * 53).abs() % 65);
         final sx = _sx(wx);
         final sy = _sy(terrainY(wx));
 
         switch (biomeIdx) {
-          case 0: // Pradera: arbolito garabato + florecita
+          case 0:
             canvas.drawLine(Offset(sx, sy), Offset(sx, sy - 26), ink..strokeWidth = 3.2);
             canvas.drawCircle(
               Offset(sx, sy - 34),
@@ -1472,7 +1839,7 @@ class _HillDriveWorldPainter extends CustomPainter {
             );
             canvas.drawCircle(Offset(sx, sy - 34), 15, ink..strokeWidth = 1.8);
             break;
-          case 1: // Desierto: cactus saguaro
+          case 1:
             final cPaint = Paint()
               ..color = const Color(0xFF4CAF50).withValues(alpha: 0.88 * alpha)
               ..style = PaintingStyle.stroke
@@ -1484,7 +1851,7 @@ class _HillDriveWorldPainter extends CustomPainter {
             canvas.drawLine(Offset(sx, sy - 22), Offset(sx + 10, sy - 26), cPaint);
             canvas.drawLine(Offset(sx + 10, sy - 26), Offset(sx + 10, sy - 32), cPaint);
             break;
-          case 2: // Ciudad: farola cálida
+          case 2:
             canvas.drawLine(Offset(sx, sy), Offset(sx, sy - 42), ink..strokeWidth = 2.6);
             canvas.drawLine(Offset(sx, sy - 42), Offset(sx + 10, sy - 42), ink..strokeWidth = 2.4);
             canvas.drawCircle(
@@ -1493,7 +1860,7 @@ class _HillDriveWorldPainter extends CustomPainter {
               Paint()..color = const Color(0xFFFFE082).withValues(alpha: 0.9 * alpha),
             );
             break;
-          case 3: // Otoño: árbol dorado/naranja
+          case 3:
             canvas.drawLine(Offset(sx, sy), Offset(sx, sy - 24), ink..strokeWidth = 3.0);
             canvas.drawCircle(
               Offset(sx, sy - 33),
@@ -1504,7 +1871,7 @@ class _HillDriveWorldPainter extends CustomPainter {
             );
             canvas.drawCircle(Offset(sx, sy - 33), 15, ink..strokeWidth = 1.8);
             break;
-          case 4: // Nieve: pino nevado
+          case 4:
             final pine = Path()
               ..moveTo(sx, sy - 42)
               ..lineTo(sx - 15, sy - 6)
@@ -1525,7 +1892,7 @@ class _HillDriveWorldPainter extends CustomPainter {
             );
             canvas.drawPath(pine, ink..strokeWidth = 1.6);
             break;
-          case 5: // Playa: palmera inclinada
+          case 5:
             final trunk = Path()
               ..moveTo(sx, sy)
               ..quadraticBezierTo(sx + 6, sy - 22, sx + 12, sy - 40);
@@ -1550,20 +1917,20 @@ class _HillDriveWorldPainter extends CustomPainter {
               );
             }
             break;
-          case 6: // Noche: luciérnagas flotando
+          case 6:
             final fy = sy - 26 - sin(clockFrame * 0.08 + i) * 10;
             canvas.drawCircle(
               Offset(sx, fy),
-              6,
+              5.5,
               Paint()..color = const Color(0xFFFFF59D).withValues(alpha: 0.35 * alpha),
             );
             canvas.drawCircle(
               Offset(sx, fy),
-              2.6,
+              2.5,
               Paint()..color = const Color(0xFFFFF59D).withValues(alpha: 0.95 * alpha),
             );
             break;
-          case 7: // Volcán: roca volcánica con brillo cálido
+          case 7:
             final rock = Path()
               ..moveTo(sx - 14, sy)
               ..lineTo(sx - 5, sy - 24)
@@ -1576,15 +1943,14 @@ class _HillDriveWorldPainter extends CustomPainter {
             );
             canvas.drawPath(rock, ink..strokeWidth = 1.6);
             break;
-          case 8: // Nubes: destello estrellita pastel
-            final fy = sy - 28;
+          case 8:
             canvas.drawCircle(
-              Offset(sx, fy),
+              Offset(sx, sy - 28),
               4.2,
               Paint()..color = const Color(0xFFFF80AB).withValues(alpha: 0.72 * alpha),
             );
             break;
-          case 9: // Espacio Lunar: bandera o roca lunar
+          case 9:
             canvas.drawLine(Offset(sx, sy), Offset(sx, sy - 28), ink..strokeWidth = 2.0);
             canvas.drawRect(
               Rect.fromLTWH(sx, sy - 28, 14, 9),
@@ -1650,12 +2016,10 @@ class _HillDriveWorldPainter extends CustomPainter {
     final cx = _sx(carX);
     final cy = _sy(carY);
 
-    // Coordenadas exactas de las 2 ruedas en pantalla (apoyadas sobre la superficie, 0 clipping!)
     final cosA = cos(carAngle);
     final rearWheelScreen = Offset(_sx(carX - cosA * wheelHalfSpan), _sy(rearWheelWorldY));
     final frontWheelScreen = Offset(_sx(carX + cosA * wheelHalfSpan), _sy(frontWheelWorldY));
 
-    // Puntos de anclaje de suspensión en el chasis rotado
     Offset chassisPoint(double lx, double ly) {
       final rot = -carAngle;
       return Offset(
@@ -1664,7 +2028,6 @@ class _HillDriveWorldPainter extends CustomPainter {
       );
     }
 
-    // 1. Amortiguadores conectando el chasis a las ruedas reales
     final strutPaint = Paint()
       ..color = const Color(0xFF5D4037)
       ..strokeWidth = 3.2
@@ -1672,7 +2035,6 @@ class _HillDriveWorldPainter extends CustomPainter {
     canvas.drawLine(chassisPoint(-28, 4), rearWheelScreen, strutPaint);
     canvas.drawLine(chassisPoint(28, 4), frontWheelScreen, strutPaint);
 
-    // 2. Haz de luz del faro delantero durante la noche o el espacio!
     if (biome.nightAlpha > 0.1) {
       canvas.save();
       canvas.translate(cx, cy);
@@ -1689,7 +2051,6 @@ class _HillDriveWorldPainter extends CustomPainter {
       canvas.restore();
     }
 
-    // 3. Carrocería jeep/buggy estilo garabato
     canvas.save();
     canvas.translate(cx, cy);
     canvas.rotate(-carAngle);
@@ -1701,7 +2062,6 @@ class _HillDriveWorldPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
-    // Tubo de escape trasero
     canvas.drawRRect(
       RRect.fromRectAndRadius(const Rect.fromLTWH(-52, -4, 14, 7), const Radius.circular(3)),
       Paint()..color = const Color(0xFF90A4AE),
@@ -1711,11 +2071,9 @@ class _HillDriveWorldPainter extends CustomPainter {
       ink,
     );
 
-    // Barra antivuelco sutil atrás de Garabu
     canvas.drawLine(const Offset(-22, -16), const Offset(-28, -32), ink..strokeWidth = 2.8);
     canvas.drawLine(const Offset(-28, -32), const Offset(-14, -32), ink..strokeWidth = 2.8);
 
-    // Chasis
     final bodyPath = Path()
       ..moveTo(-44, 7)
       ..lineTo(-42, -16)
@@ -1729,7 +2087,6 @@ class _HillDriveWorldPainter extends CustomPainter {
     canvas.drawPath(bodyPath, Paint()..color = const Color(0xFFE57373));
     canvas.drawPath(bodyPath, ink..strokeWidth = 2.6);
 
-    // Franja crema
     canvas.drawLine(
       const Offset(-38, -3),
       const Offset(42, -3),
@@ -1739,13 +2096,11 @@ class _HillDriveWorldPainter extends CustomPainter {
         ..strokeCap = StrokeCap.round,
     );
 
-    // Faro delantero
     canvas.drawCircle(const Offset(43, -4), 4.4, Paint()..color = const Color(0xFFFFD54F));
     canvas.drawCircle(const Offset(43, -4), 4.4, ink..strokeWidth = 1.6);
 
     canvas.restore();
 
-    // 4. Dos ruedas grandes exactamente sobre el terreno (cero clipping!)
     _drawWheel(canvas, rearWheelScreen, wheelRadius);
     _drawWheel(canvas, frontWheelScreen, wheelRadius);
   }

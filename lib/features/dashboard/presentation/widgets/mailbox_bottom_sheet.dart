@@ -134,7 +134,7 @@ class MailboxBottomSheet extends ConsumerWidget {
     final liveCouple = ref.watch(currentCoupleProvider(couple.id)).value ?? couple;
     final lettersAsync = ref.watch(lettersProvider(couple.id));
     final currentUser = ref.watch(currentUserProvider);
-    final noteMap = liveCouple.widgetNote;
+    final noteMap = liveCouple.receivedWidgetNoteFor(currentUser?.id ?? liveCouple.user1Id);
     final noteImageUrl = noteMap?['imageDataUrl'] as String?;
     final noteAuthor = (noteMap?['senderName'] as String?) ?? '';
     final noteCaption = (noteMap?['caption'] as String?) ?? '';

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/services.dart';
@@ -8,9 +9,42 @@ class HomeWidgetService {
   static const MethodChannel _channel = MethodChannel('com.garabu.app/widget');
   static String? _lastSyncedSig;
   static Uint8List? _lastRenderedAvatarBytes;
+  static bool _listenerInitialized = false;
+  static final StreamController<String> _actionController =
+      StreamController<String>.broadcast();
 
   static bool get isSupported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  /// Flujo en vivo de acciones tocadas desde el Widget de Android ('draw_note' | 'view_note').
+  static Stream<String> get widgetActions {
+    _ensureListener();
+    return _actionController.stream;
+  }
+
+  static void _ensureListener() {
+    if (_listenerInitialized || !isSupported) return;
+    _listenerInitialized = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onWidgetAction') {
+        final action = call.arguments as String?;
+        if (action != null && action.isNotEmpty) {
+          _actionController.add(action);
+        }
+      }
+    });
+  }
+
+  /// Consume una acción pendiente cuando la app se abrió en frío desde el Widget.
+  static Future<String?> consumePendingWidgetAction() async {
+    if (!isSupported) return null;
+    _ensureListener();
+    try {
+      final action = await _channel.invokeMethod<String>('consumePendingWidgetAction');
+      if (action != null && action.isNotEmpty) return action;
+    } catch (_) {}
+    return null;
+  }
 
   static String _todayIsoDate([DateTime? now]) {
     final t = now ?? DateTime.now();
@@ -27,15 +61,17 @@ class HomeWidgetService {
     }
   }
 
-  /// Sincroniza el estado actual de Garabu (incluyendo retrato completo con rostro y ropa)
-  /// con el widget de pantalla de inicio en Android.
+  /// Sincroniza el widget de pantalla de inicio en Android:
+  /// muestra únicamente la notita RECIBIDA (vigente <24h) + mini barritas de estado.
   static Future<void> syncPetWidget({
     required PetModel pet,
     required CoupleModel couple,
+    String? currentUserId,
     Uint8List? renderedAvatarBytes,
     bool force = false,
   }) async {
     if (!isSupported) return;
+    _ensureListener();
 
     if (renderedAvatarBytes != null && renderedAvatarBytes.isNotEmpty) {
       _lastRenderedAvatarBytes = renderedAvatarBytes;
@@ -46,17 +82,21 @@ class HomeWidgetService {
     final avatarBytes = _lastRenderedAvatarBytes ?? _decodeBodyPng(pet.bodyImageUrl);
     final hasComposite = _lastRenderedAvatarBytes != null ? 1 : 0;
 
-    final noteMap = couple.widgetNote;
-    final noteUrl = noteMap?['imageDataUrl'] as String?;
-    final noteAuthor = (noteMap?['senderName'] as String?) ?? '';
-    final noteCaption = (noteMap?['caption'] as String?) ?? '';
-    final noteUpdatedAt = (noteMap?['updatedAt'] as String?) ?? '';
+    final receivedNote = couple.receivedWidgetNoteFor(currentUserId ?? couple.user1Id);
+    final noteUrl = receivedNote?['imageDataUrl'] as String?;
+    final noteAuthor = (receivedNote?['senderName'] as String?) ?? '';
+    final noteCaption = (receivedNote?['caption'] as String?) ?? '';
+    final noteUpdatedAt = (receivedNote?['updatedAt'] as String?) ?? '';
+    final noteExpiresRaw = receivedNote?['expiresAt'] as String?;
+    final noteExpiresAtMs = noteExpiresRaw != null
+        ? (DateTime.tryParse(noteExpiresRaw)?.millisecondsSinceEpoch ?? 0)
+        : 0;
     final noteBytes = (noteUrl != null && noteUrl.isNotEmpty) ? _decodeBodyPng(noteUrl) : null;
 
     final sig =
         '${pet.id}|${pet.name}|${couple.streak}|$streakLitDate|${couple.isStreakFrozen}|'
         '${pet.hungerPercent}|${pet.thirstPercent}|${pet.energyPercent}|${pet.happinessPercent}|'
-        '${pet.isSleeping}|$hasComposite|${avatarBytes?.length ?? 0}|$noteUpdatedAt|${noteBytes?.length ?? 0}';
+        '${pet.isSleeping}|$hasComposite|${avatarBytes?.length ?? 0}|$noteUpdatedAt|$noteExpiresAtMs|${noteBytes?.length ?? 0}';
     if (!force && sig == _lastSyncedSig) return;
     _lastSyncedSig = sig;
 
@@ -75,6 +115,7 @@ class HomeWidgetService {
         'noteImageBytes': noteBytes,
         'noteAuthor': noteAuthor,
         'noteCaption': noteCaption,
+        'noteExpiresAtMs': noteExpiresAtMs,
         'clearNote': noteBytes == null,
       });
     } catch (_) {}
@@ -84,10 +125,16 @@ class HomeWidgetService {
   static Future<bool> requestPinWidget({
     PetModel? pet,
     CoupleModel? couple,
+    String? currentUserId,
   }) async {
     if (!isSupported) return false;
     if (pet != null && couple != null) {
-      await syncPetWidget(pet: pet, couple: couple, force: true);
+      await syncPetWidget(
+        pet: pet,
+        couple: couple,
+        currentUserId: currentUserId,
+        force: true,
+      );
     }
     try {
       final ok = await _channel.invokeMethod<bool>('requestPinWidget');
