@@ -222,20 +222,31 @@ class HillBiomeBlend {
     required this.gravityScale,
   });
 
-  static HillBiomeBlend forMeters(int meters) {
-    const double span = 1000.0;
-    const double fadeWindow = 180.0;
+  static HillBiomeBlend forMeters(
+    int meters, {
+    List<HillBiomeSpec>? order,
+    int spanMeters = 1000,
+  }) {
+    final list = (order != null && order.isNotEmpty) ? order : kHillBiomes;
+    final double span = spanMeters.toDouble();
+    final double fadeWindow = min(180.0, span * 0.24);
     final clamped = meters < 0 ? 0 : meters;
-    final idx = (clamped ~/ 1000).clamp(0, kHillBiomes.length - 1);
-    final nextIdx = (idx + 1).clamp(0, kHillBiomes.length - 1);
-    final within = clamped - (idx * 1000);
+    final rawStage = clamped ~/ spanMeters;
+    final bool hasCustomOrder = order != null && order.isNotEmpty;
+    final idx = hasCustomOrder
+        ? (rawStage % list.length)
+        : rawStage.clamp(0, list.length - 1);
+    final nextIdx = hasCustomOrder
+        ? ((rawStage + 1) % list.length)
+        : (idx + 1).clamp(0, list.length - 1);
+    final within = clamped - (rawStage * spanMeters);
     final rawT = (idx == nextIdx)
         ? 0.0
         : ((within - (span - fadeWindow)) / fadeWindow).clamp(0.0, 1.0);
     final t = rawT * rawT * (3.0 - 2.0 * rawT);
 
-    final a = kHillBiomes[idx];
-    final b = kHillBiomes[nextIdx];
+    final a = list[idx];
+    final b = list[nextIdx];
     return HillBiomeBlend(
       current: a,
       next: b,
@@ -365,8 +376,16 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
   static const double _wheelHalfSpan = 31.0;
   static const double _chassisRestHeight = 20.0;
   static const double _pxPerMeter = 14.0;
+  static const int _biomeSpanMeters = 750;
 
   final Random _rng = Random();
+  // Semillas procedurales aleatorias por partida (cada mapa y orden de escenarios es único!)
+  List<HillBiomeSpec> _biomeOrder = List<HillBiomeSpec>.from(kHillBiomes);
+  double _phase1 = 0.0;
+  double _phase2 = 1.1;
+  double _phase3 = -0.5;
+  double _phase4 = 0.4;
+  double _freqJitter = 1.0;
   late Map<String, Uint8List> _decodedFruits;
   final Map<String, ui.Image> _fruitUiImages = {};
   late final AudioService _audio;
@@ -470,20 +489,21 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
     _step(dtSec);
   }
 
-  /// Altura del terreno (+Y hacia arriba): empieza amigable (0-250m) y gana colinas
-  /// cada vez más retadoras con crestas pronunciadas y saltos reales.
+  /// Altura procedural aleatoria del terreno (+Y hacia arriba): cada partida genera
+  /// colinas diferentes con dificultad progresiva justa (jamás paredes imposibles).
   double _terrainY(double wx) {
     if (wx <= 180.0) return 0.0;
-    final blend = ((wx - 180.0) / 340.0).clamp(0.0, 1.0);
+    final blend = ((wx - 180.0) / 360.0).clamp(0.0, 1.0);
     final smoothBlend = blend * blend * (3.0 - 2.0 * blend);
     final meters = max(0.0, (wx - 120.0) / _pxPerMeter);
-    // Dificultad progresiva real: al principio suave, luego subidas/bajadas exigentes
-    final difficulty = (1.0 + (meters / 1150.0)).clamp(1.0, 2.85);
-    final amp = 34.0 * difficulty;
-    final h = sin(wx * 0.0046) * amp +
-        sin(wx * 0.0096 + 1.1) * (amp * 0.42) +
-        cos(wx * 0.0023 - 0.5) * (amp * 0.46) +
-        sin(wx * 0.0155 + 0.4) * (amp * 0.14 * ((meters - 300) / 600).clamp(0.0, 1.0));
+    final difficulty = (1.0 + (meters / 1350.0)).clamp(1.0, 2.30);
+    final amp = 32.0 * difficulty;
+    final f = _freqJitter;
+    final h = sin(wx * 0.0044 * f + _phase1) * amp +
+        sin(wx * 0.0091 * f + _phase2) * (amp * 0.36) +
+        cos(wx * 0.0022 * f + _phase3) * (amp * 0.44) +
+        sin(wx * 0.0145 * f + _phase4) *
+            (amp * 0.11 * ((meters - 320) / 700).clamp(0.0, 1.0));
     return h * smoothBlend;
   }
 
@@ -518,6 +538,15 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
     _gameOver = false;
     _gasPointers.clear();
     _brakePointers.clear();
+
+    // Nueva semilla procedural de colinas + orden aleatorio de los 10 escenarios en cada partida
+    _biomeOrder = List<HillBiomeSpec>.from(kHillBiomes)..shuffle(_rng);
+    _phase1 = _rng.nextDouble() * pi * 2;
+    _phase2 = _rng.nextDouble() * pi * 2;
+    _phase3 = _rng.nextDouble() * pi * 2;
+    _phase4 = _rng.nextDouble() * pi * 2;
+    _freqJitter = 0.90 + _rng.nextDouble() * 0.20;
+
     _carX = 120.0;
     final startGround = _terrainY(_carX);
     _rearWheelWorldY = startGround + _wheelRadius;
@@ -538,11 +567,12 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
     _maxMeters = 0;
     _bonusPoints = 0;
     _lastAnnouncedBiome = 0;
-    _biomeBannerText = null;
-    _biomeBannerAlpha = 0.0;
+    final isEn = ref.read(appStringsProvider).locale.languageCode == 'en';
+    _biomeBannerText = _biomeOrder.first.name(isEn);
+    _biomeBannerAlpha = 1.0;
     _nextSpawnX = 340.0;
     _nextFuelX = 690.0;
-    _nextHazardX = 120.0 + 250.0 * _pxPerMeter; // primer obstáculo a los ~250m
+    _nextHazardX = 120.0 + 240.0 * _pxPerMeter; // primer obstáculo a los ~240m
     _frame = 0;
     _pickups.clear();
     _hazards.clear();
@@ -590,23 +620,35 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
     }
     _pickups.removeWhere((p) => p.collected || p.worldX < _carX - 520.0);
 
-    // 2. Obstáculos creativos únicos por bioma (cada vez más frecuentes conforme suben los metros)
+    // 2. Obstáculos creativos únicos por bioma (respetando el orden aleatorio de esta partida
+    // y evitando arenas movedizas en subidas empinadas para que jamás sean imposibles)
     while (_nextHazardX < targetX) {
       final meters = max(0, ((_nextHazardX - 120.0) / _pxPerMeter).floor());
-      final biomeIdx = (meters ~/ 1000).clamp(0, kHillBiomes.length - 1);
-      final hType = _hazardTypeForBiome(biomeIdx);
-      final hWidth = (hType == HillHazardType.quicksand ||
-              hType == HillHazardType.ice ||
-              hType == HillHazardType.updraft)
-          ? 125.0
-          : (hType == HillHazardType.pothole ||
-                  hType == HillHazardType.crater ||
-                  hType == HillHazardType.lava)
-              ? 64.0
-              : 34.0;
+      final stageIdx = (meters ~/ _biomeSpanMeters) % _biomeOrder.length;
+      final biomeSpec = _biomeOrder[stageIdx];
+      var hType = _hazardTypeForBiome(biomeSpec.index);
+
+      // Si es arena movediza en una subida empinada, cambiarla por una piedra o terreno plano
+      if (hType == HillHazardType.quicksand) {
+        final slope = (_terrainY(_nextHazardX + 52) - _terrainY(_nextHazardX - 52)) / 104.0;
+        if (slope > 0.14 || slope < -0.35) {
+          hType = HillHazardType.rock;
+        }
+      }
+
+      final hWidth = hType == HillHazardType.quicksand
+          ? 86.0
+          : (hType == HillHazardType.ice || hType == HillHazardType.updraft)
+              ? 112.0
+              : (hType == HillHazardType.pothole ||
+                      hType == HillHazardType.crater ||
+                      hType == HillHazardType.lava)
+                  ? 62.0
+                  : 34.0;
       _hazards.add(_HillHazard(worldX: _nextHazardX, width: hWidth, type: hType));
-      final spacing = (540.0 - (meters * 0.045)).clamp(290.0, 540.0);
-      _nextHazardX += spacing + _rng.nextDouble() * 190.0;
+      final baseSpacing = (560.0 - (meters * 0.04)).clamp(330.0, 560.0);
+      final extraSandGap = hType == HillHazardType.quicksand ? 250.0 : 0.0;
+      _nextHazardX += baseSpacing + extraSandGap + _rng.nextDouble() * 190.0;
     }
     _hazards.removeWhere((hz) => hz.worldX < _carX - 560.0);
   }
@@ -615,7 +657,11 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
     if (!mounted || _gameOver) return;
     _frame++;
 
-    final biomeBlend = HillBiomeBlend.forMeters(_maxMeters);
+    final biomeBlend = HillBiomeBlend.forMeters(
+      _maxMeters,
+      order: _biomeOrder,
+      spanMeters: _biomeSpanMeters,
+    );
 
     // 1. Consumo de combustible exigente (acelerar a fondo todo el rato gasta más rápido)
     final drainRate = _gasDown
@@ -637,7 +683,10 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
         case HillHazardType.quicksand:
           if (nearGround) {
             onQuicksand = true;
-            _vx *= 0.935;
+            // Freno arenoso justo (dependiente de dt, jamás atrapa de forma imposible)
+            if (_vx > 110.0) {
+              _vx *= (1.0 - 1.45 * dt).clamp(0.85, 0.99);
+            }
             if (_frame % 7 == 0) {
               _puffs.add(_ParticlePuff(
                 worldX: _carX + (_rng.nextDouble() - 0.5) * 32,
@@ -804,10 +853,14 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
 
       _vx -= sin(slopeAngle) * 370.0 * biomeBlend.gravityScale * dt;
 
-      final grip = onIce ? 0.42 : (onQuicksand ? 0.52 : 1.0);
+      final grip = onIce ? 0.48 : (onQuicksand ? 0.78 : 1.0);
       if (_gasDown && hasFuel) {
-        final accel = (rearTouch ? 570.0 : 270.0) * grip;
+        final accel = (rearTouch ? 580.0 : 285.0) * grip;
         _vx += cos(slopeAngle) * accel * dt;
+        // En arenas movedizas siempre conserva tracción mínima para poder salir acelerando
+        if (onQuicksand && _vx < 95.0) {
+          _vx += 180.0 * dt;
+        }
         // Torque más marcado en subidas: acelerar a lo loco en una cuesta empinada puede hacer caballito y voltearte!
         final wheelieTorque = 1.45 + max(0.0, sin(slopeAngle)) * 2.2;
         _angVel += wheelieTorque * dt;
@@ -910,18 +963,19 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
       }
     }
 
-    // 7. Metros y transición de bioma cada 1,000m
+    // 7. Metros y transición de bioma aleatorio cada 750m
     final meters = max(0, ((_carX - 120.0) / _pxPerMeter).floor());
     bool hudDirty = false;
     if (meters > _maxMeters) {
       _maxMeters = meters;
       hudDirty = true;
-      final curBiomeIdx = (_maxMeters ~/ 1000).clamp(0, kHillBiomes.length - 1);
-      if (curBiomeIdx > _lastAnnouncedBiome) {
-        _lastAnnouncedBiome = curBiomeIdx;
+      final curStage = _maxMeters ~/ _biomeSpanMeters;
+      if (curStage > _lastAnnouncedBiome) {
+        _lastAnnouncedBiome = curStage;
         final isEn = ref.read(appStringsProvider).locale.languageCode == 'en';
+        final nextSpec = _biomeOrder[curStage % _biomeOrder.length];
         _biomeBannerText =
-            '${kHillBiomes[curBiomeIdx].name(isEn)} · ${curBiomeIdx * 1000}m';
+            '${nextSpec.name(isEn)} · ${curStage * _biomeSpanMeters}m';
         _biomeBannerAlpha = 1.0;
       }
     }
@@ -1134,7 +1188,11 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
                         child: ValueListenableBuilder<int>(
                           valueListenable: _frameTick,
                           builder: (_, __, ___) {
-                            final biomeBlend = HillBiomeBlend.forMeters(_maxMeters);
+                            final biomeBlend = HillBiomeBlend.forMeters(
+      _maxMeters,
+      order: _biomeOrder,
+      spanMeters: _biomeSpanMeters,
+    );
                             // Margen izquierdo seguro para que el carrito y el Garabu SIEMPRE se vean completos al acelerar
                             final minCarScreenX = max(98.0, w * 0.27);
                             final desiredCarScreenX =

@@ -27,6 +27,10 @@ class _PongOrb {
   const _PongOrb({required this.x, required this.y, required this.type});
 }
 
+/// Ping Pong con **Autoridad por Rebote (Hit-Authority)**:
+/// - Ambos celulares simulan la física de la pelota 100% local a 60 FPS (cero teletransportes ni tirones).
+/// - Quien recibe la bola (hacia cuyo lado viaja) decide el rebote en SU propio celular a 0 ms
+///   y envía únicamente el evento de golpe/punto al rival, eliminando el lag asimétrico del Invitado.
 class P2PPongScreen extends ConsumerStatefulWidget {
   final PetModel pet;
   final CoupleModel couple;
@@ -48,14 +52,21 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
 
   Timer? _loop;
   int _frame = 0;
+  int _seq = 0;
 
+  // Estado compartido en espacio del Host (Host abajo y=0.90, Guest arriba y=0.10)
   double _ballX = 0.5;
   double _ballY = 0.5;
   double _ballVx = 0.008;
   double _ballVy = 0.011;
   double _ballAngle = 0.0;
+  double _curvePhase = 0.0;
   String _fruitKey = 'naranja';
   int _lastHitter = 1; // 1 = host, 2 = guest
+
+  // Espera breve cuando la bola llega al extremo del rival antes de recibir su evento autoritativo
+  bool _waitingRivalSide = false;
+  int _waitingRivalFrames = 0;
 
   // Power-ups en cancha y efectos activos
   _PongOrb? _orb;
@@ -78,7 +89,8 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
 
   double _hostX = 0.5; // abajo (y = 0.90)
   double _guestX = 0.5; // arriba (y = 0.10)
-  double _myLocalX = 0.5;
+  double _netRivalX = 0.5; // destino suavizado para la paleta rival
+  double _lastSentPaddleX = 0.5;
 
   int _hostScore = 0;
   int _guestScore = 0;
@@ -87,6 +99,12 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
 
   double get _hostHalfW => _bigHostFrames > 0 ? _basePaddleHalfW * 1.48 : _basePaddleHalfW;
   double get _guestHalfW => _bigGuestFrames > 0 ? _basePaddleHalfW * 1.48 : _basePaddleHalfW;
+
+  /// En vivo, es dueño de la pelota el jugador hacia cuya paleta viaja actualmente.
+  bool get _iOwnBallNow {
+    if (_room.isBotMode) return true;
+    return _room.isHost ? (_ballVy >= 0) : (_ballVy < 0);
+  }
 
   @override
   void initState() {
@@ -101,7 +119,7 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
         if (mounted) setState(() {});
       },
       onMessage: _onP2PMessage,
-      onLiveConnected: _resetMatch,
+      onLiveConnected: _onLiveConnected,
       onStartBot: _resetMatch,
     );
     _room.connect();
@@ -117,15 +135,26 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
 
   String _pickFruit() => kRequiredFruitGameKeys[_rng.nextInt(kRequiredFruitGameKeys.length)];
 
+  void _onLiveConnected() {
+    _resetMatch();
+    if (_room.isHost) {
+      _broadcastServe(scoreChanged: false);
+    }
+  }
+
   void _resetMatch() {
     _room.resetRewardFlag();
     setState(() {
+      _seq = 0;
       _hostScore = 0;
       _guestScore = 0;
       _hostX = 0.5;
       _guestX = 0.5;
-      _myLocalX = 0.5;
+      _netRivalX = 0.5;
+      _lastSentPaddleX = 0.5;
       _finished = false;
+      _waitingRivalSide = false;
+      _waitingRivalFrames = 0;
       _clearPowerUps();
       _serve(towardHost: true);
     });
@@ -150,7 +179,10 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
     final dirX = _rng.nextBool() ? 1.0 : -1.0;
     _ballVx = dirX * (0.0065 + _rng.nextDouble() * 0.003);
     _ballVy = towardHost ? 0.0115 : -0.0115;
+    _curvePhase = 0.0;
     _rally = 0;
+    _waitingRivalSide = false;
+    _waitingRivalFrames = 0;
     _freezeFrames = 0;
     _turboFrames = 0;
     _curveFrames = 0;
@@ -158,7 +190,46 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
     _fruitKey = _pickFruit();
   }
 
-  void _activatePowerUp(_PongPowerUpType type) {
+  void _broadcastServe({required bool scoreChanged}) {
+    if (!_room.isLiveP2P) return;
+    _seq++;
+    _room.send({
+      't': 'serve',
+      'seq': _seq,
+      'bx': double.parse(_ballX.toStringAsFixed(4)),
+      'by': double.parse(_ballY.toStringAsFixed(4)),
+      'vx': double.parse(_ballVx.toStringAsFixed(4)),
+      'vy': double.parse(_ballVy.toStringAsFixed(4)),
+      's1': _hostScore,
+      's2': _guestScore,
+      'f': _fruitKey,
+      if (scoreChanged) 'sc': 1,
+    });
+  }
+
+  void _broadcastHit() {
+    if (!_room.isLiveP2P) return;
+    _seq++;
+    _room.send({
+      't': 'hit',
+      'seq': _seq,
+      'bx': double.parse(_ballX.toStringAsFixed(4)),
+      'by': double.parse(_ballY.toStringAsFixed(4)),
+      'vx': double.parse(_ballVx.toStringAsFixed(4)),
+      'vy': double.parse(_ballVy.toStringAsFixed(4)),
+      'cp': double.parse(_curvePhase.toStringAsFixed(3)),
+      'rl': _rally,
+      'lh': _lastHitter,
+      'bh': _bigHostFrames,
+      'bg': _bigGuestFrames,
+      'tb': _turboFrames,
+      'cv': _curveFrames,
+      'fz': _freezeFrames,
+      'px': double.parse((_room.isHost ? _hostX : _guestX).toStringAsFixed(4)),
+    });
+  }
+
+  void _activatePowerUp(_PongPowerUpType type, {bool broadcast = false}) {
     ref.read(audioServiceProvider).playMerge();
     _powerBannerFrames = 95;
     switch (type) {
@@ -166,7 +237,6 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
         _hasFakeBall = true;
         _fakeX = _ballX;
         _fakeY = _ballY;
-        // Bola falsa sale en dirección angular distinta para despistar al rival
         _fakeVx = -_ballVx * 1.12 + (_rng.nextBool() ? 0.004 : -0.004);
         _fakeVy = _ballVy * 0.96;
         _powerBanner = '¡Bola Doble!';
@@ -197,53 +267,114 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
         _powerBanner = '¡Bola Curva!';
         break;
     }
+
+    if (broadcast && _room.isLiveP2P) {
+      _room.send({
+        't': 'pw',
+        'pt': type.index,
+        'bx': double.parse(_ballX.toStringAsFixed(4)),
+        'by': double.parse(_ballY.toStringAsFixed(4)),
+        'vx': double.parse(_ballVx.toStringAsFixed(4)),
+        'vy': double.parse(_ballVy.toStringAsFixed(4)),
+        'lh': _lastHitter,
+        if (_hasFakeBall) 'fx': double.parse(_fakeX.toStringAsFixed(4)),
+        if (_hasFakeBall) 'fy': double.parse(_fakeY.toStringAsFixed(4)),
+        if (_hasFakeBall) 'fvx': double.parse(_fakeVx.toStringAsFixed(4)),
+        if (_hasFakeBall) 'fvy': double.parse(_fakeVy.toStringAsFixed(4)),
+      });
+    }
   }
 
   void _onP2PMessage(Map<String, dynamic> msg) {
     final t = msg['t'];
-    if (t == 'p' && _room.isHost) {
-      final halfW = _guestHalfW;
-      _guestX = ((msg['x'] as num?)?.toDouble() ?? 0.5).clamp(halfW + 0.01, 0.99 - halfW);
-    } else if (t == 's' && !_room.isHost) {
-      final prevS1 = _hostScore;
-      final prevS2 = _guestScore;
+
+    if (t == 'p') {
+      // Posición de paleta rival recibida (interpolada suavemente en _onTick)
+      final rawX = (msg['x'] as num?)?.toDouble();
+      if (rawX != null) {
+        final halfW = _room.isHost ? _guestHalfW : _hostHalfW;
+        _netRivalX = rawX.clamp(halfW + 0.01, 0.99 - halfW);
+      }
+      return;
+    }
+
+    if (t == 'hit') {
+      // El rival golpeó la pelota en SU lado con autoridad 0ms y nos devuelve la trayectoria exacta
+      final incomingSeq = (msg['seq'] as num?)?.toInt() ?? 0;
+      if (incomingSeq > _seq) _seq = incomingSeq;
       _ballX = (msg['bx'] as num?)?.toDouble() ?? _ballX;
       _ballY = (msg['by'] as num?)?.toDouble() ?? _ballY;
       _ballVx = (msg['vx'] as num?)?.toDouble() ?? _ballVx;
       _ballVy = (msg['vy'] as num?)?.toDouble() ?? _ballVy;
-      _hostX = (msg['hx'] as num?)?.toDouble() ?? _hostX;
+      _curvePhase = (msg['cp'] as num?)?.toDouble() ?? _curvePhase;
+      _rally = (msg['rl'] as num?)?.toInt() ?? _rally;
+      _lastHitter = (msg['lh'] as num?)?.toInt() ?? _lastHitter;
+      _bigHostFrames = (msg['bh'] as num?)?.toInt() ?? _bigHostFrames;
+      _bigGuestFrames = (msg['bg'] as num?)?.toInt() ?? _bigGuestFrames;
+      _turboFrames = (msg['tb'] as num?)?.toInt() ?? _turboFrames;
+      _curveFrames = (msg['cv'] as num?)?.toInt() ?? _curveFrames;
+      _freezeFrames = (msg['fz'] as num?)?.toInt() ?? _freezeFrames;
+      final rivalPx = (msg['px'] as num?)?.toDouble();
+      if (rivalPx != null) {
+        _netRivalX = rivalPx;
+        if (_room.isHost) {
+          _guestX = rivalPx;
+        } else {
+          _hostX = rivalPx;
+        }
+      }
+      _waitingRivalSide = false;
+      _waitingRivalFrames = 0;
+
+      // Compensación sutil y acotada para fluidez inmediata (sin saltos bruscos)
+      final catchupFrames = ((_room.pingMs ?? 60) * 0.25 / 16.0).clamp(0.0, 2.2);
+      if (_freezeFrames <= 0) {
+        _ballX = (_ballX + _ballVx * catchupFrames).clamp(_ballR, 1.0 - _ballR);
+        _ballY = (_ballY + _ballVy * catchupFrames).clamp(0.12, 0.88);
+      }
+
+      ref.read(audioServiceProvider).playTap();
+      if (mounted) setState(() {});
+      return;
+    }
+
+    if (t == 'miss' && _room.isHost) {
+      // El invitado confirmó limpiamente que la bola pasó su línea -> punto para Host
+      if (_waitingRivalSide || _ballVy < 0) {
+        _hostScore++;
+        ref.read(audioServiceProvider).playCoin();
+        _serve(towardHost: false);
+        _checkWin();
+        _broadcastServe(scoreChanged: true);
+        if (mounted) setState(() {});
+      }
+      return;
+    }
+
+    if (t == 'serve') {
+      final prevS1 = _hostScore;
+      final prevS2 = _guestScore;
+      final incomingSeq = (msg['seq'] as num?)?.toInt() ?? 0;
+      if (incomingSeq > _seq) _seq = incomingSeq;
+      _ballX = (msg['bx'] as num?)?.toDouble() ?? 0.5;
+      _ballY = (msg['by'] as num?)?.toDouble() ?? 0.5;
+      _ballVx = (msg['vx'] as num?)?.toDouble() ?? _ballVx;
+      _ballVy = (msg['vy'] as num?)?.toDouble() ?? _ballVy;
       _hostScore = (msg['s1'] as num?)?.toInt() ?? _hostScore;
       _guestScore = (msg['s2'] as num?)?.toInt() ?? _guestScore;
-      _rally = (msg['rl'] as num?)?.toInt() ?? _rally;
       _fruitKey = (msg['f'] as String?) ?? _fruitKey;
-      _freezeFrames = (msg['fz'] as num?)?.toInt() ?? 0;
-      _turboFrames = (msg['tb'] as num?)?.toInt() ?? 0;
-      _curveFrames = (msg['cv'] as num?)?.toInt() ?? 0;
-      _bigHostFrames = (msg['bh'] as num?)?.toInt() ?? 0;
-      _bigGuestFrames = (msg['bg'] as num?)?.toInt() ?? 0;
-      _hasFakeBall = msg['fk'] == 1;
-      if (_hasFakeBall) {
-        _fakeX = (msg['fx'] as num?)?.toDouble() ?? _fakeX;
-        _fakeY = (msg['fy'] as num?)?.toDouble() ?? _fakeY;
-      }
-      final orbIdx = (msg['ot'] as num?)?.toInt();
-      if (orbIdx != null && orbIdx >= 0 && orbIdx < _PongPowerUpType.values.length) {
-        _orb = _PongOrb(
-          x: (msg['ox'] as num?)?.toDouble() ?? 0.5,
-          y: (msg['oy'] as num?)?.toDouble() ?? 0.5,
-          type: _PongPowerUpType.values[orbIdx],
-        );
-      } else {
-        _orb = null;
-      }
-      final pb = msg['pb'] as String?;
-      if (pb != null) {
-        _powerBanner = pb;
-        _powerBannerFrames = 70;
-      }
-      if (msg['hit'] == 1) ref.read(audioServiceProvider).playTap();
+      _rally = 0;
+      _curvePhase = 0.0;
+      _waitingRivalSide = false;
+      _waitingRivalFrames = 0;
+      _freezeFrames = 0;
+      _turboFrames = 0;
+      _curveFrames = 0;
+      _hasFakeBall = false;
+
       if (_hostScore != prevS1 || _guestScore != prevS2) {
-        if (_guestScore > prevS2) {
+        final iScored = _room.isHost ? (_hostScore > prevS1) : (_guestScore > prevS2);
+        if (iScored) {
           ref.read(audioServiceProvider).playCoin();
         } else {
           ref.read(audioServiceProvider).playBomb();
@@ -251,8 +382,51 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
         _checkWin();
       }
       if (mounted) setState(() {});
-    } else if (t == 'r') {
+      return;
+    }
+
+    if (t == 'orb') {
+      final idx = (msg['ot'] as num?)?.toInt();
+      if (idx != null && idx >= 0 && idx < _PongPowerUpType.values.length) {
+        _orb = _PongOrb(
+          x: (msg['ox'] as num?)?.toDouble() ?? 0.5,
+          y: (msg['oy'] as num?)?.toDouble() ?? 0.5,
+          type: _PongPowerUpType.values[idx],
+        );
+      } else {
+        _orb = null;
+      }
+      if (mounted) setState(() {});
+      return;
+    }
+
+    if (t == 'pw') {
+      final idx = (msg['pt'] as num?)?.toInt();
+      _orb = null;
+      _ballX = (msg['bx'] as num?)?.toDouble() ?? _ballX;
+      _ballY = (msg['by'] as num?)?.toDouble() ?? _ballY;
+      _ballVx = (msg['vx'] as num?)?.toDouble() ?? _ballVx;
+      _ballVy = (msg['vy'] as num?)?.toDouble() ?? _ballVy;
+      _lastHitter = (msg['lh'] as num?)?.toInt() ?? _lastHitter;
+      if (idx != null && idx >= 0 && idx < _PongPowerUpType.values.length) {
+        final pType = _PongPowerUpType.values[idx];
+        _activatePowerUp(pType, broadcast: false);
+        if (pType == _PongPowerUpType.doubleFake) {
+          _fakeX = (msg['fx'] as num?)?.toDouble() ?? _fakeX;
+          _fakeY = (msg['fy'] as num?)?.toDouble() ?? _fakeY;
+          _fakeVx = (msg['fvx'] as num?)?.toDouble() ?? _fakeVx;
+          _fakeVy = (msg['fvy'] as num?)?.toDouble() ?? _fakeVy;
+        }
+      }
+      if (mounted) setState(() {});
+      return;
+    }
+
+    if (t == 'r') {
       _resetMatch();
+      if (_room.isHost) {
+        _broadcastServe(scoreChanged: false);
+      }
     }
   }
 
@@ -264,178 +438,194 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
       _powerBannerFrames--;
       if (_powerBannerFrames == 0) _powerBanner = null;
     }
+    if (_turboFrames > 0) _turboFrames--;
+    if (_curveFrames > 0) _curveFrames--;
+    if (_bigHostFrames > 0) _bigHostFrames--;
+    if (_bigGuestFrames > 0) _bigGuestFrames--;
 
-    if (_room.isHost) {
-      if (_turboFrames > 0) _turboFrames--;
-      if (_curveFrames > 0) _curveFrames--;
-      if (_bigHostFrames > 0) _bigHostFrames--;
-      if (_bigGuestFrames > 0) _bigGuestFrames--;
-
-      // Spawner de power-ups en zona media de la cancha
-      if (_orb == null) {
-        _orbCooldownFrames--;
-        if (_orbCooldownFrames <= 0) {
-          const types = _PongPowerUpType.values;
-          _orb = _PongOrb(
-            x: 0.22 + _rng.nextDouble() * 0.56,
-            y: 0.34 + _rng.nextDouble() * 0.32,
-            type: types[_rng.nextInt(types.length)],
-          );
-          _orbCooldownFrames = 310 + _rng.nextInt(140);
-        }
-      }
-
-      if (_room.isBotMode) {
-        final target = _ballVy < 0 ? _ballX : 0.5;
-        final gHalf = _guestHalfW;
-        _guestX = (_guestX + (target - _guestX).clamp(-0.0138, 0.0138))
-            .clamp(gHalf + 0.01, 0.99 - gHalf);
-      }
-
-      bool hitEvent = false;
-      bool scored = false;
-      String? triggeredPowerName;
-
-      if (_freezeFrames > 0) {
-        _freezeFrames--;
+    // Suavizado visual de la paleta rival + envío ligero de mi paleta (~20 Hz si se movió)
+    if (_room.isLiveP2P) {
+      if (_room.isHost) {
+        _guestX += (_netRivalX - _guestX) * 0.36;
       } else {
-        if (_curveFrames > 0) {
-          _ballVx += sin(_frame * 0.16) * 0.00055;
-        }
-
-        _ballX += _ballVx;
-        _ballY += _ballVy;
-        _ballAngle += _ballVx * 14 + _ballVy * 8;
-
-        if (_ballX < _ballR) {
-          _ballX = _ballR;
-          _ballVx = _ballVx.abs();
-          ref.read(audioServiceProvider).hapticLight();
-        } else if (_ballX > 1.0 - _ballR) {
-          _ballX = 1.0 - _ballR;
-          _ballVx = -_ballVx.abs();
-          ref.read(audioServiceProvider).hapticLight();
-        }
-
-        // Colisión con orbe de Power-Up
-        if (_orb != null) {
-          final dx = _ballX - _orb!.x;
-          final dy = _ballY - _orb!.y;
-          if (dx * dx + dy * dy <= 0.095 * 0.095) {
-            final type = _orb!.type;
-            _orb = null;
-            _activatePowerUp(type);
-            triggeredPowerName = _powerBanner;
-          }
-        }
-
-        // Movimiento de la bola falsa (si está activa)
-        if (_hasFakeBall) {
-          _fakeX += _fakeVx;
-          _fakeY += _fakeVy;
-          if (_fakeX < _ballR) {
-            _fakeX = _ballR;
-            _fakeVx = _fakeVx.abs();
-          } else if (_fakeX > 1.0 - _ballR) {
-            _fakeX = 1.0 - _ballR;
-            _fakeVx = -_fakeVx.abs();
-          }
-          if (_fakeY < 0.04 || _fakeY > 0.96) {
-            _hasFakeBall = false;
-          }
-        }
-
-        // Rebote paleta Host (abajo y = 0.90)
-        final hHalf = _hostHalfW;
-        if (_ballVy > 0 &&
-            _ballY >= 0.865 &&
-            _ballY <= 0.93 &&
-            (_ballX - _hostX).abs() <= hHalf + _ballR) {
-          final offset = ((_ballX - _hostX) / hHalf).clamp(-1.0, 1.0);
-          final maxSp = _turboFrames > 0 ? 0.036 : 0.029;
-          final nextSpeed =
-              (sqrt(_ballVx * _ballVx + _ballVy * _ballVy) * 1.055).clamp(0.012, maxSp);
-          final angle = -pi / 2 + offset * 0.95;
-          _ballVx = cos(angle) * nextSpeed;
-          _ballVy = sin(angle) * nextSpeed;
-          _ballY = 0.86;
-          _lastHitter = 1;
-          _rally++;
-          hitEvent = true;
-          ref.read(audioServiceProvider).playTap();
-        }
-
-        // Rebote paleta Guest (arriba y = 0.10)
-        final gHalf = _guestHalfW;
-        if (_ballVy < 0 &&
-            _ballY <= 0.135 &&
-            _ballY >= 0.07 &&
-            (_ballX - _guestX).abs() <= gHalf + _ballR) {
-          final offset = ((_ballX - _guestX) / gHalf).clamp(-1.0, 1.0);
-          final maxSp = _turboFrames > 0 ? 0.036 : 0.029;
-          final nextSpeed =
-              (sqrt(_ballVx * _ballVx + _ballVy * _ballVy) * 1.055).clamp(0.012, maxSp);
-          final angle = pi / 2 - offset * 0.95;
-          _ballVx = cos(angle) * nextSpeed;
-          _ballVy = sin(angle) * nextSpeed;
-          _ballY = 0.14;
-          _lastHitter = 2;
-          _rally++;
-          hitEvent = true;
-          ref.read(audioServiceProvider).playTap();
-        }
-
-        if (_ballY < -0.02) {
-          _hostScore++;
-          scored = true;
-          ref.read(audioServiceProvider).playCoin();
-          _serve(towardHost: false);
-          _checkWin();
-        } else if (_ballY > 1.02) {
-          _guestScore++;
-          scored = true;
-          ref.read(audioServiceProvider).playBomb();
-          _serve(towardHost: true);
-          _checkWin();
+        _hostX += (_netRivalX - _hostX) * 0.36;
+      }
+      if (_frame % 3 == 0) {
+        final mySharedX = _room.isHost ? _hostX : _guestX;
+        if ((mySharedX - _lastSentPaddleX).abs() >= 0.004) {
+          _lastSentPaddleX = mySharedX;
+          _room.send({'t': 'p', 'x': double.parse(mySharedX.toStringAsFixed(4))});
         }
       }
+    }
 
-      if (_room.isLiveP2P &&
-          (_frame % 2 == 0 || hitEvent || scored || triggeredPowerName != null)) {
-        _room.send({
-          't': 's',
-          'bx': double.parse(_ballX.toStringAsFixed(4)),
-          'by': double.parse(_ballY.toStringAsFixed(4)),
-          'vx': double.parse(_ballVx.toStringAsFixed(4)),
-          'vy': double.parse(_ballVy.toStringAsFixed(4)),
-          'hx': double.parse(_hostX.toStringAsFixed(4)),
-          's1': _hostScore,
-          's2': _guestScore,
-          'rl': _rally,
-          'f': _fruitKey,
-          'fz': _freezeFrames,
-          'tb': _turboFrames,
-          'cv': _curveFrames,
-          'bh': _bigHostFrames,
-          'bg': _bigGuestFrames,
-          'fk': _hasFakeBall ? 1 : 0,
-          if (_hasFakeBall) 'fx': double.parse(_fakeX.toStringAsFixed(4)),
-          if (_hasFakeBall) 'fy': double.parse(_fakeY.toStringAsFixed(4)),
-          if (_orb != null) 'ot': _orb!.type.index,
-          if (_orb != null) 'ox': double.parse(_orb!.x.toStringAsFixed(3)),
-          if (_orb != null) 'oy': double.parse(_orb!.y.toStringAsFixed(3)),
-          if (triggeredPowerName != null) 'pb': triggeredPowerName,
-          if (hitEvent) 'hit': 1,
-        });
+    // Spawner de power-ups (Host genera y notifica 1 sola vez por orbe)
+    if (_room.isHost && _orb == null) {
+      _orbCooldownFrames--;
+      if (_orbCooldownFrames <= 0) {
+        const types = _PongPowerUpType.values;
+        _orb = _PongOrb(
+          x: 0.22 + _rng.nextDouble() * 0.56,
+          y: 0.34 + _rng.nextDouble() * 0.32,
+          type: types[_rng.nextInt(types.length)],
+        );
+        _orbCooldownFrames = 310 + _rng.nextInt(140);
+        if (_room.isLiveP2P) {
+          _room.send({
+            't': 'orb',
+            'ot': _orb!.type.index,
+            'ox': double.parse(_orb!.x.toStringAsFixed(3)),
+            'oy': double.parse(_orb!.y.toStringAsFixed(3)),
+          });
+        }
+      }
+    }
+
+    // IA del Bot (solo en modo práctica Bot)
+    if (_room.isBotMode) {
+      final target = _ballVy < 0 ? _ballX : 0.5;
+      final gHalf = _guestHalfW;
+      _guestX = (_guestX + (target - _guestX).clamp(-0.0138, 0.0138))
+          .clamp(gHalf + 0.01, 0.99 - gHalf);
+    }
+
+    // Simulación 100% local a 60 FPS en AMBOS dispositivos (cero saltos ni lag visual)
+    if (_freezeFrames > 0) {
+      _freezeFrames--;
+    } else if (_waitingRivalSide) {
+      // Esperando el paquete de golpe/punto del rival en su extremo (dura ~100-200ms)
+      _waitingRivalFrames++;
+      // Respaldo de seguridad si un paquete se perdiera (>1.4s): Host resuelve limpio
+      if (_waitingRivalFrames > 88 && _room.isHost) {
+        _waitingRivalSide = false;
+        _waitingRivalFrames = 0;
+        _hostScore++;
+        _serve(towardHost: false);
+        _checkWin();
+        _broadcastServe(scoreChanged: true);
       }
     } else {
-      if (_freezeFrames <= 0) {
-        _ballX = (_ballX + _ballVx * 0.45).clamp(0.03, 0.97);
-        _ballY = (_ballY + _ballVy * 0.45).clamp(0.0, 1.0);
-        _ballAngle += _ballVx * 10;
+      if (_curveFrames > 0) {
+        _curvePhase += 0.16;
+        _ballVx += sin(_curvePhase) * 0.00052;
       }
-      if (_frame % 2 == 0) {
-        _room.send({'t': 'p', 'x': double.parse((1.0 - _myLocalX).toStringAsFixed(4))});
+
+      _ballX += _ballVx;
+      _ballY += _ballVy;
+      _ballAngle += _ballVx * 14 + _ballVy * 8;
+
+      if (_ballX < _ballR) {
+        _ballX = _ballR;
+        _ballVx = _ballVx.abs();
+        ref.read(audioServiceProvider).hapticLight();
+      } else if (_ballX > 1.0 - _ballR) {
+        _ballX = 1.0 - _ballR;
+        _ballVx = -_ballVx.abs();
+        ref.read(audioServiceProvider).hapticLight();
+      }
+
+      // Colisión con orbe de Power-Up (resuelta por el dueño actual del vuelo)
+      if (_orb != null && _iOwnBallNow) {
+        final dx = _ballX - _orb!.x;
+        final dy = _ballY - _orb!.y;
+        if (dx * dx + dy * dy <= 0.095 * 0.095) {
+          final type = _orb!.type;
+          _orb = null;
+          _activatePowerUp(type, broadcast: _room.isLiveP2P);
+        }
+      }
+
+      // Movimiento local de la bola falsa
+      if (_hasFakeBall) {
+        _fakeX += _fakeVx;
+        _fakeY += _fakeVy;
+        if (_fakeX < _ballR) {
+          _fakeX = _ballR;
+          _fakeVx = _fakeVx.abs();
+        } else if (_fakeX > 1.0 - _ballR) {
+          _fakeX = 1.0 - _ballR;
+          _fakeVx = -_fakeVx.abs();
+        }
+        if (_fakeY < 0.04 || _fakeY > 0.96) {
+          _hasFakeBall = false;
+        }
+      }
+
+      // ─── EXTREMO HOST (abajo y = 0.90) ─────────────────────────────────
+      if (_ballVy > 0) {
+        if (_room.isHost || _room.isBotMode) {
+          final hHalf = _hostHalfW;
+          if (_ballY >= 0.862 &&
+              _ballY <= 0.935 &&
+              (_ballX - _hostX).abs() <= hHalf + _ballR + 0.01) {
+            final offset = ((_ballX - _hostX) / hHalf).clamp(-1.0, 1.0);
+            final maxSp = _turboFrames > 0 ? 0.036 : 0.029;
+            final nextSpeed =
+                (sqrt(_ballVx * _ballVx + _ballVy * _ballVy) * 1.055).clamp(0.012, maxSp);
+            final angle = -pi / 2 + offset * 0.95;
+            _ballVx = cos(angle) * nextSpeed;
+            _ballVy = sin(angle) * nextSpeed;
+            _ballY = 0.858;
+            _lastHitter = 1;
+            _rally++;
+            ref.read(audioServiceProvider).playTap();
+            _broadcastHit();
+          } else if (_ballY > 1.02) {
+            _guestScore++;
+            ref.read(audioServiceProvider).playBomb();
+            _serve(towardHost: true);
+            _checkWin();
+            _broadcastServe(scoreChanged: true);
+          }
+        } else if (_ballY >= 0.885) {
+          // Soy Guest y la bola llegó a la paleta del Host: esperar su respuesta autoritativa
+          _ballY = 0.885;
+          _waitingRivalSide = true;
+          _waitingRivalFrames = 0;
+        }
+      }
+
+      // ─── EXTREMO GUEST (arriba y = 0.10) ───────────────────────────────
+      if (_ballVy < 0) {
+        if (!_room.isHost || _room.isBotMode) {
+          final gHalf = _guestHalfW;
+          if (_ballY <= 0.138 &&
+              _ballY >= 0.065 &&
+              (_ballX - _guestX).abs() <= gHalf + _ballR + 0.01) {
+            final offset = ((_ballX - _guestX) / gHalf).clamp(-1.0, 1.0);
+            final maxSp = _turboFrames > 0 ? 0.036 : 0.029;
+            final nextSpeed =
+                (sqrt(_ballVx * _ballVx + _ballVy * _ballVy) * 1.055).clamp(0.012, maxSp);
+            final angle = pi / 2 - offset * 0.95;
+            _ballVx = cos(angle) * nextSpeed;
+            _ballVy = sin(angle) * nextSpeed;
+            _ballY = 0.142;
+            _lastHitter = 2;
+            _rally++;
+            ref.read(audioServiceProvider).playTap();
+            if (!_room.isBotMode) {
+              _broadcastHit();
+            }
+          } else if (_ballY < -0.02) {
+            if (_room.isBotMode) {
+              _hostScore++;
+              ref.read(audioServiceProvider).playCoin();
+              _serve(towardHost: false);
+              _checkWin();
+            } else {
+              // Guest confirma limpio que no llegó -> avisa al Host para sumar y sacar
+              _waitingRivalSide = true;
+              _waitingRivalFrames = 0;
+              _seq++;
+              _room.send({'t': 'miss', 'seq': _seq});
+            }
+          }
+        } else if (_ballY <= 0.115) {
+          // Soy Host y la bola llegó a la paleta del Guest: esperar su golpe/fallo a 0ms en su móvil
+          _ballY = 0.115;
+          _waitingRivalSide = true;
+          _waitingRivalFrames = 0;
+        }
       }
     }
 
@@ -690,7 +880,7 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
                                         ),
                                       ),
 
-                                    // Pelota REAL con aura visual según Power-Up (hielo, turbo o curva)
+                                    // Pelota REAL con aura visual según Power-Up
                                     Positioned(
                                       left: bx * w - ballPx / 2,
                                       top: by * h - ballPx / 2,
@@ -763,6 +953,9 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
                 onRematch: () {
                   _room.send({'t': 'r'});
                   _resetMatch();
+                  if (_room.isHost) {
+                    _broadcastServe(scoreChanged: false);
+                  }
                 },
                 onExit: () => Navigator.of(context).pop(),
               ),
@@ -776,7 +969,6 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
     if (_finished || !_room.isReadyToPlay) return;
     final halfW = _room.isHost ? _hostHalfW : _guestHalfW;
     final clamped = nx.clamp(halfW + 0.01, 0.99 - halfW);
-    _myLocalX = clamped;
     if (_room.isHost) {
       _hostX = clamped;
     } else {
