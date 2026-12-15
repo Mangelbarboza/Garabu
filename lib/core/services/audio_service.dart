@@ -12,6 +12,9 @@ enum GarabuBgmTrack {
   principal2('audio/bgm_principal_2.mp3'),
   chill('audio/bgm_chill.mp3'),
   chaos('audio/bgm_caos.mp3'),
+  chaos2('audio/bgm_caos_2.mp3'),
+  chaos3('audio/bgm_caos_3.mp3'),
+  chaos4('audio/bgm_caos_4.mp3'),
   clouds('audio/bgm_nubes.mp3');
 
   final String assetPath;
@@ -116,6 +119,10 @@ class AudioService {
   int _musicSessionCounter = 0;
   int _activeGameSessionId = 0;
   GarabuBgmTrack? _currentGameTrack;
+
+  /// Nivel visual y táctil de Caos activo (0 = sin caos, 1..4 = Caos I..IV).
+  final ValueNotifier<int> chaosLevelNotifier = ValueNotifier<int>(0);
+  int get currentChaosLevel => chaosLevelNotifier.value;
 
   /// Un reproductor dedicado y precargado POR cada SFX:
   /// jamás vuelve a llamar `setSource(AssetSource)` en caliente, eliminando
@@ -396,6 +403,7 @@ class AudioService {
       GameMusicMode.chaos => GarabuBgmTrack.chaos,
     };
     _currentGameTrack = track;
+    chaosLevelNotifier.value = mode == GameMusicMode.chaos ? 1 : 0;
 
     _playOnFreshDeck(
       track: track,
@@ -406,18 +414,50 @@ class AudioService {
     return sessionId;
   }
 
-  /// Crossfade dinámico suave hacia `Caos` cuando un juego tranquilo/nubes se pone intenso.
-  void escalateToChaos(int sessionId) {
+  /// Crossfade dinámico suave hacia niveles progresivos de Caos (1..4) con vibración escalada
+  /// y efectos visuales reactivos en pantalla.
+  void setChaosLevel(int sessionId, int level) {
     if (_disposed || !_inGameMusic || sessionId != _activeGameSessionId) return;
-    if (_currentGameTrack == GarabuBgmTrack.chaos) return;
-    _currentGameTrack = GarabuBgmTrack.chaos;
+    final clamped = level.clamp(0, 4);
+    if (clamped == 0) {
+      chaosLevelNotifier.value = 0;
+      return;
+    }
+
+    final targetTrack = switch (clamped) {
+      1 => GarabuBgmTrack.chaos,
+      2 => GarabuBgmTrack.chaos2,
+      3 => GarabuBgmTrack.chaos3,
+      _ => GarabuBgmTrack.chaos4,
+    };
+
+    final prevLevel = chaosLevelNotifier.value;
+    if (clamped != prevLevel) {
+      chaosLevelNotifier.value = clamped;
+      if (clamped > prevLevel) {
+        triggerChaosHaptics(clamped);
+        if (clamped >= 3) {
+          playCombo();
+        } else {
+          playPowerUp();
+        }
+      }
+    }
+
+    if (_currentGameTrack == targetTrack) return;
+    _currentGameTrack = targetTrack;
 
     _playOnFreshDeck(
-      track: GarabuBgmTrack.chaos,
+      track: targetTrack,
       looping: true,
-      fadeInMs: 1400,
-      fadeOutOldMs: 1300,
+      fadeInMs: 1350,
+      fadeOutOldMs: 1250,
     );
+  }
+
+  /// Crossfade dinámico suave hacia `Caos` nivel 1 cuando un juego tranquilo/nubes se pone intenso.
+  void escalateToChaos(int sessionId) {
+    setChaosLevel(sessionId, 1);
   }
 
   /// Al salir de un minijuego, apaga suavemente su música y vuelve al modo Minecraft del menú.
@@ -425,6 +465,7 @@ class AudioService {
     if (_disposed || sessionId != _activeGameSessionId) return;
     _inGameMusic = false;
     _currentGameTrack = null;
+    chaosLevelNotifier.value = 0;
 
     for (final deck in [_deckA, _deckB]) {
       if (deck != null && deck.track != null) {
@@ -778,11 +819,42 @@ class AudioService {
     } catch (_) {}
   }
 
+  void hapticHeavy() {
+    if (!_settings.hapticsEnabled || kIsWeb) return;
+    try {
+      HapticFeedback.heavyImpact();
+    } catch (_) {}
+  }
+
+  /// Patrón rítmico de vibración escalado según el nivel de Caos (1..4).
+  void triggerChaosHaptics(int level) {
+    if (!_settings.hapticsEnabled || kIsWeb || level <= 0) return;
+    final clamped = level.clamp(1, 4);
+    if (clamped == 1) {
+      hapticMedium();
+      return;
+    }
+    () async {
+      for (int i = 0; i < clamped; i++) {
+        if (_disposed || chaosLevelNotifier.value < clamped) break;
+        if (clamped >= 3 || i == clamped - 1) {
+          hapticHeavy();
+        } else {
+          hapticMedium();
+        }
+        if (i < clamped - 1) {
+          await Future.delayed(Duration(milliseconds: clamped >= 4 ? 75 : 95));
+        }
+      }
+    }();
+  }
+
   void dispose() {
     _disposed = true;
     _fadeTicker?.cancel();
     _ambientTimer?.cancel();
     _engineActive = false;
+    chaosLevelNotifier.dispose();
     _deckA?.dispose();
     _deckB?.dispose();
     _enginePlayer?.dispose();
@@ -794,30 +866,42 @@ class AudioService {
 }
 
 /// Helper limpio para que cualquier minijuego gestione su música (Tranquilos, Nubes o Caos),
-/// escale dinámicamente a Caos cuando sube la dificultad y vuelva con fade suave al menú.
+/// escale dinámicamente por los 4 niveles de Caos y vuelva con fade suave al menú.
 class GameMusicHandle {
   final AudioService _audio;
   final GameMusicMode initialMode;
   int _sessionId;
-  bool _escalated = false;
+  int _chaosLevel;
 
-  GameMusicHandle._(this._audio, this.initialMode, this._sessionId);
+  GameMusicHandle._(this._audio, this.initialMode, this._sessionId, this._chaosLevel);
 
   factory GameMusicHandle.start(WidgetRef ref, GameMusicMode mode) {
     final audio = ref.read(audioServiceProvider);
     final id = audio.enterGameMusic(mode);
-    return GameMusicHandle._(audio, mode, id);
+    return GameMusicHandle._(
+      audio,
+      mode,
+      id,
+      mode == GameMusicMode.chaos ? 1 : 0,
+    );
   }
 
-  void escalateToChaos() {
-    if (_escalated || _sessionId == 0) return;
-    _escalated = true;
-    _audio.escalateToChaos(_sessionId);
+  int get chaosLevel => _chaosLevel;
+
+  /// Sube el nivel de Caos progresivamente (1 → 2 → 3 → 4) con crossfade, vibración y efectos visuales.
+  void setChaosLevel(int level) {
+    final clamped = level.clamp(1, 4);
+    if (clamped <= _chaosLevel || _sessionId == 0) return;
+    _chaosLevel = clamped;
+    _audio.setChaosLevel(_sessionId, clamped);
   }
+
+  void escalateToChaos() => setChaosLevel(1);
 
   void resetToInitial() {
-    if (!_escalated) return;
-    _escalated = false;
+    final baseLevel = initialMode == GameMusicMode.chaos ? 1 : 0;
+    if (_chaosLevel == baseLevel) return;
+    _chaosLevel = baseLevel;
     _sessionId = _audio.enterGameMusic(initialMode);
   }
 

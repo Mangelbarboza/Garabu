@@ -167,7 +167,15 @@ class _SaltoGarabuScreenState extends ConsumerState<SaltoGarabuScreen> {
       if (!p.passed && p.x < petX - 0.06) {
         p.passed = true;
         _score += 5;
-        if (_score >= 120) _music.escalateToChaos();
+        if (_score >= 420) {
+          _music.setChaosLevel(4);
+        } else if (_score >= 280) {
+          _music.setChaosLevel(3);
+        } else if (_score >= 170) {
+          _music.setChaosLevel(2);
+        } else if (_score >= 80) {
+          _music.setChaosLevel(1);
+        }
         if (!p.fruitCollected) {
           _playSingleScoreSound(isFruit: false);
         }

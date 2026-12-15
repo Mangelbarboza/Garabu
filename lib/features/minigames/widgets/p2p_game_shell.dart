@@ -378,6 +378,8 @@ class P2PRoomController {
 
   bool get isParkDuel => _parkDuel != null;
   bool get isSpectator => _parkDuel?.isSpectator ?? false;
+  void setChaosLevel(int level) => _music.setChaosLevel(level);
+  void resetMusic() => _music.resetToInitial();
 
   String get myUid =>
       ref.read(currentUserProvider)?.id ??

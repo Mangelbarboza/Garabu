@@ -216,7 +216,15 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
 
   void _spawnGarabuto() {
     final diff = _difficultyFactor;
-    if (diff >= 0.72) _music.escalateToChaos();
+    if (diff >= 1.80) {
+      _music.setChaosLevel(4);
+    } else if (diff >= 1.35) {
+      _music.setChaosLevel(3);
+    } else if (diff >= 0.90) {
+      _music.setChaosLevel(2);
+    } else if (diff >= 0.48) {
+      _music.setChaosLevel(1);
+    }
     final bombChance = (0.12 + diff * 0.08).clamp(0.12, 0.28);
     // Más probabilidad de corazón si faltan vidas
     final heartChance = _halfLives < _maxHalfLives ? 0.11 : 0.04;

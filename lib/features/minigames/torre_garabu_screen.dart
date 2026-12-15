@@ -130,7 +130,15 @@ class _TorreGarabuScreenState extends ConsumerState<TorreGarabuScreen> {
       ref.read(audioServiceProvider).playBounce();
     }
 
-    if (_stack.length >= 12) _music.escalateToChaos();
+    if (_stack.length >= 35) {
+      _music.setChaosLevel(4);
+    } else if (_stack.length >= 26) {
+      _music.setChaosLevel(3);
+    } else if (_stack.length >= 18) {
+      _music.setChaosLevel(2);
+    } else if (_stack.length >= 10) {
+      _music.setChaosLevel(1);
+    }
 
     setState(() {
       _stack.add(

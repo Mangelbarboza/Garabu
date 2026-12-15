@@ -468,7 +468,15 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
 
     if (result.pointsEarned > 0) {
       _score += result.pointsEarned;
-      if (_score >= 650) _music.escalateToChaos();
+      if (_score >= 3000 || result.createdWaterGlass) {
+        _music.setChaosLevel(4);
+      } else if (_score >= 1900) {
+        _music.setChaosLevel(3);
+      } else if (_score >= 1100) {
+        _music.setChaosLevel(2);
+      } else if (_score >= 500) {
+        _music.setChaosLevel(1);
+      }
       if (result.createdWaterGlass) {
         ref.read(audioServiceProvider).playPowerUp();
       } else if (result.mergedTiers.any((t) => t >= 4)) {

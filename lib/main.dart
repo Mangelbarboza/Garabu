@@ -6,6 +6,7 @@ import 'firebase_options.dart';
 import 'core/l10n/app_strings.dart';
 import 'core/services/audio_service.dart';
 import 'core/theme/garabu_theme.dart';
+import 'core/widgets/garabu_chaos_overlay.dart';
 import 'features/auth/data/auth_repository.dart';
 import 'features/auth/presentation/auth_screen.dart';
 import 'features/canvas/presentation/body_canvas_screen.dart';
@@ -101,12 +102,13 @@ class _GarabuAppState extends ConsumerState<GarabuApp> with WidgetsBindingObserv
         theme: GarabuTheme.lightTheme,
         builder: (context, child) {
           if (child == null) return const SizedBox.shrink();
-          final mq = MediaQuery.of(context);
-          final size = mq.size;
+          final wrappedChild = GarabuChaosOverlay(child: child);
+          final media = MediaQuery.of(context);
+          final size = media.size;
           final bool needsPortraitFrame =
               size.width > size.height || size.width > 500;
           if (!needsPortraitFrame) {
-            return child;
+            return wrappedChild;
           }
           final double targetWidth =
               (size.height * 0.48).clamp(360.0, 440.0).clamp(0.0, size.width);
@@ -129,8 +131,8 @@ class _GarabuAppState extends ConsumerState<GarabuApp> with WidgetsBindingObserv
                   ],
                 ),
                 child: MediaQuery(
-                  data: mq.copyWith(size: Size(targetWidth, targetHeight)),
-                  child: child,
+                  data: media.copyWith(size: Size(targetWidth, targetHeight)),
+                  child: wrappedChild,
                 ),
               ),
             ),

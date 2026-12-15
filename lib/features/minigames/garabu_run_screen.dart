@@ -334,7 +334,15 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
             ref.read(audioServiceProvider).playPowerUp();
           } else {
             _score += 15;
-            if (_score >= 220) _music.escalateToChaos();
+            if (_score >= 900) {
+              _music.setChaosLevel(4);
+            } else if (_score >= 620) {
+              _music.setChaosLevel(3);
+            } else if (_score >= 380) {
+              _music.setChaosLevel(2);
+            } else if (_score >= 180) {
+              _music.setChaosLevel(1);
+            }
             ref.read(audioServiceProvider).playCoin();
           }
         }

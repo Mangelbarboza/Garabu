@@ -123,7 +123,15 @@ class _EsquivaLluviaScreenState extends ConsumerState<EsquivaLluviaScreen> {
     _ticks++;
     if (_ticks % 18 == 0) _score++;
 
-    if (_ticks >= 900) _music.escalateToChaos();
+    if (_ticks >= 3100) {
+      _music.setChaosLevel(4);
+    } else if (_ticks >= 2200) {
+      _music.setChaosLevel(3);
+    } else if (_ticks >= 1400) {
+      _music.setChaosLevel(2);
+    } else if (_ticks >= 700) {
+      _music.setChaosLevel(1);
+    }
     final spawnEvery = max(14, 34 - (_ticks ~/ 280));
     if (_ticks % spawnEvery == 0) {
       _spawnHazard();

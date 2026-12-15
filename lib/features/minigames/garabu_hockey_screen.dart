@@ -514,6 +514,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
       setState(() {
         _matchFinished = false;
         _rewardClaimedForMatch = false;
+        _music.resetToInitial();
         _myLocalX = 0.5;
         _myLocalY = 0.82;
         _state.resetMatch((msg['f'] as String?) ?? _randomFruitKey());
@@ -713,6 +714,14 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   }
 
   void _checkMatchEnd() {
+    final topScore = max(_state.hostScore, _state.guestScore);
+    if (topScore >= 6) {
+      _music.setChaosLevel(4);
+    } else if (topScore >= 5) {
+      _music.setChaosLevel(3);
+    } else if (topScore >= 3) {
+      _music.setChaosLevel(2);
+    }
     if (_state.hostScore >= AirHockeyState.winScore ||
         _state.guestScore >= AirHockeyState.winScore) {
       _matchFinished = true;

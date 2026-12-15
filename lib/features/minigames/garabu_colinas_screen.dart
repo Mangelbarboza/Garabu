@@ -971,7 +971,15 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
     bool hudDirty = false;
     if (meters > _maxMeters) {
       _maxMeters = meters;
-      if (_maxMeters >= 1500) _music.escalateToChaos();
+      if (_maxMeters >= 5000) {
+        _music.setChaosLevel(4);
+      } else if (_maxMeters >= 3600) {
+        _music.setChaosLevel(3);
+      } else if (_maxMeters >= 2200) {
+        _music.setChaosLevel(2);
+      } else if (_maxMeters >= 1000) {
+        _music.setChaosLevel(1);
+      }
       hudDirty = true;
       final curStage = _maxMeters ~/ _biomeSpanMeters;
       if (curStage > _lastAnnouncedBiome) {

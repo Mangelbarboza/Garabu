@@ -117,7 +117,15 @@ class _ViboraFrutalScreenState extends ConsumerState<ViboraFrutalScreen> {
       _snake.insert(0, next);
       if (willEat) {
         _score += 15;
-        if (_snake.length >= 13) _music.escalateToChaos();
+        if (_snake.length >= 30) {
+          _music.setChaosLevel(4);
+        } else if (_snake.length >= 23) {
+          _music.setChaosLevel(3);
+        } else if (_snake.length >= 16) {
+          _music.setChaosLevel(2);
+        } else if (_snake.length >= 10) {
+          _music.setChaosLevel(1);
+        }
         if (_snake.length % 5 == 0) {
           ref.read(audioServiceProvider).playCombo();
         } else {

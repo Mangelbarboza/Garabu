@@ -109,6 +109,7 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
   }
 
   void _startGame() {
+    _music.resetToInitial();
     setState(() {
       _score = 0;
       _timeLeft = 30;
@@ -129,6 +130,11 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
       } else {
         setState(() {
           _timeLeft--;
+          if (_timeLeft <= 6 && (_isFeverMode || _score >= 380)) {
+            _music.setChaosLevel(4);
+          } else if (_timeLeft <= 12) {
+            _music.setChaosLevel(3);
+          }
           if (_isFeverMode && _laughMeter > 0.0) {
             _laughMeter = max(0.0, _laughMeter - 0.18);
             if (_laughMeter <= 0.0) {
@@ -229,6 +235,13 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
             ? (_isFeverMode ? 60 : 30)
             : (_isFeverMode ? 20 : 10);
         _score += points;
+        if (_score >= 520) {
+          _music.setChaosLevel(4);
+        } else if (_score >= 300) {
+          _music.setChaosLevel(3);
+        } else if (_score >= 140) {
+          _music.setChaosLevel(2);
+        }
 
         if (!_isFeverMode) {
           _laughMeter = (_laughMeter + (hitFlea.isGolden ? 0.28 : 0.16)).clamp(0.0, 1.0);
@@ -258,6 +271,7 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
 
   void _activateFeverMode() {
     _isFeverMode = true;
+    _music.setChaosLevel(_score >= 300 ? 3 : 2);
     ref.read(audioServiceProvider).playPowerUp();
     final renderBox = _petContainerKey.currentContext?.findRenderObject() as RenderBox?;
     final centerPos = renderBox != null

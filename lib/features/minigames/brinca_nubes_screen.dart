@@ -90,6 +90,7 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
 
   void _reset() {
     _loop?.cancel();
+    _music.resetToInitial();
     _platforms.clear();
     _hazards.clear();
     _altitudeMeters = 0.0;
@@ -254,6 +255,15 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
       _petY = 0.44;
       _altitudeMeters += shift * 62.0;
       _score += (shift * 38).round();
+      if (_altitudeMeters >= 1200) {
+        _music.setChaosLevel(4);
+      } else if (_altitudeMeters >= 850) {
+        _music.setChaosLevel(3);
+      } else if (_altitudeMeters >= 550) {
+        _music.setChaosLevel(2);
+      } else if (_altitudeMeters >= 280) {
+        _music.setChaosLevel(1);
+      }
       for (final p in _platforms) {
         p.y += shift;
       }

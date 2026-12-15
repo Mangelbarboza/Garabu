@@ -183,6 +183,7 @@ class _CortaFrutasScreenState extends ConsumerState<CortaFrutasScreen> {
 
   void _reset() {
     _loop?.cancel();
+    _music.resetToInitial();
     setState(() {
       _gameOver = false;
       _score = 0;
@@ -243,6 +244,14 @@ class _CortaFrutasScreenState extends ConsumerState<CortaFrutasScreen> {
   void _tick() {
     if (!mounted || _gameOver) return;
     _ticks++;
+
+    if (_score >= 450) {
+      _music.setChaosLevel(4);
+    } else if (_score >= 260) {
+      _music.setChaosLevel(3);
+    } else if (_score >= 120) {
+      _music.setChaosLevel(2);
+    }
 
     if (_ticks >= _nextWaveTick) {
       _spawnWave();

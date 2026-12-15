@@ -144,6 +144,7 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
 
   void _resetMatch() {
     _room.resetRewardFlag();
+    _room.resetMusic();
     setState(() {
       _seq = 0;
       _hostScore = 0;
@@ -627,6 +628,15 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
           _waitingRivalFrames = 0;
         }
       }
+    }
+
+    final maxGoals = max(_hostScore, _guestScore);
+    if (maxGoals >= 6 || _rally >= 16) {
+      _room.setChaosLevel(4);
+    } else if (maxGoals >= 5 || _rally >= 11) {
+      _room.setChaosLevel(3);
+    } else if (maxGoals >= 3 || _rally >= 6) {
+      _room.setChaosLevel(2);
     }
 
     setState(() {});
