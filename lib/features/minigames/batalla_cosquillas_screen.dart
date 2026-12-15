@@ -73,10 +73,12 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
   late AnimationController _fleaBounceController;
 
   final GlobalKey _petContainerKey = GlobalKey();
+  late final GameMusicHandle _music;
 
   @override
   void initState() {
     super.initState();
+    _music = GameMusicHandle.start(ref, GameMusicMode.chaos);
 
     _wiggleController = AnimationController(
       vsync: this,
@@ -102,6 +104,7 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
     _laughResetTimer?.cancel();
     _wiggleController.dispose();
     _fleaBounceController.dispose();
+    _music.dispose();
     super.dispose();
   }
 
@@ -211,7 +214,7 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
     }
 
     if (hitIndices.isNotEmpty) {
-      ref.read(audioServiceProvider).playPet();
+      ref.read(audioServiceProvider).playPop();
       hitIndices.sort((a, b) => b.compareTo(a));
 
       _isLaughingHard = true;
@@ -255,7 +258,7 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
 
   void _activateFeverMode() {
     _isFeverMode = true;
-    ref.read(audioServiceProvider).playWin();
+    ref.read(audioServiceProvider).playPowerUp();
     final renderBox = _petContainerKey.currentContext?.findRenderObject() as RenderBox?;
     final centerPos = renderBox != null
         ? Offset(renderBox.size.width / 2, renderBox.size.height * 0.25)

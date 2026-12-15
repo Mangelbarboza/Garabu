@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../auth/data/auth_repository.dart';
 import '../canvas/presentation/widgets/drawing_canvas.dart';
+import '../../core/services/audio_service.dart';
 import '../../core/theme/garabu_theme.dart';
 import '../../core/widgets/notebook_background.dart';
 import '../lobby/data/lobby_repository.dart';
@@ -99,10 +100,12 @@ class _DibujaAdivinaScreenState extends ConsumerState<DibujaAdivinaScreen> {
   // Estado del adivinador
   final List<String> _guessAttempts = [];
   bool _hasGuessedCorrectly = false;
+  late final GameMusicHandle _music;
 
   @override
   void initState() {
     super.initState();
+    _music = GameMusicHandle.start(ref, GameMusicMode.chill);
     _initGameMode();
   }
 
@@ -150,6 +153,7 @@ class _DibujaAdivinaScreenState extends ConsumerState<DibujaAdivinaScreen> {
   void dispose() {
     _drawTimer?.cancel();
     _guessController.dispose();
+    _music.dispose();
     super.dispose();
   }
 

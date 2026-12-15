@@ -288,6 +288,7 @@ class _P2P2v2TiraCuerdaScreenState extends ConsumerState<P2P2v2TiraCuerdaScreen>
   @override
   void initState() {
     super.initState();
+    _music = GameMusicHandle.start(ref, GameMusicMode.chaos);
     _session = ParkDuelBridge.consumeForGame('p2p_2v2_tira_cuerda');
     _msgSub = _session?.incomingMessages.listen(_onMsg);
     _endSub = _session?.onEnded.listen((_) {
@@ -295,6 +296,8 @@ class _P2P2v2TiraCuerdaScreenState extends ConsumerState<P2P2v2TiraCuerdaScreen>
     });
     _tick = Timer.periodic(const Duration(milliseconds: 33), (_) => _onTick());
   }
+
+  late final GameMusicHandle _music;
 
   @override
   void dispose() {
@@ -304,6 +307,7 @@ class _P2P2v2TiraCuerdaScreenState extends ConsumerState<P2P2v2TiraCuerdaScreen>
     _msgSub?.cancel();
     _endSub?.cancel();
     _session?.leave();
+    _music.dispose();
     super.dispose();
   }
 
@@ -711,6 +715,7 @@ class _P2P2v2GuerraFrutasScreenState extends ConsumerState<P2P2v2GuerraFrutasScr
   @override
   void initState() {
     super.initState();
+    _music = GameMusicHandle.start(ref, GameMusicMode.chaos);
     _fruits = decodePetFruits(widget.pet);
     _session = ParkDuelBridge.consumeForGame('p2p_2v2_guerra_frutas');
     _msgSub = _session?.incomingMessages.listen(_onMsg);
@@ -720,6 +725,8 @@ class _P2P2v2GuerraFrutasScreenState extends ConsumerState<P2P2v2GuerraFrutasScr
     _loop = Timer.periodic(const Duration(milliseconds: 20), (_) => _onTick());
   }
 
+  late final GameMusicHandle _music;
+
   @override
   void dispose() {
     _loop?.cancel();
@@ -728,6 +735,7 @@ class _P2P2v2GuerraFrutasScreenState extends ConsumerState<P2P2v2GuerraFrutasScr
     _msgSub?.cancel();
     _endSub?.cancel();
     _session?.leave();
+    _music.dispose();
     super.dispose();
   }
 
@@ -1104,6 +1112,7 @@ class _P2P2v2HockeyDoblesScreenState extends ConsumerState<P2P2v2HockeyDoblesScr
   @override
   void initState() {
     super.initState();
+    _music = GameMusicHandle.start(ref, GameMusicMode.chaos);
     _fruits = decodePetFruits(widget.pet);
     _fruitKey = _k2v2Fruits[_rng.nextInt(_k2v2Fruits.length)];
     _session = ParkDuelBridge.consumeForGame('p2p_2v2_hockey');
@@ -1114,6 +1123,8 @@ class _P2P2v2HockeyDoblesScreenState extends ConsumerState<P2P2v2HockeyDoblesScr
     _loop = Timer.periodic(const Duration(milliseconds: 16), (_) => _onTick());
   }
 
+  late final GameMusicHandle _music;
+
   @override
   void dispose() {
     _loop?.cancel();
@@ -1122,6 +1133,7 @@ class _P2P2v2HockeyDoblesScreenState extends ConsumerState<P2P2v2HockeyDoblesScr
     _msgSub?.cancel();
     _endSub?.cancel();
     _session?.leave();
+    _music.dispose();
     super.dispose();
   }
 

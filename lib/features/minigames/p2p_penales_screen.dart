@@ -115,7 +115,7 @@ class _P2PPenalesScreenState extends ConsumerState<P2PPenalesScreen>
 
   void _pickZone(int zone) {
     if (!_room.isReadyToPlay || _finished || _revealing || _myChoice != null) return;
-    ref.read(audioServiceProvider).playTap();
+    ref.read(audioServiceProvider).playWhoosh();
     setState(() => _myChoice = zone);
 
     if (_room.isBotMode) {
@@ -146,7 +146,7 @@ class _P2PPenalesScreenState extends ConsumerState<P2PPenalesScreen>
     });
 
     if ((isGoal && _amShooter) || (!isGoal && !_amShooter)) {
-      ref.read(audioServiceProvider).playCoin();
+      ref.read(audioServiceProvider).playWhistle();
     } else {
       ref.read(audioServiceProvider).playBomb();
     }

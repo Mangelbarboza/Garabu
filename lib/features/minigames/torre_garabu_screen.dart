@@ -52,21 +52,25 @@ class _TorreGarabuScreenState extends ConsumerState<TorreGarabuScreen> {
   double _movingLeft = 0.0;
   double _movingWidth = 0.56;
   double _dir = 1.0;
+  late final GameMusicHandle _music;
 
   @override
   void initState() {
     super.initState();
+    _music = GameMusicHandle.start(ref, GameMusicMode.chill);
     _reset();
   }
 
   @override
   void dispose() {
     _loop?.cancel();
+    _music.dispose();
     super.dispose();
   }
 
   void _reset() {
     _loop?.cancel();
+    _music.resetToInitial();
     setState(() {
       _gameOver = false;
       _score = 0;
@@ -115,7 +119,7 @@ class _TorreGarabuScreenState extends ConsumerState<TorreGarabuScreen> {
     if (isPerfect) {
       _perfectStreak++;
       _score += 20 + (_perfectStreak * 5);
-      ref.read(audioServiceProvider).playWin();
+      ref.read(audioServiceProvider).playCombo();
       _showPerfectFlash = true;
       Future.delayed(const Duration(milliseconds: 500), () {
         if (mounted) setState(() => _showPerfectFlash = false);
@@ -123,8 +127,10 @@ class _TorreGarabuScreenState extends ConsumerState<TorreGarabuScreen> {
     } else {
       _perfectStreak = 0;
       _score += 10;
-      ref.read(audioServiceProvider).playMerge();
+      ref.read(audioServiceProvider).playBounce();
     }
+
+    if (_stack.length >= 12) _music.escalateToChaos();
 
     setState(() {
       _stack.add(
@@ -143,7 +149,7 @@ class _TorreGarabuScreenState extends ConsumerState<TorreGarabuScreen> {
     if (_gameOver) return;
     _gameOver = true;
     _loop?.cancel();
-    ref.read(audioServiceProvider).playBomb();
+    ref.read(audioServiceProvider).playCrack();
     setState(() {});
     finishSoloMinigame(
       context: context,

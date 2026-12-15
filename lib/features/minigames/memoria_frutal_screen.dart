@@ -38,12 +38,20 @@ class _MemoriaFrutalScreenState extends ConsumerState<MemoriaFrutalScreen> {
   int _score = 0;
   int _streak = 0;
   int _tries = 0;
+  late final GameMusicHandle _music;
 
   @override
   void initState() {
     super.initState();
     _fruits = decodePetFruits(widget.pet);
+    _music = GameMusicHandle.start(ref, GameMusicMode.chill);
     _reset();
+  }
+
+  @override
+  void dispose() {
+    _music.dispose();
+    super.dispose();
   }
 
   void _reset() {
@@ -64,7 +72,7 @@ class _MemoriaFrutalScreenState extends ConsumerState<MemoriaFrutalScreen> {
     final card = _cards[index];
     if (card.revealed || card.matched) return;
 
-    ref.read(audioServiceProvider).playTap();
+    ref.read(audioServiceProvider).playPop();
     setState(() => card.revealed = true);
 
     if (_firstIndex == null) {
@@ -77,7 +85,7 @@ class _MemoriaFrutalScreenState extends ConsumerState<MemoriaFrutalScreen> {
     if (first.pairId == card.pairId) {
       _streak++;
       _score += 30 + (_streak * 10);
-      ref.read(audioServiceProvider).playMerge();
+      ref.read(audioServiceProvider).playCombo();
       setState(() {
         first.matched = true;
         card.matched = true;

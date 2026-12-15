@@ -230,7 +230,7 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
   }
 
   void _activatePowerUp(_PongPowerUpType type, {bool broadcast = false}) {
-    ref.read(audioServiceProvider).playMerge();
+    ref.read(audioServiceProvider).playPowerUp();
     _powerBannerFrames = 95;
     switch (type) {
       case _PongPowerUpType.doubleFake:
@@ -333,7 +333,7 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
         _ballY = (_ballY + _ballVy * catchupFrames).clamp(0.12, 0.88);
       }
 
-      ref.read(audioServiceProvider).playTap();
+      ref.read(audioServiceProvider).playBounce();
       if (mounted) setState(() {});
       return;
     }
@@ -568,7 +568,7 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
             _ballY = 0.858;
             _lastHitter = 1;
             _rally++;
-            ref.read(audioServiceProvider).playTap();
+            ref.read(audioServiceProvider).playBounce();
             _broadcastHit();
           } else if (_ballY > 1.02) {
             _guestScore++;
@@ -602,7 +602,7 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
             _ballY = 0.142;
             _lastHitter = 2;
             _rally++;
-            ref.read(audioServiceProvider).playTap();
+            ref.read(audioServiceProvider).playBounce();
             if (!_room.isBotMode) {
               _broadcastHit();
             }

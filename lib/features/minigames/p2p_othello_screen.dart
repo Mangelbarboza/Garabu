@@ -143,7 +143,7 @@ class _P2POthelloScreenState extends ConsumerState<P2POthelloScreen> {
     final flips = getOthelloFlips(_board, idx, player);
     if (flips.isEmpty) return;
 
-    ref.read(audioServiceProvider).playMerge();
+    ref.read(audioServiceProvider).playClack();
     setState(() {
       _board[idx] = player;
       for (final f in flips) {

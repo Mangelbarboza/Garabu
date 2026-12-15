@@ -127,7 +127,7 @@ class _P2PDueloReflejosScreenState extends ConsumerState<P2PDueloReflejosScreen>
       _goShownAt = DateTime.now();
     });
     _room.send({'t': 'go', 'f': fruit});
-    ref.read(audioServiceProvider).playTap();
+    ref.read(audioServiceProvider).playWhistle();
 
     if (_room.isBotMode) {
       final botMs = 260 + _rng.nextInt(260);

@@ -280,6 +280,7 @@ class P2PRoomController {
 
   P2PGameSession? _session;
   final ParkDuelSession? _parkDuel;
+  late final GameMusicHandle _music;
   StreamSubscription<Map<String, dynamic>>? _parkDuelMsgSub;
   StreamSubscription<void>? _parkDuelEndSub;
   P2PConnectionState state = P2PConnectionState.idle;
@@ -351,6 +352,17 @@ class P2PRoomController {
     onMessage(msg);
   }
 
+  static GameMusicMode _musicModeForGame(String key) {
+    if (key == 'garabu_hockey' ||
+        key == 'p2p_pong' ||
+        key == 'p2p_duelo_reflejos' ||
+        key == 'p2p_tiro_blanco' ||
+        key.startsWith('p2p_2v2_')) {
+      return GameMusicMode.chaos;
+    }
+    return GameMusicMode.chill;
+  }
+
   P2PRoomController({
     required this.ref,
     required this.couple,
@@ -360,7 +372,9 @@ class P2PRoomController {
     required this.onMessage,
     required this.onLiveConnected,
     required this.onStartBot,
-  }) : _parkDuel = ParkDuelBridge.consumeForGame(gameKey);
+  }) : _parkDuel = ParkDuelBridge.consumeForGame(gameKey) {
+    _music = GameMusicHandle.start(ref, _musicModeForGame(gameKey));
+  }
 
   bool get isParkDuel => _parkDuel != null;
   bool get isSpectator => _parkDuel?.isSpectator ?? false;
@@ -551,6 +565,7 @@ class P2PRoomController {
     _parkDuelPingSub?.cancel();
     _parkDuel?.leave();
     _session?.dispose();
+    _music.dispose();
   }
 }
 

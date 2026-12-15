@@ -362,6 +362,7 @@ class _P2PBatallaNavalScreenState extends ConsumerState<P2PBatallaNavalScreen>
 
   void _fireAt(int idx) {
     if (!_isMyTurn || _myShotsOnEnemy[idx] != 0) return;
+    ref.read(audioServiceProvider).playWhoosh();
 
     if (_room.isBotMode) {
       final isHit = _botFleet[idx] != 0;

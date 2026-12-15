@@ -47,21 +47,25 @@ class _EsquivaLluviaScreenState extends ConsumerState<EsquivaLluviaScreen> {
   Offset _petPos = const Offset(0.5, 0.5);
   final List<_ArenaHazard> _objects = [];
   bool _invulnerable = false;
+  late final GameMusicHandle _music;
 
   @override
   void initState() {
     super.initState();
+    _music = GameMusicHandle.start(ref, GameMusicMode.clouds);
     _reset();
   }
 
   @override
   void dispose() {
     _loop?.cancel();
+    _music.dispose();
     super.dispose();
   }
 
   void _reset() {
     _loop?.cancel();
+    _music.resetToInitial();
     setState(() {
       _gameOver = false;
       _score = 0;
@@ -119,6 +123,7 @@ class _EsquivaLluviaScreenState extends ConsumerState<EsquivaLluviaScreen> {
     _ticks++;
     if (_ticks % 18 == 0) _score++;
 
+    if (_ticks >= 900) _music.escalateToChaos();
     final spawnEvery = max(14, 34 - (_ticks ~/ 280));
     if (_ticks % spawnEvery == 0) {
       _spawnHazard();
@@ -139,7 +144,7 @@ class _EsquivaLluviaScreenState extends ConsumerState<EsquivaLluviaScreen> {
         toRemove.add(obj);
         if (obj.isStar) {
           _score += 25;
-          ref.read(audioServiceProvider).playCoin();
+          ref.read(audioServiceProvider).playPowerUp();
         } else if (!_invulnerable) {
           _lives--;
           ref.read(audioServiceProvider).playBomb();

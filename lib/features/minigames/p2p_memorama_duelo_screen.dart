@@ -144,7 +144,7 @@ class _P2PMemoramaDueloScreenState extends ConsumerState<P2PMemoramaDueloScreen>
     if (_finished || _locked || _turn != player) return;
     if (idx < 0 || idx >= _deck.length || _matched[idx] || _flipped.contains(idx)) return;
 
-    ref.read(audioServiceProvider).playTap();
+    ref.read(audioServiceProvider).playPop();
     if (_room.isBotMode && _rng.nextDouble() < 0.72) {
       _botMemory[idx] = _deck[idx];
     }
@@ -169,7 +169,7 @@ class _P2PMemoramaDueloScreenState extends ConsumerState<P2PMemoramaDueloScreen>
             } else {
               _guestPairs++;
             }
-            ref.read(audioServiceProvider).playCoin();
+            ref.read(audioServiceProvider).playCombo();
           } else {
             _turn = player == 1 ? 2 : 1;
           }

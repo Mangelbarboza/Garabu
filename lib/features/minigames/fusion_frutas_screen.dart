@@ -344,10 +344,12 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
   StreamSubscription<dynamic>? _tiltSub;
   double _tiltGx = 0.0;
   double _tiltGy = 1050.0;
+  late final GameMusicHandle _music;
 
   @override
   void initState() {
     super.initState();
+    _music = GameMusicHandle.start(ref, GameMusicMode.chill);
     for (final tier in kSuikaTiers) {
       final raw = widget.pet.drawnFruits[tier.key];
       if (raw != null && raw.isNotEmpty) {
@@ -387,6 +389,7 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
   void dispose() {
     _tiltSub?.cancel();
     _tickTimer?.cancel();
+    _music.dispose();
     super.dispose();
   }
 
@@ -401,6 +404,7 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
 
   void _resetGame() {
     _tickTimer?.cancel();
+    _music.resetToInitial();
     setState(() {
       _bodies.clear();
       _popups.clear();
@@ -430,7 +434,7 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
 
     final spec = kSuikaTiers[_currentTier];
     final clampedX = _aimX.clamp(spec.radius + 2, _boardWidth - spec.radius - 2);
-    ref.read(audioServiceProvider).playTap();
+    ref.read(audioServiceProvider).playPop();
 
     setState(() {
       _bodies.add(
@@ -464,8 +468,11 @@ class _FusionFrutasScreenState extends ConsumerState<FusionFrutasScreen> {
 
     if (result.pointsEarned > 0) {
       _score += result.pointsEarned;
+      if (_score >= 650) _music.escalateToChaos();
       if (result.createdWaterGlass) {
-        ref.read(audioServiceProvider).playWin();
+        ref.read(audioServiceProvider).playPowerUp();
+      } else if (result.mergedTiers.any((t) => t >= 4)) {
+        ref.read(audioServiceProvider).playCombo();
       } else {
         ref.read(audioServiceProvider).playMerge();
       }

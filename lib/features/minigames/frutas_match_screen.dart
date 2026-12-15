@@ -107,11 +107,13 @@ class _FrutasMatchScreenState extends ConsumerState<FrutasMatchScreen>
   Offset? _panStartPos;
   int? _panStartIdx;
   bool _panSwapped = false;
+  late final GameMusicHandle _music;
 
   @override
   void initState() {
     super.initState();
     _fruits = decodePetFruits(widget.pet);
+    _music = GameMusicHandle.start(ref, GameMusicMode.chill);
     _swapController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 165),
@@ -127,6 +129,7 @@ class _FrutasMatchScreenState extends ConsumerState<FrutasMatchScreen>
   void dispose() {
     _swapController.dispose();
     _burstController.dispose();
+    _music.dispose();
     super.dispose();
   }
 
@@ -268,7 +271,7 @@ class _FrutasMatchScreenState extends ConsumerState<FrutasMatchScreen>
       _swapA = first;
       _swapB = second;
     });
-    ref.read(audioServiceProvider).hapticSelection();
+    ref.read(audioServiceProvider).playWhoosh();
 
     // 1. Animación real de intercambio deslizándose las dos fichitas
     await _swapController.forward(from: 0.0);
@@ -342,11 +345,13 @@ class _FrutasMatchScreenState extends ConsumerState<FrutasMatchScreen>
       final bonus = expanded.length > currentClear.length ? 30 : 0;
       _score += expanded.length * 12 * combo + bonus;
 
-      if (combo >= 2 || expanded.length >= 5) {
-        ref.read(audioServiceProvider).playWin();
+      if (currentSpawned.isNotEmpty) {
+        ref.read(audioServiceProvider).playPowerUp();
+      } else if (combo >= 2 || expanded.length >= 5) {
+        ref.read(audioServiceProvider).playCombo();
         ref.read(audioServiceProvider).hapticMedium();
       } else {
-        ref.read(audioServiceProvider).playMerge();
+        ref.read(audioServiceProvider).playPop();
         ref.read(audioServiceProvider).hapticSelection();
       }
 

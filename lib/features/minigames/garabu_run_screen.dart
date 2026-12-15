@@ -88,11 +88,13 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
   final List<_RunnerItem> _items = [];
   final List<_DustParticle> _dust = [];
   int _nextSpawnTicks = 50;
+  late final GameMusicHandle _music;
 
   @override
   void initState() {
     super.initState();
     _fruits = decodePetFruits(widget.pet);
+    _music = GameMusicHandle.start(ref, GameMusicMode.chill);
     _reset();
   }
 
@@ -100,12 +102,14 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
   void dispose() {
     _loop?.cancel();
     _swipeDuckTimer?.cancel();
+    _music.dispose();
     super.dispose();
   }
 
   void _reset() {
     _loop?.cancel();
     _swipeDuckTimer?.cancel();
+    _music.resetToInitial();
     setState(() {
       _lives = _maxLives;
       _invulnTicks = 0;
@@ -129,7 +133,7 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
     if (_gameOver || _jumpsUsed >= 2) return;
     _isSwipeDucking = false;
     _swipeDuckTimer?.cancel();
-    ref.read(audioServiceProvider).playTap();
+    ref.read(audioServiceProvider).playJump();
     _spawnDustBurst(count: 4, isJump: true);
     setState(() {
       _vy = _jumpsUsed == 0 ? 15.2 : 12.6;
@@ -139,6 +143,7 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
 
   void _triggerSwipeDuck() {
     if (_gameOver) return;
+    ref.read(audioServiceProvider).playWhoosh();
     if (_petJumpY > 4.0) {
       // Caída rápida si desliza abajo en el aire
       _vy = min(_vy, -14.0);
@@ -326,9 +331,10 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
           it.collected = true;
           if (it.isHeart) {
             _lives = min(_maxLives, _lives + 1);
-            ref.read(audioServiceProvider).playWin();
+            ref.read(audioServiceProvider).playPowerUp();
           } else {
             _score += 15;
+            if (_score >= 220) _music.escalateToChaos();
             ref.read(audioServiceProvider).playCoin();
           }
         }

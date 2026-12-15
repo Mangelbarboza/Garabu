@@ -389,6 +389,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
   late Map<String, Uint8List> _decodedFruits;
   final Map<String, ui.Image> _fruitUiImages = {};
   late final AudioService _audio;
+  late final GameMusicHandle _music;
   Ticker? _ticker;
   Duration _lastElapsed = Duration.zero;
 
@@ -447,6 +448,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
   void initState() {
     super.initState();
     _audio = ref.read(audioServiceProvider);
+    _music = GameMusicHandle.start(ref, GameMusicMode.chill);
     _decodedFruits = decodePetFruits(widget.pet);
     _decodeFruitUiImages();
     _cachedPetDriver = RepaintBoundary(
@@ -534,6 +536,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
 
   void _reset({bool notify = true}) {
     _ticker?.stop();
+    _music.resetToInitial();
     _lastElapsed = Duration.zero;
     _gameOver = false;
     _gasPointers.clear();
@@ -713,7 +716,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
             _vy = max(_vy, 145.0 * kick);
             _angVel += (hz.type == HillHazardType.log ? 2.6 : 2.0) * kick;
             _vx *= 0.80;
-            ref.read(audioServiceProvider).playTap();
+            ref.read(audioServiceProvider).playCrack();
           }
           break;
         case HillHazardType.pothole:
@@ -725,7 +728,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
             _vx *= 0.72;
             _vy = max(_vy, 110.0 * jolt);
             _angVel -= 2.5 * jolt;
-            ref.read(audioServiceProvider).playTap();
+            ref.read(audioServiceProvider).playCrack();
             final s = ref.read(appStringsProvider);
             _popups.add(_FloatingText(
               screenX: 0.42,
@@ -813,7 +816,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
         final flips = (_airFlipAccum.abs() / (pi * 1.75)).floor().clamp(1, 3);
         final bonus = flips * 100;
         _bonusPoints += bonus;
-        ref.read(audioServiceProvider).playWin();
+        ref.read(audioServiceProvider).playCombo();
         final s = ref.read(appStringsProvider);
         _popups.add(_FloatingText(
           screenX: 0.44,
@@ -968,6 +971,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
     bool hudDirty = false;
     if (meters > _maxMeters) {
       _maxMeters = meters;
+      if (_maxMeters >= 1500) _music.escalateToChaos();
       hudDirty = true;
       final curStage = _maxMeters ~/ _biomeSpanMeters;
       if (curStage > _lastAnnouncedBiome) {
@@ -1019,7 +1023,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
       }
     }
     if (pickedFuelThisFrame) {
-      ref.read(audioServiceProvider).playWin();
+      ref.read(audioServiceProvider).playPowerUp();
     }
     if (pickedFruitThisFrame) {
       ref.read(audioServiceProvider).playCoin();
@@ -1080,6 +1084,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
   void dispose() {
     _ticker?.dispose();
     _audio.stopEngineLoop();
+    _music.dispose();
     for (final img in _fruitUiImages.values) {
       img.dispose();
     }

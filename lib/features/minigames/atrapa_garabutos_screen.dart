@@ -144,6 +144,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
   @override
   void initState() {
     super.initState();
+    _music = GameMusicHandle.start(ref, GameMusicMode.chill);
     for (final key in kRequiredFruitGameKeys) {
       final raw = widget.pet.drawnFruits[key];
       if (raw != null && raw.isNotEmpty) {
@@ -156,11 +157,14 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
     _startGame();
   }
 
+  late final GameMusicHandle _music;
+
   @override
   void dispose() {
     _gameTimer?.cancel();
     _stopwatchTimer?.cancel();
     _reactionResetTimer?.cancel();
+    _music.dispose();
     super.dispose();
   }
 
@@ -176,6 +180,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
   }
 
   void _startGame() {
+    _music.resetToInitial();
     _score = 0;
     _halfLives = _maxHalfLives;
     _elapsedSeconds = 0;
@@ -211,6 +216,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
 
   void _spawnGarabuto() {
     final diff = _difficultyFactor;
+    if (diff >= 0.72) _music.escalateToChaos();
     final bombChance = (0.12 + diff * 0.08).clamp(0.12, 0.28);
     // Más probabilidad de corazón si faltan vidas
     final heartChance = _halfLives < _maxHalfLives ? 0.11 : 0.04;
@@ -288,7 +294,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
               triggerGameOver = true;
             }
           } else if (item.type == GarabutoType.heart) {
-            ref.read(audioServiceProvider).playCoin();
+            ref.read(audioServiceProvider).playPowerUp();
             if (_halfLives < _maxHalfLives) {
               _halfLives = min(_maxHalfLives, _halfLives + 2);
               _popups.add(ScorePopup(
@@ -307,9 +313,9 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
             _petReactionEmotion = PetEmotion.happy;
           } else {
             if (item.type == GarabutoType.star) {
-              ref.read(audioServiceProvider).playCoin();
+              ref.read(audioServiceProvider).playCombo();
             } else {
-              ref.read(audioServiceProvider).playMerge();
+              ref.read(audioServiceProvider).playPop();
             }
             _score += item.points;
             _petReactionEmotion = PetEmotion.happy;
@@ -325,7 +331,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
         // Si se pasa una fruta sin atraparla, resta medio corazón (2 frutas perdidas = 1 corazón entero)
         if (item.type == GarabutoType.fruit) {
           _halfLives = max(0, _halfLives - 1);
-          ref.read(audioServiceProvider).playTap();
+          ref.read(audioServiceProvider).playCrack();
           _petReactionEmotion = PetEmotion.sad;
           _popups.add(ScorePopup(
             position: Offset(item.x.clamp(0.12, 0.88), 0.90),

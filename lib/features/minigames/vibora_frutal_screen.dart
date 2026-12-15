@@ -36,22 +36,26 @@ class _ViboraFrutalScreenState extends ConsumerState<ViboraFrutalScreen> {
   Point<int> _nextDir = const Point(1, 0);
   Point<int> _food = const Point(8, 6);
   String _foodKey = 'manzana';
+  late final GameMusicHandle _music;
 
   @override
   void initState() {
     super.initState();
     _fruits = decodePetFruits(widget.pet);
+    _music = GameMusicHandle.start(ref, GameMusicMode.chill);
     _reset();
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _music.dispose();
     super.dispose();
   }
 
   void _reset() {
     _timer?.cancel();
+    _music.resetToInitial();
     setState(() {
       _gameOver = false;
       _score = 0;
@@ -113,7 +117,12 @@ class _ViboraFrutalScreenState extends ConsumerState<ViboraFrutalScreen> {
       _snake.insert(0, next);
       if (willEat) {
         _score += 15;
-        ref.read(audioServiceProvider).playCoin();
+        if (_snake.length >= 13) _music.escalateToChaos();
+        if (_snake.length % 5 == 0) {
+          ref.read(audioServiceProvider).playCombo();
+        } else {
+          ref.read(audioServiceProvider).playPop();
+        }
         _spawnFood();
         _startTickTimer();
       } else {

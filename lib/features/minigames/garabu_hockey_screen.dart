@@ -250,6 +250,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
 
   final AirHockeyState _state = AirHockeyState();
   final List<_HitSpark> _sparks = [];
+  late final GameMusicHandle _music;
 
   P2PGameSession? _p2p;
   ParkDuelSession? _parkDuel;
@@ -350,6 +351,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   @override
   void initState() {
     super.initState();
+    _music = GameMusicHandle.start(ref, GameMusicMode.chaos);
     _parkDuel = ParkDuelBridge.consumeForGame('garabu_hockey');
     _fruits = decodePetFruits(widget.pet);
     _state.resetMatch(_randomFruitKey());
@@ -368,6 +370,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
     _parkDuelPingSub?.cancel();
     _parkDuel?.leave();
     _p2p?.dispose();
+    _music.dispose();
     super.dispose();
   }
 
@@ -496,11 +499,11 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
       }
 
       if (msg['hit'] == 1) {
-        ref.read(audioServiceProvider).playTap();
+        ref.read(audioServiceProvider).playBounce();
       }
       if (scoreChanged) {
         if (_state.guestScore > prevS2) {
-          ref.read(audioServiceProvider).playCoin();
+          ref.read(audioServiceProvider).playWhistle();
         } else {
           ref.read(audioServiceProvider).playBomb();
         }
@@ -546,7 +549,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
 
       final events = stepAirHockeyPhysics(_state);
       if (events.malletHit) {
-        ref.read(audioServiceProvider).playTap();
+        ref.read(audioServiceProvider).playBounce();
         if (events.hitPoint != null) {
           _sparks.add(_HitSpark(
             x: events.hitPoint!.dx,
@@ -560,7 +563,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
 
       if (events.goalScoredBy != 0) {
         if (events.goalScoredBy == 1) {
-          ref.read(audioServiceProvider).playCoin();
+          ref.read(audioServiceProvider).playWhistle();
         } else {
           ref.read(audioServiceProvider).playBomb();
         }

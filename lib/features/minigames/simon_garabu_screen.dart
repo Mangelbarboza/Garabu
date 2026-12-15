@@ -30,10 +30,10 @@ class _SimonGarabuScreenState extends ConsumerState<SimonGarabuScreen> {
     Color(0xFFFB8C00),
   ];
   static const List<GarabuSfx> _padSounds = [
-    GarabuSfx.pet,
-    GarabuSfx.coin,
-    GarabuSfx.merge,
-    GarabuSfx.eat,
+    GarabuSfx.tick,
+    GarabuSfx.pop,
+    GarabuSfx.bounce,
+    GarabuSfx.jump,
   ];
 
   final Random _random = Random();
@@ -45,12 +45,20 @@ class _SimonGarabuScreenState extends ConsumerState<SimonGarabuScreen> {
   bool _isShowing = false;
   bool _gameOver = false;
   int _score = 0;
+  late final GameMusicHandle _music;
 
   @override
   void initState() {
     super.initState();
     _fruits = decodePetFruits(widget.pet);
+    _music = GameMusicHandle.start(ref, GameMusicMode.chill);
     _reset();
+  }
+
+  @override
+  void dispose() {
+    _music.dispose();
+    super.dispose();
   }
 
   void _reset() {
@@ -120,7 +128,7 @@ class _SimonGarabuScreenState extends ConsumerState<SimonGarabuScreen> {
     _inputIdx++;
     if (_inputIdx >= _sequence.length) {
       _score += _sequence.length * 15;
-      ref.read(audioServiceProvider).playWin();
+      ref.read(audioServiceProvider).playCombo();
       setState(() {});
       await Future.delayed(const Duration(milliseconds: 500));
       _nextRound();

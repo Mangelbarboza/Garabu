@@ -71,17 +71,20 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
   double _vy = -0.022;
   final List<_CloudPlatform> _platforms = [];
   final List<_SkyHazard> _hazards = [];
+  late final GameMusicHandle _music;
 
   @override
   void initState() {
     super.initState();
     _fruits = decodePetFruits(widget.pet);
+    _music = GameMusicHandle.start(ref, GameMusicMode.clouds);
     _reset();
   }
 
   @override
   void dispose() {
     _loop?.cancel();
+    _music.dispose();
     super.dispose();
   }
 
@@ -197,7 +200,7 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
     if (_vy > 0 && _altitudeMeters < 12 && _petY >= 0.88) {
       _petY = 0.88;
       _vy = -0.0235;
-      ref.read(audioServiceProvider).playTap();
+      ref.read(audioServiceProvider).playJump();
     }
 
     // Rebote en plataformas al caer
@@ -210,13 +213,13 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
           if (p.kind == _CloudKind.fragile) {
             p.broken = true;
             _vy = -0.021;
-            ref.read(audioServiceProvider).playTap();
+            ref.read(audioServiceProvider).playCrack();
           } else if (p.kind == _CloudKind.boost) {
             _vy = -0.036;
-            ref.read(audioServiceProvider).playWin();
+            ref.read(audioServiceProvider).playPowerUp();
           } else {
             _vy = -0.0225;
-            ref.read(audioServiceProvider).playTap();
+            ref.read(audioServiceProvider).playJump();
           }
           break;
         }

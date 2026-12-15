@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/services/audio_service.dart';
 import '../../core/theme/garabu_theme.dart';
 import '../../core/widgets/garabu_image.dart';
 import '../../core/widgets/notebook_background.dart';
@@ -36,10 +37,12 @@ class _TriviaParejaScreenState extends ConsumerState<TriviaParejaScreen>
   int? _selectedOptionIndex;
   final List<int> _myAnswers = [];
   Map<String, dynamic>? _localFallbackRound;
+  late final GameMusicHandle _music;
 
   @override
   void initState() {
     super.initState();
+    _music = GameMusicHandle.start(ref, GameMusicMode.chill);
     _bounceController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 500),
@@ -49,6 +52,7 @@ class _TriviaParejaScreenState extends ConsumerState<TriviaParejaScreen>
   @override
   void dispose() {
     _bounceController.dispose();
+    _music.dispose();
     super.dispose();
   }
 

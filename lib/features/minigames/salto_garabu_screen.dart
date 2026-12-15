@@ -62,22 +62,26 @@ class _SaltoGarabuScreenState extends ConsumerState<SaltoGarabuScreen> {
 
   final List<_PipeObstacle> _pipes = [];
   final List<_PuffParticle> _puffs = [];
+  late final GameMusicHandle _music;
 
   @override
   void initState() {
     super.initState();
     _fruits = decodePetFruits(widget.pet);
+    _music = GameMusicHandle.start(ref, GameMusicMode.clouds);
     _reset();
   }
 
   @override
   void dispose() {
     _loop?.cancel();
+    _music.dispose();
     super.dispose();
   }
 
   void _reset() {
     _loop?.cancel();
+    _music.resetToInitial();
     setState(() {
       _started = false;
       _gameOver = false;
@@ -106,7 +110,7 @@ class _SaltoGarabuScreenState extends ConsumerState<SaltoGarabuScreen> {
 
   void _flap() {
     if (_gameOver) return;
-    ref.read(audioServiceProvider).playTap();
+    ref.read(audioServiceProvider).playJump();
     if (!_started) {
       _started = true;
       _spawnPipe(1.12);
@@ -163,6 +167,7 @@ class _SaltoGarabuScreenState extends ConsumerState<SaltoGarabuScreen> {
       if (!p.passed && p.x < petX - 0.06) {
         p.passed = true;
         _score += 5;
+        if (_score >= 120) _music.escalateToChaos();
         if (!p.fruitCollected) {
           _playSingleScoreSound(isFruit: false);
         }

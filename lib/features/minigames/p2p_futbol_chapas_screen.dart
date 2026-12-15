@@ -210,7 +210,7 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen>
   }
 
   void _launchDisc(int index, double vx, double vy) {
-    ref.read(audioServiceProvider).playTap();
+    ref.read(audioServiceProvider).playWhoosh();
     setState(() {
       _discs[index].vx = vx;
       _discs[index].vy = vy;
@@ -373,7 +373,7 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen>
         _guestGoals++;
       }
       if (goalBy == _myId) {
-        ref.read(audioServiceProvider).playWin();
+        ref.read(audioServiceProvider).playWhistle();
       } else {
         ref.read(audioServiceProvider).playBomb();
       }
@@ -411,7 +411,7 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen>
       if (_passReceivedByTeammate && _chainedPasses < 3) {
         // ¡Pase exitoso a otra chapa compañera! Conserva el turno
         _chainedPasses++;
-        ref.read(audioServiceProvider).playCoin();
+        ref.read(audioServiceProvider).playCombo();
         _showToast(_turn == _myId ? '¡PASE! Sigues tú' : '¡Pase de ${_room.rivalName}!');
         _triggerMyTurnGlow();
       } else {

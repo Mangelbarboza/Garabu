@@ -164,17 +164,20 @@ class _CortaFrutasScreenState extends ConsumerState<CortaFrutasScreen> {
   final List<_SliceFlash> _flashes = [];
   final List<_ComboPopup> _popups = [];
   final List<Offset> _bladeTrail = [];
+  late final GameMusicHandle _music;
 
   @override
   void initState() {
     super.initState();
     _fruits = decodePetFruits(widget.pet);
+    _music = GameMusicHandle.start(ref, GameMusicMode.chaos);
     _reset();
   }
 
   @override
   void dispose() {
     _loop?.cancel();
+    _music.dispose();
     super.dispose();
   }
 
@@ -264,7 +267,7 @@ class _CortaFrutasScreenState extends ConsumerState<CortaFrutasScreen> {
           color: const Color(0xFFFF8F00),
         ),
       );
-      ref.read(audioServiceProvider).playCoin();
+      ref.read(audioServiceProvider).playCombo();
       _comboCount = 0;
     } else if (_comboCount > 0 &&
         _lastSliceAt != null &&
@@ -419,7 +422,7 @@ class _CortaFrutasScreenState extends ConsumerState<CortaFrutasScreen> {
           _comboCount++;
           _lastSliceAt = DateTime.now();
           _lastComboPos = Offset(it.x.clamp(0.15, 0.85), it.y.clamp(0.15, 0.80));
-          ref.read(audioServiceProvider).playMerge();
+          ref.read(audioServiceProvider).playSlice();
 
           // Calcular desplazamiento perpendicular exacto del corte sobre el PNG
           final rel = pos - itemCenter;

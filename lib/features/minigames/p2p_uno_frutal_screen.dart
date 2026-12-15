@@ -295,7 +295,7 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
   }
 
   void _submitPlay(int index, String suit) {
-    ref.read(audioServiceProvider).playMerge();
+    ref.read(audioServiceProvider).playWhoosh();
     if (_room.isHost) {
       _applyPlayAsHost(player: 1, cardIndex: index, chosenSuit: suit);
     } else {
@@ -305,7 +305,7 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
 
   void _onTapDraw() {
     if (!_isMyTurn || _pendingWildCard != null) return;
-    ref.read(audioServiceProvider).playTap();
+    ref.read(audioServiceProvider).playPop();
     if (_room.isHost) {
       _applyDrawAsHost(player: 1);
     } else {
@@ -341,7 +341,7 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
 
     if (hand.length == 1) {
       nextBanner = '¡UNO!';
-      ref.read(audioServiceProvider).playCoin();
+      ref.read(audioServiceProvider).playCombo();
     }
 
     if (card.value == '+2') {

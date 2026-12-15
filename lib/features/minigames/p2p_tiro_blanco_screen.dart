@@ -129,7 +129,7 @@ class _P2PTiroBlancoScreenState extends ConsumerState<P2PTiroBlancoScreen> {
         _rivalScore += pts;
         _hits.add(_DartHit(dx: dx, dy: dy, isMine: false, fruitKey: fk, points: pts));
       });
-      ref.read(audioServiceProvider).playTap();
+      ref.read(audioServiceProvider).playWhoosh();
       _checkFinish();
     } else if (t == 'rematch') {
       _resetMatch();
@@ -145,9 +145,9 @@ class _P2PTiroBlancoScreenState extends ConsumerState<P2PTiroBlancoScreen> {
     final fk = kRequiredFruitGameKeys[_myDartsUsed % kRequiredFruitGameKeys.length];
 
     if (pts >= 70) {
-      ref.read(audioServiceProvider).playCoin();
+      ref.read(audioServiceProvider).playCombo();
     } else {
-      ref.read(audioServiceProvider).playTap();
+      ref.read(audioServiceProvider).playPop();
     }
 
     setState(() {

@@ -62,6 +62,19 @@ class TicTacToeScreen extends ConsumerStatefulWidget {
 
 class _TicTacToeScreenState extends ConsumerState<TicTacToeScreen> {
   bool _isSubmitting = false;
+  late final GameMusicHandle _music;
+
+  @override
+  void initState() {
+    super.initState();
+    _music = GameMusicHandle.start(ref, GameMusicMode.chill);
+  }
+
+  @override
+  void dispose() {
+    _music.dispose();
+    super.dispose();
+  }
 
   Map<String, dynamic> _buildFreshMatch(CoupleModel couple, {int round = 1, bool swapStarter = false}) {
     final u1 = couple.user1Id;
@@ -103,7 +116,7 @@ class _TicTacToeScreenState extends ConsumerState<TicTacToeScreen> {
       if (eval.winnerSymbol != null) {
         ref.read(audioServiceProvider).playWin();
       } else {
-        ref.read(audioServiceProvider).playTap();
+        ref.read(audioServiceProvider).playTick();
       }
 
       String newStatus = 'playing';

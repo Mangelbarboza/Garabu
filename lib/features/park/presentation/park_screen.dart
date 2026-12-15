@@ -450,7 +450,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
             _pets[id]!.showChat(text, bubbleColor: bubbleColor);
           });
           if (id != widget.pet.id) {
-            ref.read(audioServiceProvider).playTap();
+            ref.read(audioServiceProvider).playPop();
           }
         }
         break;
@@ -894,7 +894,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
     if (me != null) {
       setState(() => me.showChat(clipped, bubbleColor: myColor));
     }
-    ref.read(audioServiceProvider).playTap();
+    ref.read(audioServiceProvider).playPop();
 
     if (_connState == ParkConnectionState.connected) {
       _socket?.sendChat(clipped, bubbleColor: myColor);
