@@ -14,6 +14,7 @@ class ParkPet {
 
   bool isCouple;
   int onlineOwners;
+  bool inGame;
 
   double x;
   double y;
@@ -38,6 +39,7 @@ class ParkPet {
     this.spriteBytes,
     this.isCouple = false,
     this.onlineOwners = 1,
+    this.inGame = false,
     required this.x,
     required this.y,
     double? targetX,
@@ -135,6 +137,7 @@ class ParkPet {
       spriteBytes: decodeSprite(map['sprite'] as String?),
       isCouple: map['isCouple'] == true,
       onlineOwners: (map['onlineOwners'] as num?)?.toInt() ?? 1,
+      inGame: map['inGame'] == true,
       x: px,
       y: py,
     );

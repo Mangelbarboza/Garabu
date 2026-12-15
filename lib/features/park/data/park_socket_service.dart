@@ -33,6 +33,7 @@ class ParkSocketService {
   final void Function(ParkConnectionState state, {int? wakeupSecondsLeft, String? errorHint})
       onStateChanged;
   final void Function(Map<String, dynamic> msg) onMessage;
+  final void Function(int pingMs)? onPingUpdated;
 
   WebSocketChannel? _channel;
   StreamSubscription? _sub;
@@ -50,6 +51,7 @@ class ParkSocketService {
     this.serverHttpUrl = kDefaultParkServerHttpUrl,
     required this.onStateChanged,
     required this.onMessage,
+    this.onPingUpdated,
   });
 
   Future<void> connect(Map<String, dynamic> joinPayload) async {
@@ -163,6 +165,14 @@ class ParkSocketService {
                 unawaited(_closeChannel());
                 return;
               }
+              if (parsed['t'] == 'pong') {
+                final ts = (parsed['ts'] as num?)?.toInt();
+                if (ts != null) {
+                  final rtt = (DateTime.now().millisecondsSinceEpoch - ts).clamp(1, 999);
+                  onPingUpdated?.call(rtt);
+                }
+                return;
+              }
               if (parsed['t'] == 'welcome') {
                 _isConnected = true;
                 _wakeupCountdownTimer?.cancel();
@@ -207,7 +217,8 @@ class ParkSocketService {
       }
 
       _pingTimer?.cancel();
-      _pingTimer = Timer.periodic(const Duration(seconds: 25), (_) {
+      send({'t': 'ping', 'ts': DateTime.now().millisecondsSinceEpoch});
+      _pingTimer = Timer.periodic(const Duration(seconds: 6), (_) {
         send({'t': 'ping', 'ts': DateTime.now().millisecondsSinceEpoch});
       });
 

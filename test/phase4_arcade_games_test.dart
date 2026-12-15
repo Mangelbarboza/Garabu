@@ -16,6 +16,8 @@ import 'package:garabu/features/minigames/p2p_conecta4_screen.dart';
 import 'package:garabu/features/minigames/p2p_othello_screen.dart';
 import 'package:garabu/features/minigames/p2p_uno_frutal_screen.dart';
 import 'package:garabu/features/minigames/widgets/game_custom_icon.dart';
+import 'package:garabu/features/minigames/widgets/p2p_game_shell.dart';
+import 'package:garabu/features/park/domain/park_pet.dart';
 import 'package:garabu/features/pet/data/pet_repository.dart';
 import 'package:garabu/features/pet/domain/pet_model.dart';
 
@@ -377,6 +379,32 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.text('0m'), findsNothing);
+    });
+
+    test('Garabu Colinas tiene 10 biomas con degradado suave cada 1000m, ping badge y ParkPet.inGame', () {
+      expect(kHillBiomes.length, 10);
+      final b0 = HillBiomeBlend.forMeters(200);
+      expect(b0.current.index, 0);
+      expect(b0.t, 0.0);
+
+      // En 910m está en transición difuminada hacia Desierto (bioma 1)
+      final bFade = HillBiomeBlend.forMeters(910);
+      expect(bFade.current.index, 0);
+      expect(bFade.next.index, 1);
+      expect(bFade.t, greaterThan(0.0));
+      expect(bFade.t, lessThan(1.0));
+
+      final b9 = HillBiomeBlend.forMeters(9500);
+      expect(b9.current.index, 9);
+
+      // Colores del indicador de ping
+      expect(P2PPingBadge.colorForPing(42, connected: true), const Color(0xFF2E7D32));
+      expect(P2PPingBadge.colorForPing(130, connected: true), const Color(0xFFEF6C00));
+      expect(P2PPingBadge.colorForPing(260, connected: true), const Color(0xFFD32F2F));
+
+      // Estado inGame de ParkPet para espaditas animadas en el Parque
+      final p = ParkPet.fromServerMap({'id': 'p1', 'name': 'Milo', 'inGame': true});
+      expect(p.inGame, true);
     });
   });
 }

@@ -23,6 +23,9 @@ class ParkDuelSession {
 
   final _messageController = StreamController<Map<String, dynamic>>.broadcast();
   final _endedController = StreamController<void>.broadcast();
+  final _pingController = StreamController<int>.broadcast();
+  Timer? _pingTimer;
+  int? _lastPingMs;
   bool _closed = false;
 
   ParkDuelSession({
@@ -43,7 +46,27 @@ class ParkDuelSession {
     required ParkDuelRepository duelRepo,
   })  : _sendRelay = sendRelay,
         _sendLeave = sendLeave,
-        _duelRepo = duelRepo;
+        _duelRepo = duelRepo {
+    if (!isSpectator) {
+      _startPingLoop();
+    }
+  }
+
+  void _startPingLoop() {
+    _pingTimer?.cancel();
+    // Primer ping rápido tras 350ms para que ambos sockets ya escuchen
+    Future.delayed(const Duration(milliseconds: 350), _sendPing);
+    _pingTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) => _sendPing());
+  }
+
+  void _sendPing() {
+    if (_closed || isSpectator) return;
+    _sendRelay(duelId, {
+      't': '_duel_ping',
+      'ts': DateTime.now().millisecondsSinceEpoch,
+      'from': myPetId,
+    });
+  }
 
   bool get is2v2 => gameKey.startsWith('p2p_2v2_');
   bool get isTeamA => slot < 2;
@@ -52,10 +75,37 @@ class ParkDuelSession {
 
   Stream<Map<String, dynamic>> get incomingMessages => _messageController.stream;
   Stream<void> get onEnded => _endedController.stream;
+  Stream<int> get pingUpdates => _pingController.stream;
+  int? get lastPingMs => _lastPingMs;
   bool get isClosed => _closed;
 
   void dispatchIncoming(Map<String, dynamic> payload) {
-    if (!_closed && !_messageController.isClosed) {
+    if (_closed) return;
+    final t = payload['t'];
+    if (t == '_duel_ping') {
+      if (!isSpectator) {
+        _sendRelay(duelId, {
+          't': '_duel_pong',
+          'ts': payload['ts'],
+          'to': payload['from'],
+        });
+      }
+      return;
+    }
+    if (t == '_duel_pong') {
+      if (payload['to'] == myPetId) {
+        final ts = (payload['ts'] as num?)?.toInt();
+        if (ts != null) {
+          final rtt = (DateTime.now().millisecondsSinceEpoch - ts).clamp(1, 999);
+          _lastPingMs = rtt;
+          if (!_pingController.isClosed) {
+            _pingController.add(rtt);
+          }
+        }
+      }
+      return;
+    }
+    if (!_messageController.isClosed) {
       _messageController.add(payload);
     }
   }
@@ -93,9 +143,11 @@ class ParkDuelSession {
   void leave() {
     if (_closed) return;
     _closed = true;
+    _pingTimer?.cancel();
     _sendLeave(duelId);
     _messageController.close();
     _endedController.close();
+    _pingController.close();
   }
 }
 

@@ -59,6 +59,31 @@ function findExistingPetRoom(petId) {
   return null;
 }
 
+function isPetInActiveDuel(petId) {
+  if (!petId) return false;
+  for (const duel of activeDuels.values()) {
+    if (duel.petIds && duel.petIds.has(petId)) {
+      return true;
+    }
+    if (duel.hostPetId === petId || duel.guestPetId === petId) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function broadcastDuelStatusForPets(roomNumber, petIds) {
+  if (!roomNumber || !petIds) return;
+  for (const petId of petIds) {
+    if (!petId) continue;
+    broadcastRoom(roomNumber, {
+      t: 'peer_game_status',
+      id: petId,
+      inGame: isPetInActiveDuel(petId),
+    });
+  }
+}
+
 function serializePeer(peer) {
   return {
     id: peer.id,
@@ -69,6 +94,7 @@ function serializePeer(peer) {
     sprite: peer.sprite,
     isCouple: Boolean(peer.isCouple || peer.sockets.size >= 2),
     onlineOwners: peer.sockets.size,
+    inGame: isPetInActiveDuel(peer.id),
     x: peer.x,
     y: peer.y,
     chat: peer.chat || null,
@@ -331,6 +357,8 @@ function endDuelAndNotify(duelId, exceptWs = null) {
   for (const sock of duel.spectatorSockets) {
     if (sock !== exceptWs) sendJson(sock, { t: 'duel_ended', duelId });
   }
+  const affectedPets = duel.petIds || new Set([duel.hostPetId, duel.guestPetId].filter(Boolean));
+  broadcastDuelStatusForPets(duel.roomNumber, affectedPets);
 }
 
 function cleanupDuelsForSocket(ws) {
@@ -800,8 +828,11 @@ wss.on('connection', (ws) => {
           return;
         }
 
+        const duelPetIds = new Set([inv.fromPetId, peer.id]);
         activeDuels.set(duelId, {
           duelId,
+          roomNumber: inv.roomNumber,
+          petIds: duelPetIds,
           mode: '2v2',
           gameKey: inv.gameKey,
           hostPetId: inv.fromPetId,
@@ -811,6 +842,7 @@ wss.on('connection', (ws) => {
           playerSockets,
           spectatorSockets,
         });
+        broadcastDuelStatusForPets(inv.roomNumber, duelPetIds);
 
         for (const [sock, slot] of playerSockets.entries()) {
           const isTeamA = slot < 2;
@@ -853,8 +885,11 @@ wss.on('connection', (ws) => {
           }
         }
 
+        const duelPetIds = new Set([inv.fromPetId, peer.id]);
         activeDuels.set(duelId, {
           duelId,
+          roomNumber: inv.roomNumber,
+          petIds: duelPetIds,
           mode: '1v1',
           gameKey: inv.gameKey,
           hostPetId: inv.fromPetId,
@@ -864,6 +899,7 @@ wss.on('connection', (ws) => {
           playerSockets,
           spectatorSockets,
         });
+        broadcastDuelStatusForPets(inv.roomNumber, duelPetIds);
 
         sendJson(inv.fromSocket, {
           t: 'duel_start',
@@ -1137,8 +1173,11 @@ wss.on('connection', (ws) => {
       }
       lobbies2v2.delete(lobbyId);
 
+      const duelPetIds = new Set(lobby.slots.filter(Boolean).map((s) => s.petId));
       activeDuels.set(duelId, {
         duelId,
+        roomNumber: lobby.roomNumber,
+        petIds: duelPetIds,
         mode: '2v2',
         gameKey: lobby.gameKey,
         hostPetId: s0.petId,
@@ -1148,6 +1187,7 @@ wss.on('connection', (ws) => {
         playerSockets,
         spectatorSockets: new Set(),
       });
+      broadcastDuelStatusForPets(lobby.roomNumber, duelPetIds);
 
       for (const [sock, slot] of playerSockets.entries()) {
         const isTeamA = slot < 2;

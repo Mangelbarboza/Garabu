@@ -392,21 +392,40 @@ class P2PRoomController {
   bool get isLiveP2P => !isBotMode && state == P2PConnectionState.connected;
   bool get isReadyToPlay => isLiveP2P || isBotMode;
 
+  static bool _isFastRealtimeGame(String key) {
+    return key == 'garabu_hockey' ||
+        key == 'p2p_pong' ||
+        key == 'p2p_penales' ||
+        key == 'p2p_tiro_blanco' ||
+        key == 'p2p_duelo_reflejos' ||
+        key == 'p2p_futbol_chapas' ||
+        key.startsWith('p2p_2v2_');
+  }
+
+  StreamSubscription<int>? _parkDuelPingSub;
+
   Future<void> connect() async {
     if (_disposed) return;
 
-    // Si venimos de un Reto en el Parquecito, usamos el canal WebSocket en vivo (0 Firebase, <50ms)
+    // Si venimos de un Reto en el Parquecito, usamos el canal WebSocket en vivo (0 Firebase)
     if (_parkDuel != null) {
       await _parkDuelMsgSub?.cancel();
       await _parkDuelEndSub?.cancel();
+      await _parkDuelPingSub?.cancel();
       _parkDuelMsgSub = _parkDuel!.incomingMessages.listen((msg) {
         _dispatchIncomingMessage(msg);
+      });
+      _parkDuelPingSub = _parkDuel!.pingUpdates.listen((ms) {
+        if (_disposed) return;
+        pingMs = ms;
+        onChanged();
       });
       _parkDuelEndSub = _parkDuel!.onEnded.listen((_) {
         if (_disposed) return;
         state = P2PConnectionState.disconnected;
         onChanged();
       });
+      pingMs = _parkDuel!.lastPingMs;
       isBotMode = false;
       _rewardClaimed = false;
       state = P2PConnectionState.connected;
@@ -431,6 +450,7 @@ class P2PRoomController {
       gameKey: gameKey,
       myUserId: myUid,
       myName: myName,
+      reliable: !_isFastRealtimeGame(gameKey),
       onStateChanged: (next, {errorMessage}) {
         if (_disposed) return;
         state = next;
@@ -528,6 +548,7 @@ class P2PRoomController {
     _reactionStreamController.close();
     _parkDuelMsgSub?.cancel();
     _parkDuelEndSub?.cancel();
+    _parkDuelPingSub?.cancel();
     _parkDuel?.leave();
     _session?.dispose();
   }
@@ -755,48 +776,76 @@ class _P2PTopBarState extends State<P2PTopBar> {
               P2PReactionTriggerButton(onTap: _toggleReactionPicker),
               const SizedBox(width: 6),
             ],
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-              decoration: BoxDecoration(
-                color: room.isLiveP2P
-                    ? const Color(0xFFE8F5E9)
-                    : Colors.white.withValues(alpha: 0.92),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: room.isLiveP2P ? const Color(0xFF43A047) : GarabuTheme.warmSand,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: room.isLiveP2P
-                          ? const Color(0xFF2E7D32)
-                          : (room.isBotMode ? const Color(0xFFFF8F00) : GarabuTheme.warmSand),
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    room.isLiveP2P
-                        ? (room.isParkDuel
-                            ? 'Vivo'
-                            : 'P2P${room.pingMs != null ? ' ${room.pingMs}ms' : ''}')
-                        : (room.isBotMode ? 'Bot' : 'P2P'),
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: room.isLiveP2P ? const Color(0xFF2E7D32) : GarabuTheme.deepEspresso,
-                    ),
-                  ),
-                ],
-              ),
+            P2PPingBadge(
+              isConnected: room.isLiveP2P,
+              isBot: room.isBotMode,
+              pingMs: room.pingMs,
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Indicador chiquitito y discreto de ping en vivo (verde <90ms, ámbar <180ms, rojo >=180ms).
+class P2PPingBadge extends StatelessWidget {
+  final bool isConnected;
+  final bool isBot;
+  final int? pingMs;
+
+  const P2PPingBadge({
+    super.key,
+    required this.isConnected,
+    this.isBot = false,
+    this.pingMs,
+  });
+
+  static Color colorForPing(int? ms, {required bool connected, bool isBot = false}) {
+    if (!connected) return isBot ? const Color(0xFFFF8F00) : GarabuTheme.textSecondary;
+    if (ms == null) return const Color(0xFF2E7D32);
+    if (ms < 90) return const Color(0xFF2E7D32);
+    if (ms < 180) return const Color(0xFFEF6C00);
+    return const Color(0xFFD32F2F);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = colorForPing(pingMs, connected: isConnected, isBot: isBot);
+    final label = isConnected
+        ? (pingMs != null ? '${pingMs}ms' : '...')
+        : (isBot ? 'Bot' : '...');
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+      decoration: BoxDecoration(
+        color: isConnected
+            ? c.withValues(alpha: 0.12)
+            : Colors.white.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isConnected ? c.withValues(alpha: 0.55) : GarabuTheme.warmSand,
+          width: 1.1,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: c),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              color: c,
+            ),
+          ),
+        ],
       ),
     );
   }

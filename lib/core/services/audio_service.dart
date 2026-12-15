@@ -36,6 +36,8 @@ class AudioService {
   bool _isBackgrounded = false;
   bool _isSleepingDuck = false;
   int _lastPetSfxMs = 0;
+  final Map<GarabuSfx, int> _lastSfxAtMs = {};
+  bool _sfxPoolConfigured = false;
 
   AudioService(this._ref);
 
@@ -109,21 +111,57 @@ class AudioService {
     } catch (_) {}
   }
 
+  Future<void> _ensureSfxPool() async {
+    if (_sfxPoolConfigured && _sfxPool.isNotEmpty) return;
+    _sfxPoolConfigured = true;
+    final ctx = AudioContext(
+      android: const AudioContextAndroid(
+        isSpeakerphoneOn: false,
+        stayAwake: false,
+        contentType: AndroidContentType.sonification,
+        usageType: AndroidUsageType.game,
+        audioFocus: AndroidAudioFocus.none,
+      ),
+      iOS: AudioContextIOS(
+        category: AVAudioSessionCategory.ambient,
+        options: const {AVAudioSessionOptions.mixWithOthers},
+      ),
+    );
+    for (int i = 0; i < 6; i++) {
+      final p = AudioPlayer(playerId: 'garabu_sfx_$i');
+      try {
+        await p.setAudioContext(ctx);
+        await p.setPlayerMode(PlayerMode.lowLatency);
+      } catch (_) {}
+      _sfxPool.add(p);
+    }
+  }
+
   Future<void> playSfx(GarabuSfx sfx) async {
     final vol = (_settings.effectiveSoundVolume * 0.65).clamp(0.0, 1.0);
     if (vol <= 0.001) return;
 
+    // Anti-saturación suave para el mismo SFX sin cortar otros sonidos (ej. gasolina + fruta)
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final prevMs = _lastSfxAtMs[sfx] ?? 0;
+    if (nowMs - prevMs < 60) return;
+    _lastSfxAtMs[sfx] = nowMs;
+
     try {
-      if (_sfxPool.isEmpty) {
-        for (int i = 0; i < 3; i++) {
-          _sfxPool.add(AudioPlayer(playerId: 'garabu_sfx_$i'));
+      await _ensureSfxPool();
+      // Elegir un reproductor libre si hay disponible para no cortar un SFX que sigue sonando
+      AudioPlayer? chosen;
+      for (int i = 0; i < _sfxPool.length; i++) {
+        final candidate = _sfxPool[(_sfxCursor + i) % _sfxPool.length];
+        if (candidate.state != PlayerState.playing) {
+          chosen = candidate;
+          _sfxCursor = (_sfxCursor + i + 1) % _sfxPool.length;
+          break;
         }
       }
-      final player = _sfxPool[_sfxCursor % _sfxPool.length];
-      _sfxCursor++;
-      await player.stop();
-      await player.setVolume(vol);
-      await player.play(AssetSource(sfx.assetPath));
+      chosen ??= _sfxPool[_sfxCursor++ % _sfxPool.length];
+      await chosen.setVolume(vol);
+      await chosen.play(AssetSource(sfx.assetPath));
     } catch (_) {
       // Ignorar en entornos de prueba sin canal de audio nativo
     }

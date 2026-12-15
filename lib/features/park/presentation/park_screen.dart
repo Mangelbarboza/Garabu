@@ -73,6 +73,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
 
   int _roomNumber = 1;
   int _maxPlayers = 25;
+  int? _parkPingMs;
   final Map<String, ParkPet> _pets = {};
   final List<_TapDestinationRipple> _ripples = [];
 
@@ -302,6 +303,9 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
           }
         });
       },
+      onPingUpdated: (ms) {
+        if (mounted) setState(() => _parkPingMs = ms);
+      },
       onMessage: _handleServerMessage,
     );
 
@@ -398,6 +402,14 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
             );
             ref.read(audioServiceProvider).playWin();
           }
+        }
+        break;
+
+      case 'peer_game_status':
+        final id = msg['id'] as String?;
+        final playing = msg['inGame'] == true;
+        if (id != null && _pets.containsKey(id)) {
+          setState(() => _pets[id]!.inGame = playing);
         }
         break;
 
@@ -1893,6 +1905,20 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
                                 color: GarabuTheme.deepEspresso,
                               ),
                             ),
+                            if (_connState == ParkConnectionState.connected && _parkPingMs != null) ...[
+                              const SizedBox(width: 6),
+                              Text(
+                                '${_parkPingMs}ms',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  color: P2PPingBadge.colorForPing(
+                                    _parkPingMs,
+                                    connected: true,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -2499,6 +2525,34 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
                   ),
                 ),
                 const SizedBox(height: 1),
+                // Dos espaditas animadas arriba del nombre cuando la mascota está jugando un duelo
+                if (pet.inGame)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF3E0).withValues(alpha: 0.96),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: const Color(0xFFD84315),
+                          width: 1.2,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFFD84315).withValues(alpha: 0.22),
+                            blurRadius: 4,
+                            offset: const Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                      child: _CrossedSwordsIcon(
+                        size: 13,
+                        color: const Color(0xFFD84315),
+                        clashPhase: sin(_parkClock * 8.5),
+                      ),
+                    ),
+                  ),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                   decoration: BoxDecoration(

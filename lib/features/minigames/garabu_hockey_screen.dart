@@ -242,6 +242,13 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   ParkDuelSession? _parkDuel;
   StreamSubscription<Map<String, dynamic>>? _parkDuelMsgSub;
   StreamSubscription<void>? _parkDuelEndSub;
+  StreamSubscription<int>? _parkDuelPingSub;
+  int _lastGuestSendMs = 0;
+  double _netPuckX = 0.5;
+  double _netPuckY = 0.5;
+  double _netHostX = 0.5;
+  double _netHostY = 0.82;
+  bool _hasNetSnapshot = false;
   P2PConnectionState _p2pState = P2PConnectionState.idle;
   String? _p2pError;
   int? _pingMs;
@@ -342,6 +349,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
     _botReactionTimer?.cancel();
     _parkDuelMsgSub?.cancel();
     _parkDuelEndSub?.cancel();
+    _parkDuelPingSub?.cancel();
     _parkDuel?.leave();
     _p2p?.dispose();
     super.dispose();
@@ -354,13 +362,18 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
     if (_parkDuel != null) {
       await _parkDuelMsgSub?.cancel();
       await _parkDuelEndSub?.cancel();
+      await _parkDuelPingSub?.cancel();
       _parkDuelMsgSub = _parkDuel!.incomingMessages.listen(_handleP2PMessage);
+      _parkDuelPingSub = _parkDuel!.pingUpdates.listen((ms) {
+        if (mounted) setState(() => _pingMs = ms);
+      });
       _parkDuelEndSub = _parkDuel!.onEnded.listen((_) {
         if (mounted) {
           setState(() => _p2pState = P2PConnectionState.disconnected);
         }
       });
       setState(() {
+        _pingMs = _parkDuel!.lastPingMs;
         _isBotPractice = false;
         _matchFinished = false;
         _rewardClaimedForMatch = false;
@@ -390,6 +403,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
       gameKey: 'garabu_hockey',
       myUserId: _myUid,
       myName: _myName,
+      reliable: false,
       onStateChanged: (nextState, {errorMessage}) {
         if (!mounted) return;
         setState(() {
@@ -436,24 +450,39 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
       _state.guestX = nx;
       _state.guestY = ny;
     } else if (type == 's' && !_isHostRole) {
-      // Estado autoritativo del Host recibido por P2P (0 Firebase!)
+      // Estado autoritativo del Host con interpolación suave para evitar saltos en el invitado
       final prevS1 = _state.hostScore;
       final prevS2 = _state.guestScore;
-      _state.puckX = (msg['px'] as num?)?.toDouble() ?? _state.puckX;
-      _state.puckY = (msg['py'] as num?)?.toDouble() ?? _state.puckY;
+      final newPx = (msg['px'] as num?)?.toDouble() ?? _state.puckX;
+      final newPy = (msg['py'] as num?)?.toDouble() ?? _state.puckY;
       _state.puckVx = (msg['vx'] as num?)?.toDouble() ?? _state.puckVx;
       _state.puckVy = (msg['vy'] as num?)?.toDouble() ?? _state.puckVy;
       _state.puckAngle = (msg['pa'] as num?)?.toDouble() ?? _state.puckAngle;
-      _state.hostX = (msg['hx'] as num?)?.toDouble() ?? _state.hostX;
-      _state.hostY = (msg['hy'] as num?)?.toDouble() ?? _state.hostY;
+      _netHostX = (msg['hx'] as num?)?.toDouble() ?? _netHostX;
+      _netHostY = (msg['hy'] as num?)?.toDouble() ?? _netHostY;
       _state.hostScore = (msg['s1'] as num?)?.toInt() ?? _state.hostScore;
       _state.guestScore = (msg['s2'] as num?)?.toInt() ?? _state.guestScore;
       _state.fruitKey = (msg['f'] as String?) ?? _state.fruitKey;
 
+      // Compensar medio ping hacia adelante para que el disco llegue a tiempo
+      final halfRttFrames = ((_pingMs ?? 40) * 0.5 / 16.0).clamp(0.0, 3.5);
+      _netPuckX = (newPx + _state.puckVx * halfRttFrames)
+          .clamp(AirHockeyState.puckRadius, 1.0 - AirHockeyState.puckRadius);
+      _netPuckY = (newPy + _state.puckVy * halfRttFrames).clamp(0.0, 1.0);
+
+      final scoreChanged = _state.hostScore != prevS1 || _state.guestScore != prevS2;
+      if (!_hasNetSnapshot || scoreChanged || (newPx - _state.puckX).abs() > 0.25 || (newPy - _state.puckY).abs() > 0.25) {
+        _state.puckX = _netPuckX;
+        _state.puckY = _netPuckY;
+        _state.hostX = _netHostX;
+        _state.hostY = _netHostY;
+        _hasNetSnapshot = true;
+      }
+
       if (msg['hit'] == 1) {
         ref.read(audioServiceProvider).playTap();
       }
-      if (_state.hostScore != prevS1 || _state.guestScore != prevS2) {
+      if (scoreChanged) {
         if (_state.guestScore > prevS2) {
           ref.read(audioServiceProvider).playCoin();
         } else {
@@ -461,7 +490,6 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
         }
         _checkMatchEnd();
       }
-      setState(() {});
     } else if (type == 'r') {
       // Revancha directa por P2P (0 escrituras en Firebase)
       setState(() {
@@ -545,11 +573,31 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
         });
       }
     } else {
-      // Guest: predicción ligera entre paquetes P2P para 60 FPS mantequilla
-      _state.puckX = (_state.puckX + _state.puckVx * 0.45).clamp(0.05, 0.95);
-      _state.puckY = (_state.puckY + _state.puckVy * 0.45).clamp(0.0, 1.0);
-      _state.puckAngle += (_state.puckVx * 6 + _state.puckVy * 4);
-      if (_frameCount % 2 == 0) {
+      // Guest: extrapolación completa a 60 FPS + rebote local en paredes + suavizado sin tirones
+      _state.puckX += _state.puckVx;
+      _state.puckY += _state.puckVy;
+      _state.puckVx *= 0.992;
+      _state.puckVy *= 0.992;
+      if (_state.puckX < AirHockeyState.puckRadius) {
+        _state.puckX = AirHockeyState.puckRadius;
+        _state.puckVx = _state.puckVx.abs() * 0.94;
+      } else if (_state.puckX > 1.0 - AirHockeyState.puckRadius) {
+        _state.puckX = 1.0 - AirHockeyState.puckRadius;
+        _state.puckVx = -_state.puckVx.abs() * 0.94;
+      }
+      _state.puckY = _state.puckY.clamp(0.0, 1.0);
+      if (_hasNetSnapshot) {
+        _netPuckX = (_netPuckX + _state.puckVx).clamp(AirHockeyState.puckRadius, 1.0 - AirHockeyState.puckRadius);
+        _netPuckY = (_netPuckY + _state.puckVy).clamp(0.0, 1.0);
+        _state.puckX += (_netPuckX - _state.puckX) * 0.32;
+        _state.puckY += (_netPuckY - _state.puckY) * 0.32;
+        _state.hostX += (_netHostX - _state.hostX) * 0.42;
+        _state.hostY += (_netHostY - _state.hostY) * 0.42;
+      }
+      _state.puckAngle += (_state.puckVx * 10 + _state.puckVy * 6);
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (nowMs - _lastGuestSendMs >= 24) {
+        _lastGuestSendMs = nowMs;
         _sendLivePayload({
           't': 'p',
           'x': double.parse((1.0 - _myLocalX).toStringAsFixed(4)),
@@ -723,50 +771,10 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                     ),
                     const SizedBox(width: 6),
                   ],
-                  // Pill de estado P2P / 0 Firebase
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: _isLiveP2P
-                          ? const Color(0xFFE8F5E9)
-                          : Colors.white.withValues(alpha: 0.92),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: _isLiveP2P ? const Color(0xFF43A047) : GarabuTheme.warmSand,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: _isLiveP2P
-                                ? const Color(0xFF2E7D32)
-                                : (_isBotPractice
-                                    ? const Color(0xFFFF8F00)
-                                    : GarabuTheme.warmSand),
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          _isLiveP2P
-                              ? (_parkDuel != null
-                                  ? 'Vivo'
-                                  : 'P2P${_pingMs != null ? ' ${_pingMs}ms' : ''}')
-                              : (_isBotPractice ? 'Bot' : 'P2P'),
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: _isLiveP2P
-                                ? const Color(0xFF2E7D32)
-                                : GarabuTheme.deepEspresso,
-                          ),
-                        ),
-                      ],
-                    ),
+                  P2PPingBadge(
+                    isConnected: _isLiveP2P,
+                    isBot: _isBotPractice,
+                    pingMs: _pingMs,
                   ),
                 ],
               ),

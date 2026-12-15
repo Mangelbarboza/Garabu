@@ -499,6 +499,10 @@ class P2PGameSession {
 
   void _startPingLoop() {
     _pingTimer?.cancel();
+    // Enviar primer ping de inmediato para mostrar latencia al instante
+    if (isConnected) {
+      _sendRaw({'t': 'ping', 'ts': DateTime.now().millisecondsSinceEpoch});
+    }
     _pingTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       if (!isConnected) return;
       _sendRaw({'t': 'ping', 'ts': DateTime.now().millisecondsSinceEpoch});
