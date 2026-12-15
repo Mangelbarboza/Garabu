@@ -310,7 +310,7 @@ void main() {
     test('Nuevos juegos P2P Plato: UNO Frutal, Conecta 4, Batalla Naval y Othello', () {
       // UNO Frutal
       final deck = buildUnoFruitDeck(Random(42));
-      expect(deck.length, 80); // 4 palos * (14 números + 2 skip + 2 +2) + 8 comodines
+      expect(deck.length, 108); // Baraja oficial completa: 4 palos * (0 + 2x1..9 + 2 skip + 2 rev + 2 +2) + 8 comodines
       const top = UnoFruitCard(suit: 'manzana', value: '5');
       expect(const UnoFruitCard(suit: 'manzana', value: '2').canPlayOn(top, 'manzana'), true);
       expect(const UnoFruitCard(suit: 'uva', value: '5').canPlayOn(top, 'manzana'), true);

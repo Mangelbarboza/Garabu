@@ -11,7 +11,9 @@ enum GarabuSfx {
   eat('audio/sfx_eat.wav'),
   merge('audio/sfx_merge.wav'),
   bomb('audio/sfx_bomb.wav'),
-  win('audio/sfx_win.wav');
+  win('audio/sfx_win.wav'),
+  clack('audio/sfx_clack.wav'),
+  splash('audio/sfx_splash.wav');
 
   final String assetPath;
   const GarabuSfx(this.assetPath);
@@ -29,15 +31,41 @@ final audioServiceProvider = Provider<AudioService>((ref) {
 class AudioService {
   final Ref _ref;
   AudioPlayer? _bgmPlayer;
-  final List<AudioPlayer> _sfxPool = [];
-  int _sfxCursor = 0;
+
+  /// Un reproductor dedicado y precargado POR cada SFX:
+  /// jamás vuelve a llamar `setSource(AssetSource)` en caliente, eliminando
+  /// por completo el leak nativo de Android SoundPool que congelaba la app.
+  final Map<GarabuSfx, AudioPlayer> _sfxPlayers = {};
+  final Map<GarabuSfx, Future<AudioPlayer?>> _sfxInitFutures = {};
+  final Set<GarabuSfx> _sfxInFlight = {};
+  final Map<GarabuSfx, int> _lastSfxAtMs = {};
+  final Map<GarabuSfx, double> _lastSfxVol = {};
+
+  // Motor continuo sutil para Garabu Colinas (loop sin cortes + RPM fluidas)
+  AudioPlayer? _enginePlayer;
+  bool _engineActive = false;
+  bool _engineUpdating = false;
+  int _lastEngineUpdateMs = 0;
+  double _lastEngineRate = 0.82;
+  double _lastEngineVol = 0.0;
 
   bool _bgmStarted = false;
   bool _isBackgrounded = false;
   bool _isSleepingDuck = false;
   int _lastPetSfxMs = 0;
-  final Map<GarabuSfx, int> _lastSfxAtMs = {};
-  bool _sfxPoolConfigured = false;
+
+  static final AudioContext _sfxAudioContext = AudioContext(
+    android: const AudioContextAndroid(
+      isSpeakerphoneOn: false,
+      stayAwake: false,
+      contentType: AndroidContentType.sonification,
+      usageType: AndroidUsageType.game,
+      audioFocus: AndroidAudioFocus.none,
+    ),
+    iOS: AudioContextIOS(
+      category: AVAudioSessionCategory.ambient,
+    ),
+  );
 
   AudioService(this._ref);
 
@@ -56,6 +84,7 @@ class AudioService {
     try {
       _bgmPlayer ??= AudioPlayer(playerId: 'garabu_bgm');
       if (!_bgmStarted) {
+        await _bgmPlayer!.setAudioContext(_sfxAudioContext);
         await _bgmPlayer!.setReleaseMode(ReleaseMode.loop);
         await _bgmPlayer!.setVolume(targetVol);
         await _bgmPlayer!.play(AssetSource('audio/bgm_cozy.wav'));
@@ -65,7 +94,6 @@ class AudioService {
         await _bgmPlayer!.resume();
       }
     } catch (e) {
-      // Silencioso en tests o si el navegador bloquea autoplay hasta el primer toque
       debugPrint('BGM pendiente de interacción: $e');
     }
   }
@@ -87,6 +115,14 @@ class AudioService {
           await ensureBgmStarted();
         }
       }
+      if (_engineActive && _enginePlayer != null) {
+        final sfxVol = settings.effectiveSoundVolume;
+        if (sfxVol <= 0.001) {
+          await _enginePlayer!.setVolume(0.0);
+        } else {
+          await _enginePlayer!.setVolume((_lastEngineVol * sfxVol).clamp(0.0, 0.45));
+        }
+      }
     } catch (_) {}
   }
 
@@ -105,66 +141,152 @@ class AudioService {
     try {
       if (_isBackgrounded) {
         await _bgmPlayer?.pause();
-      } else if (_computedBgmVolume > 0.001) {
-        await ensureBgmStarted();
+        if (_engineActive) {
+          await _enginePlayer?.pause();
+        }
+      } else {
+        if (_computedBgmVolume > 0.001) {
+          await ensureBgmStarted();
+        }
+        if (_engineActive) {
+          await _enginePlayer?.resume();
+        }
       }
     } catch (_) {}
   }
 
-  Future<void> _ensureSfxPool() async {
-    if (_sfxPoolConfigured && _sfxPool.isNotEmpty) return;
-    _sfxPoolConfigured = true;
-    final ctx = AudioContext(
-      android: const AudioContextAndroid(
-        isSpeakerphoneOn: false,
-        stayAwake: false,
-        contentType: AndroidContentType.sonification,
-        usageType: AndroidUsageType.game,
-        audioFocus: AndroidAudioFocus.none,
-      ),
-      iOS: AudioContextIOS(
-        category: AVAudioSessionCategory.ambient,
-        options: const {AVAudioSessionOptions.mixWithOthers},
-      ),
-    );
-    for (int i = 0; i < 6; i++) {
-      final p = AudioPlayer(playerId: 'garabu_sfx_$i');
+  Future<AudioPlayer?> _getOrInitSfxPlayer(GarabuSfx sfx) {
+    final existing = _sfxPlayers[sfx];
+    if (existing != null) return Future.value(existing);
+    return _sfxInitFutures.putIfAbsent(sfx, () async {
       try {
-        await p.setAudioContext(ctx);
-        await p.setPlayerMode(PlayerMode.lowLatency);
-      } catch (_) {}
-      _sfxPool.add(p);
-    }
+        final p = AudioPlayer(playerId: 'garabu_sfx_${sfx.name}');
+        await p.setAudioContext(_sfxAudioContext);
+        if (!kIsWeb) {
+          await p.setPlayerMode(PlayerMode.lowLatency);
+        }
+        await p.setReleaseMode(ReleaseMode.stop);
+        await p.setSource(AssetSource(sfx.assetPath));
+        _sfxPlayers[sfx] = p;
+        return p;
+      } catch (_) {
+        _sfxInitFutures.remove(sfx);
+        return null;
+      }
+    });
   }
 
   Future<void> playSfx(GarabuSfx sfx) async {
+    if (_isBackgrounded) return;
     final vol = (_settings.effectiveSoundVolume * 0.65).clamp(0.0, 1.0);
     if (vol <= 0.001) return;
 
-    // Anti-saturación suave para el mismo SFX sin cortar otros sonidos (ej. gasolina + fruta)
+    // Anti-saturación por SFX y bloqueo de llamadas solapadas al canal nativo
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final prevMs = _lastSfxAtMs[sfx] ?? 0;
-    if (nowMs - prevMs < 60) return;
+    if (nowMs - prevMs < 85) return;
+    if (_sfxInFlight.contains(sfx)) return;
     _lastSfxAtMs[sfx] = nowMs;
+    _sfxInFlight.add(sfx);
 
     try {
-      await _ensureSfxPool();
-      // Elegir un reproductor libre si hay disponible para no cortar un SFX que sigue sonando
-      AudioPlayer? chosen;
-      for (int i = 0; i < _sfxPool.length; i++) {
-        final candidate = _sfxPool[(_sfxCursor + i) % _sfxPool.length];
-        if (candidate.state != PlayerState.playing) {
-          chosen = candidate;
-          _sfxCursor = (_sfxCursor + i + 1) % _sfxPool.length;
-          break;
-        }
+      final player = await _getOrInitSfxPlayer(sfx);
+      if (player == null) return;
+      final prevVol = _lastSfxVol[sfx];
+      if (prevVol == null || (prevVol - vol).abs() > 0.02) {
+        _lastSfxVol[sfx] = vol;
+        await player.setVolume(vol);
       }
-      chosen ??= _sfxPool[_sfxCursor++ % _sfxPool.length];
-      await chosen.setVolume(vol);
-      await chosen.play(AssetSource(sfx.assetPath));
+      // En lowLatency precargado, stop + resume dispara el SoundPool ya cargado en RAM
+      // sin recargar el asset ni filtrar memoria nativa.
+      await player.stop();
+      await player.resume();
     } catch (_) {
       // Ignorar en entornos de prueba sin canal de audio nativo
+    } finally {
+      _sfxInFlight.remove(sfx);
     }
+  }
+
+  /// Inicia el sonido continuo y sutil del motor del carrito (sin cortes entre ciclos).
+  Future<void> startEngineLoop() async {
+    _engineActive = true;
+    if (_isBackgrounded) return;
+    final sfxScale = _settings.effectiveSoundVolume;
+    if (sfxScale <= 0.001) return;
+    try {
+      if (_enginePlayer == null) {
+        final p = AudioPlayer(playerId: 'garabu_colinas_engine');
+        await p.setAudioContext(_sfxAudioContext);
+        await p.setPlayerMode(PlayerMode.mediaPlayer);
+        await p.setReleaseMode(ReleaseMode.loop);
+        await p.setSource(AssetSource('audio/sfx_engine_loop.wav'));
+        _enginePlayer = p;
+      }
+      _lastEngineRate = 0.80;
+      _lastEngineVol = 0.16;
+      await _enginePlayer!.setVolume((_lastEngineVol * sfxScale).clamp(0.0, 0.45));
+      try {
+        await _enginePlayer!.setPlaybackRate(_lastEngineRate);
+      } catch (_) {}
+      await _enginePlayer!.resume();
+    } catch (_) {}
+  }
+
+  /// Modula las RPM y fuerza del motor de forma continua (~11 Hz máx para 0 sobrecarga).
+  void updateEngineLoop({
+    required double speed01,
+    required bool accelerating,
+    required bool braking,
+  }) {
+    if (!_engineActive || _isBackgrounded || _enginePlayer == null) return;
+    final sfxScale = _settings.effectiveSoundVolume;
+    if (sfxScale <= 0.001) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (nowMs - _lastEngineUpdateMs < 90 || _engineUpdating) return;
+    _lastEngineUpdateMs = nowMs;
+
+    final clampedSpd = speed01.clamp(0.0, 1.0);
+    final targetRate = (0.76 +
+            clampedSpd * 0.82 +
+            (accelerating ? 0.28 : (braking ? 0.08 : 0.0)))
+        .clamp(0.72, 1.88);
+    final targetBaseVol = accelerating
+        ? (0.24 + clampedSpd * 0.14)
+        : (0.12 + clampedSpd * 0.07);
+
+    // Suavizado exponencial para que el sonido del motor suba y baje fluido sin saltos
+    final nextRate = _lastEngineRate + (targetRate - _lastEngineRate) * 0.42;
+    final nextBaseVol = _lastEngineVol + (targetBaseVol - _lastEngineVol) * 0.42;
+
+    if ((nextRate - _lastEngineRate).abs() < 0.015 &&
+        (nextBaseVol - _lastEngineVol).abs() < 0.01) {
+      return;
+    }
+
+    _lastEngineRate = nextRate;
+    _lastEngineVol = nextBaseVol;
+    _engineUpdating = true;
+
+    () async {
+      try {
+        if (!_engineActive || _enginePlayer == null) return;
+        await _enginePlayer!.setVolume((nextBaseVol * sfxScale).clamp(0.0, 0.45));
+        await _enginePlayer!.setPlaybackRate(nextRate);
+      } catch (_) {
+      } finally {
+        _engineUpdating = false;
+      }
+    }();
+  }
+
+  /// Detiene por completo el motor al terminar o salir de Garabu Colinas.
+  Future<void> stopEngineLoop() async {
+    _engineActive = false;
+    _engineUpdating = false;
+    try {
+      await _enginePlayer?.pause();
+    } catch (_) {}
   }
 
   Future<void> playTap() async {
@@ -179,7 +301,7 @@ class AudioService {
 
   Future<void> playPet() async {
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (now - _lastPetSfxMs < 420) return; // Evita saturación al acariciar rápido
+    if (now - _lastPetSfxMs < 420) return;
     _lastPetSfxMs = now;
     hapticLight();
     await playSfx(GarabuSfx.pet);
@@ -205,6 +327,16 @@ class AudioService {
     await playSfx(GarabuSfx.win);
   }
 
+  Future<void> playClack() async {
+    hapticLight();
+    await playSfx(GarabuSfx.clack);
+  }
+
+  Future<void> playSplash() async {
+    hapticLight();
+    await playSfx(GarabuSfx.splash);
+  }
+
   void hapticSelection() {
     if (!_settings.hapticsEnabled || kIsWeb) return;
     try {
@@ -227,9 +359,12 @@ class AudioService {
   }
 
   void dispose() {
+    _engineActive = false;
     _bgmPlayer?.dispose();
-    for (final p in _sfxPool) {
+    _enginePlayer?.dispose();
+    for (final p in _sfxPlayers.values) {
       p.dispose();
     }
+    _sfxPlayers.clear();
   }
 }

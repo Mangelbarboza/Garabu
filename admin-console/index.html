@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Garabu Admin Console</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Login View -->
+    <section id="login-view" class="card login-card">
+      <div class="brand">
+        <div class="brand-dot">G</div>
+        <div>
+          <h1>Garabu Admin</h1>
+          <p>Panel privado de administración</p>
+        </div>
+      </div>
+      <form id="login-form">
+        <label>
+          Correo administrador
+          <input id="email-input" type="email" required placeholder="tu-correo@gmail.com" autocomplete="email" />
+        </label>
+        <label>
+          Contraseña
+          <input id="password-input" type="password" required placeholder="••••••••" autocomplete="current-password" />
+        </label>
+        <button id="login-btn" type="submit" class="btn primary full">Iniciar sesión</button>
+        <p id="login-error" class="error-msg hidden"></p>
+      </form>
+    </section>
+
+    <!-- Dashboard View -->
+    <section id="dashboard-view" class="hidden">
+      <header class="topbar">
+        <div class="brand compact">
+          <div class="brand-dot">G</div>
+          <div>
+            <h1>Garabu Admin</h1>
+            <span id="admin-email-label" class="muted"></span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="refresh-all-btn" class="btn ghost">Actualizar</button>
+          <button id="logout-btn" class="btn danger">Cerrar sesión</button>
+        </div>
+      </header>
+
+      <nav class="tabs">
+        <button class="tab active" data-tab="users">Usuarios</button>
+        <button class="tab" data-tab="contests">Concursos de Moda</button>
+      </nav>
+
+      <!-- Users Panel -->
+      <main id="tab-users" class="panel">
+        <div class="card">
+          <div class="panel-header">
+            <div>
+              <h2>Usuarios registrados</h2>
+              <p id="users-count" class="muted">Cargando...</p>
+            </div>
+            <input id="user-search" type="search" class="search-input" placeholder="Buscar por nombre, correo o UID..." />
+          </div>
+          <div id="users-error" class="error-msg hidden"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Usuario</th>
+                  <th>Correo</th>
+                  <th>Edad</th>
+                  <th>Estado</th>
+                  <th>Registro</th>
+                  <th>UID</th>
+                </tr>
+              </thead>
+              <tbody id="users-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+
+      <!-- Contests Panel -->
+      <main id="tab-contests" class="panel hidden">
+        <div class="grid-2">
+          <div class="card">
+            <div class="status-row">
+              <span id="contest-dot" class="status-dot"></span>
+              <h2 id="contest-status-text">Estado del concurso</h2>
+              <span id="contest-mode-pill" class="pill">auto</span>
+            </div>
+            <p id="contest-summary" class="muted">Cargando configuración...</p>
+            <div class="btn-row">
+              <button id="btn-force-open" class="btn success">Iniciar ahora</button>
+              <button id="btn-force-closed" class="btn danger">Terminar ahora</button>
+              <button id="btn-auto-mode" class="btn ghost">Horario automático</button>
+            </div>
+            <p class="hint">Automático: abre lunes 7:00 AM y cierra domingo 7:00 PM.</p>
+          </div>
+
+          <div class="card">
+            <h2>Temática y Premio</h2>
+            <div id="theme-chips" class="chips"></div>
+            <label>
+              Título personalizado (opcional)
+              <input id="custom-theme-input" type="text" placeholder="Ej: Noche de Terror" />
+            </label>
+            <label>
+              Premio en monedas
+              <input id="prize-input" type="number" min="100" step="100" value="5000" />
+            </label>
+            <button id="btn-save-contest" class="btn primary full">Guardar cambios del concurso</button>
+            <p id="contest-feedback" class="ok-msg hidden"></p>
+          </div>
+        </div>
+      </main>
+    </section>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

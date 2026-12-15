@@ -6,7 +6,6 @@ import '../../../core/services/home_widget_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/theme/garabu_theme.dart';
 import '../../../core/widgets/privacy_screen.dart';
-import '../../admin/presentation/admin_console_screen.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../lobby/data/lobby_repository.dart';
 import '../../lobby/domain/couple_model.dart';
@@ -590,31 +589,6 @@ class SettingsBottomSheet extends ConsumerWidget {
                           elevation: 0,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                           padding: const EdgeInsets.symmetric(vertical: 13),
-                        ),
-                      ),
-                    ),
-                  ],
-                  if (isGarabuAdminEmail(currentUser?.email)) ...[
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: () {
-                          Navigator.of(context).pop();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const AdminConsoleScreen()),
-                          );
-                        },
-                        icon: const Icon(Icons.admin_panel_settings_rounded, size: 19),
-                        label: Text(
-                          s.tr('Consola Admin', 'Admin Console'),
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: GarabuTheme.deepEspresso,
-                          side: const BorderSide(color: GarabuTheme.warmSand, width: 1.4),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
                       ),
                     ),

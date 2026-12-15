@@ -149,6 +149,19 @@ AirHockeyStepEvents stepAirHockeyPhysics(AirHockeyState s) {
     }
   }
 
+  // 2b. Anti-atasco en esquinas: si el disco queda acorralado y casi inmóvil, empujarlo suave al centro
+  final nearLeft = s.puckX < AirHockeyState.puckRadius + 0.055;
+  final nearRight = s.puckX > 1.0 - AirHockeyState.puckRadius - 0.055;
+  final nearTop = s.puckY < AirHockeyState.puckRadius + 0.055;
+  final nearBottom = s.puckY > 1.0 - AirHockeyState.puckRadius - 0.055;
+  if ((nearLeft || nearRight) && (nearTop || nearBottom)) {
+    final sp = sqrt(s.puckVx * s.puckVx + s.puckVy * s.puckVy);
+    if (sp < 0.0045) {
+      s.puckVx += nearLeft ? 0.0042 : -0.0042;
+      s.puckVy += nearTop ? 0.0042 : -0.0042;
+    }
+  }
+
   // 4. Colisiones disco vs mazos (Host y Guest)
   void resolveMallet(double mx, double my, double mvx, double mvy) {
     final dx = s.puckX - mx;
@@ -258,6 +271,9 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
 
   Timer? _loop;
   int _frameCount = 0;
+  int _botStuckFrames = 0;
+  int _botRetreatFrames = 0;
+  int _botStrikeCooldown = 0;
 
   // Reacciones garabato en vivo
   bool _reactionPickerOpen = false;
@@ -610,18 +626,87 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   }
 
   void _stepBotAI() {
-    double targetX = _state.puckY < 0.55 ? _state.puckX : 0.5;
-    double targetY = _state.puckY < 0.45 ? (_state.puckY - 0.04).clamp(0.09, 0.42) : 0.16;
-    if (_state.puckY < 0.12 && (_state.puckX - _state.guestX).abs() < 0.12) {
-      targetY = 0.08;
+    final px = _state.puckX;
+    final py = _state.puckY;
+    final gx = _state.guestX;
+    final gy = _state.guestY;
+    final puckSpeed = sqrt(_state.puckVx * _state.puckVx + _state.puckVy * _state.puckVy);
+    final distToPuck = sqrt(pow(px - gx, 2) + pow(py - gy, 2));
+
+    if (_botStrikeCooldown > 0) _botStrikeCooldown--;
+
+    // Detectar si el disco quedó lento cerca de una esquina/pared junto al Bot
+    final inUpperCorner = py < 0.24 && (px < 0.20 || px > 0.80);
+    if (py < 0.48 && puckSpeed < 0.0055 && (distToPuck < 0.22 || inUpperCorner)) {
+      _botStuckFrames++;
+    } else {
+      _botStuckFrames = max(0, _botStuckFrames - 2);
     }
-    const maxBotStep = 0.0145;
-    final dx = (targetX - _state.guestX).clamp(-maxBotStep, maxBotStep);
-    final dy = (targetY - _state.guestY).clamp(-maxBotStep, maxBotStep);
+
+    if (_botStuckFrames >= 18) {
+      _botRetreatFrames = 26;
+      _botStuckFrames = 0;
+    }
+
+    double targetX;
+    double targetY;
+    double maxBotStep = 0.0155;
+
+    if (_botRetreatFrames > 0) {
+      // Retroceder limpio hacia el centro para destrabar esquinas y preparar ángulo de disparo
+      _botRetreatFrames--;
+      targetX = 0.50 + (px < 0.5 ? 0.08 : -0.08);
+      targetY = 0.22;
+      maxBotStep = 0.017;
+    } else if (py > 0.54) {
+      // Disco en cancha del jugador: defender la portería prediciendo trayectoria
+      double predictedX = px;
+      if (_state.puckVy < -0.002) {
+        final framesToTop = ((0.16 - py) / _state.puckVy).clamp(0.0, 28.0);
+        predictedX = (px + _state.puckVx * framesToTop).clamp(0.16, 0.84);
+      }
+      targetX = (0.50 + (predictedX - 0.50) * 0.62).clamp(0.24, 0.76);
+      targetY = 0.16;
+      maxBotStep = 0.014;
+    } else if (py < gy - 0.015) {
+      // El disco pasó detrás del Bot: rodearlo por el centro (jamás empujarlo hacia su propio arco/esquina)
+      targetX = px < 0.5 ? (px + 0.16).clamp(0.22, 0.82) : (px - 0.16).clamp(0.18, 0.78);
+      targetY = (py - 0.06).clamp(0.08, 0.20);
+      maxBotStep = 0.017;
+    } else {
+      // Disco en mitad del Bot y delante de él: alinear y disparar hacia el arco rival
+      final wallMarginX = px.clamp(0.14, 0.86);
+      // Apuntar ligeramente hacia el lado opuesto al centro para dirigir el tiro a la portería inferior
+      final aimBiasX = (wallMarginX - 0.5) * 0.14;
+      final aligned = (wallMarginX - gx).abs() < 0.11;
+
+      if (aligned && _botStrikeCooldown == 0 && !inUpperCorner) {
+        // Golpe limpio hacia abajo
+        targetX = (wallMarginX + aimBiasX).clamp(0.13, 0.87);
+        targetY = (py + 0.055).clamp(0.10, 0.44);
+        maxBotStep = 0.021;
+        if (distToPuck < AirHockeyState.malletRadius + AirHockeyState.puckRadius + 0.02) {
+          _botStrikeCooldown = 14;
+        }
+      } else if (inUpperCorner) {
+        // En esquina superior: acercarse desde el centro y despejar hacia abajo-centro
+        targetX = px < 0.5 ? (px + 0.06).clamp(0.14, 0.45) : (px - 0.06).clamp(0.55, 0.86);
+        targetY = (py - 0.03).clamp(0.08, 0.24);
+        maxBotStep = 0.015;
+      } else {
+        // Posicionarse detrás del disco antes de atacar
+        targetX = (wallMarginX + aimBiasX).clamp(0.14, 0.86);
+        targetY = (py - 0.085).clamp(0.09, 0.34);
+        maxBotStep = 0.0165;
+      }
+    }
+
+    final dx = (targetX - gx).clamp(-maxBotStep, maxBotStep);
+    final dy = (targetY - gy).clamp(-maxBotStep, maxBotStep);
     _state.guestVx = dx;
     _state.guestVy = dy;
-    _state.guestX = (_state.guestX + dx).clamp(0.09, 0.91);
-    _state.guestY = (_state.guestY + dy).clamp(0.08, 0.44);
+    _state.guestX = (gx + dx).clamp(0.09, 0.91);
+    _state.guestY = (gy + dy).clamp(0.08, 0.44);
   }
 
   void _checkMatchEnd() {

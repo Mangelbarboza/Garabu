@@ -30,6 +30,25 @@ class _ChapaDisc {
   });
 }
 
+class _GoalConfetti {
+  double x;
+  double y;
+  double vx;
+  double vy;
+  double size;
+  final Color color;
+  double life = 1.0;
+
+  _GoalConfetti({
+    required this.x,
+    required this.y,
+    required this.vx,
+    required this.vy,
+    required this.size,
+    required this.color,
+  });
+}
+
 class P2PFutbolChapasScreen extends ConsumerStatefulWidget {
   final PetModel pet;
   final CoupleModel couple;
@@ -40,7 +59,8 @@ class P2PFutbolChapasScreen extends ConsumerStatefulWidget {
   ConsumerState<P2PFutbolChapasScreen> createState() => _P2PFutbolChapasScreenState();
 }
 
-class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
+class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen>
+    with SingleTickerProviderStateMixin {
   static const int _winGoals = 3;
   static const double _goalHalfW = 0.21;
 
@@ -56,6 +76,24 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
   bool _finished = false;
   String _ballFruit = 'manzana';
 
+  // Regla de pase: si el balón golpeado cae sobre otra chapa del mismo equipo, sigues jugando
+  int? _launchedDiscId;
+  bool _ballTouchedByShooter = false;
+  bool _passReceivedByTeammate = false;
+  int _chainedPasses = 0;
+  String? _eventToast;
+  Timer? _toastTimer;
+
+  // Efecto corto y sutil de luz en tus chapas al empezar tu turno (jamás constante)
+  late final AnimationController _turnGlowCtrl;
+
+  // Efecto celebratorio al meter gol (confeti + onda en portería)
+  final List<_GoalConfetti> _goalConfetti = [];
+  double _goalWaveProgress = 0.0;
+  bool _goalCelebrationActive = false;
+  int _lastGoalBy = 0;
+  Timer? _goalResetTimer;
+
   // Apuntado tipo resortera
   int? _draggingDiscIndex;
   Offset? _dragCurrentNorm;
@@ -64,12 +102,21 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
   Timer? _botTimer;
 
   int get _myId => _room.isHost ? 1 : 2;
-  bool get _isMyTurn => _room.isReadyToPlay && !_finished && !_isSimulating && _turn == _myId;
+  bool get _isMyTurn =>
+      _room.isReadyToPlay &&
+      !_finished &&
+      !_isSimulating &&
+      !_goalCelebrationActive &&
+      _turn == _myId;
 
   @override
   void initState() {
     super.initState();
     _fruits = decodePetFruits(widget.pet);
+    _turnGlowCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
     _placeFormation();
     _room = P2PRoomController(
       ref: ref,
@@ -91,20 +138,34 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
   void dispose() {
     _loop?.cancel();
     _botTimer?.cancel();
+    _toastTimer?.cancel();
+    _goalResetTimer?.cancel();
+    _turnGlowCtrl.dispose();
     _room.dispose();
     super.dispose();
+  }
+
+  void _triggerMyTurnGlow() {
+    if (_turn == _myId && !_finished) {
+      _turnGlowCtrl.forward(from: 0.0);
+    }
+  }
+
+  void _showToast(String text) {
+    _toastTimer?.cancel();
+    _eventToast = text;
+    _toastTimer = Timer(const Duration(milliseconds: 1450), () {
+      if (mounted) setState(() => _eventToast = null);
+    });
   }
 
   void _placeFormation() {
     _discs
       ..clear()
-      // Balón fruta en el centro (índice 0)
       ..add(_ChapaDisc(id: 0, team: 0, x: 0.5, y: 0.5, radius: 0.045))
-      // 3 chapas Host (abajo)
       ..add(_ChapaDisc(id: 1, team: 1, x: 0.50, y: 0.86, radius: 0.072))
       ..add(_ChapaDisc(id: 2, team: 1, x: 0.28, y: 0.68, radius: 0.072))
       ..add(_ChapaDisc(id: 3, team: 1, x: 0.72, y: 0.68, radius: 0.072))
-      // 3 chapas Guest / Bot (arriba)
       ..add(_ChapaDisc(id: 4, team: 2, x: 0.50, y: 0.14, radius: 0.072))
       ..add(_ChapaDisc(id: 5, team: 2, x: 0.28, y: 0.32, radius: 0.072))
       ..add(_ChapaDisc(id: 6, team: 2, x: 0.72, y: 0.32, radius: 0.072));
@@ -112,18 +173,26 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
 
   void _resetMatch() {
     _botTimer?.cancel();
+    _goalResetTimer?.cancel();
+    _toastTimer?.cancel();
     _room.resetRewardFlag();
     setState(() {
       _hostGoals = 0;
       _guestGoals = 0;
       _turn = 1;
       _isSimulating = false;
+      _goalCelebrationActive = false;
+      _goalConfetti.clear();
+      _goalWaveProgress = 0.0;
+      _eventToast = null;
+      _chainedPasses = 0;
       _finished = false;
       _draggingDiscIndex = null;
       _dragCurrentNorm = null;
       _ballFruit = kRequiredFruitGameKeys[_rng.nextInt(kRequiredFruitGameKeys.length)];
       _placeFormation();
     });
+    _triggerMyTurnGlow();
   }
 
   void _onP2PMessage(Map<String, dynamic> msg) {
@@ -145,14 +214,61 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
     setState(() {
       _discs[index].vx = vx;
       _discs[index].vy = vy;
+      _launchedDiscId = _discs[index].id;
+      _ballTouchedByShooter = false;
+      _passReceivedByTeammate = false;
       _isSimulating = true;
       _draggingDiscIndex = null;
       _dragCurrentNorm = null;
     });
   }
 
+  void _spawnGoalEffect(int goalBy) {
+    _goalConfetti.clear();
+    _goalWaveProgress = 0.01;
+    _goalCelebrationActive = true;
+    _lastGoalBy = goalBy;
+    final goalY = goalBy == 1 ? 0.04 : 0.96;
+    const palette = [
+      Color(0xFFFFD54F),
+      Color(0xFFFF7043),
+      Color(0xFF4FC3F7),
+      Color(0xFFFFFFFF),
+      Color(0xFFAED581),
+    ];
+    for (int i = 0; i < 24; i++) {
+      final angle = (goalBy == 1 ? pi * 0.5 : -pi * 0.5) + (_rng.nextDouble() - 0.5) * 2.2;
+      final speed = 0.008 + _rng.nextDouble() * 0.022;
+      _goalConfetti.add(_GoalConfetti(
+        x: 0.5 + (_rng.nextDouble() - 0.5) * 0.30,
+        y: goalY,
+        vx: cos(angle) * speed,
+        vy: sin(angle) * speed,
+        size: 5 + _rng.nextDouble() * 5,
+        color: palette[i % palette.length],
+      ));
+    }
+  }
+
   void _tickPhysics() {
-    if (!mounted || !_isSimulating || _finished) return;
+    if (!mounted) return;
+
+    // Animar celebración de gol aunque la física de chapas esté pausada
+    if (_goalCelebrationActive) {
+      _goalWaveProgress = (_goalWaveProgress + 0.042).clamp(0.0, 1.0);
+      for (final c in _goalConfetti) {
+        c.x += c.vx;
+        c.y += c.vy;
+        c.vx *= 0.96;
+        c.vy *= 0.96;
+        c.life -= 0.024;
+      }
+      _goalConfetti.removeWhere((c) => c.life <= 0);
+      setState(() {});
+      return;
+    }
+
+    if (!_isSimulating || _finished) return;
 
     bool anyMoving = false;
     int goalBy = 0;
@@ -169,7 +285,6 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
         anyMoving = true;
       }
 
-      // Paredes laterales
       if (d.x - d.radius < 0) {
         d.x = d.radius;
         d.vx = d.vx.abs() * 0.85;
@@ -180,7 +295,6 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
 
       final inGoalX = (d.x - 0.5).abs() < (_goalHalfW - d.radius * 0.3);
 
-      // Paredes superior / inferior o GOL del balón (team == 0)
       if (d.y - d.radius < 0) {
         if (d.team == 0 && inGoalX) {
           if (d.y < -0.01) goalBy = 1;
@@ -198,7 +312,7 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
       }
     }
 
-    // Colisiones elásticas entre todas las chapas y el balón
+    // Colisiones elásticas + detección de PASE (el balón toca otra chapa de tu mismo equipo)
     for (int i = 0; i < _discs.length; i++) {
       for (int j = i + 1; j < _discs.length; j++) {
         final a = _discs[i];
@@ -216,6 +330,21 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
           a.y -= ny * overlap;
           b.x += nx * overlap;
           b.y += ny * overlap;
+
+          // Detectar toque del balón para regla de pase
+          if (a.team == 0 || b.team == 0) {
+            final other = a.team == 0 ? b : a;
+            if (other.id == _launchedDiscId) {
+              _ballTouchedByShooter = true;
+            } else if (other.team == _turn) {
+              if (_ballTouchedByShooter) {
+                _passReceivedByTeammate = true;
+              }
+            } else if (other.team != 0) {
+              // El rival interceptó el balón -> se corta el pase
+              _passReceivedByTeammate = false;
+            }
+          }
 
           final rvx = b.vx - a.vx;
           final rvy = b.vy - a.vy;
@@ -237,37 +366,59 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
 
     if (goalBy != 0) {
       _isSimulating = false;
+      _chainedPasses = 0;
       if (goalBy == 1) {
         _hostGoals++;
       } else {
         _guestGoals++;
       }
       if (goalBy == _myId) {
-        ref.read(audioServiceProvider).playCoin();
+        ref.read(audioServiceProvider).playWin();
       } else {
         ref.read(audioServiceProvider).playBomb();
       }
+      _spawnGoalEffect(goalBy);
 
-      if (_hostGoals >= _winGoals || _guestGoals >= _winGoals) {
-        _finished = true;
-        final myG = _myId == 1 ? _hostGoals : _guestGoals;
-        final rivalG = _myId == 1 ? _guestGoals : _hostGoals;
-        final iWon = myG > rivalG;
-        if (iWon) ref.read(audioServiceProvider).playWin();
-        _room.claimMatchReward(iWon: iWon);
-      } else {
-        _ballFruit = kRequiredFruitGameKeys[_rng.nextInt(kRequiredFruitGameKeys.length)];
-        _placeFormation();
-        _turn = goalBy == 1 ? 2 : 1;
-        if (_room.isBotMode && _turn == 2) _scheduleBotFlick();
-      }
+      final matchOver = _hostGoals >= _winGoals || _guestGoals >= _winGoals;
+      _goalResetTimer?.cancel();
+      _goalResetTimer = Timer(const Duration(milliseconds: 1150), () {
+        if (!mounted) return;
+        setState(() {
+          _goalCelebrationActive = false;
+          _goalConfetti.clear();
+          if (matchOver) {
+            _finished = true;
+            final myG = _myId == 1 ? _hostGoals : _guestGoals;
+            final rivalG = _myId == 1 ? _guestGoals : _hostGoals;
+            _room.claimMatchReward(iWon: myG > rivalG);
+          } else {
+            _ballFruit = kRequiredFruitGameKeys[_rng.nextInt(kRequiredFruitGameKeys.length)];
+            _placeFormation();
+            _turn = goalBy == 1 ? 2 : 1;
+            _triggerMyTurnGlow();
+          }
+        });
+        if (!matchOver && _room.isBotMode && _turn == 2) {
+          _scheduleBotFlick();
+        }
+      });
       setState(() {});
       return;
     }
 
     if (!anyMoving) {
       _isSimulating = false;
-      _turn = _turn == 1 ? 2 : 1;
+      if (_passReceivedByTeammate && _chainedPasses < 3) {
+        // ¡Pase exitoso a otra chapa compañera! Conserva el turno
+        _chainedPasses++;
+        ref.read(audioServiceProvider).playCoin();
+        _showToast(_turn == _myId ? '¡PASE! Sigues tú' : '¡Pase de ${_room.rivalName}!');
+        _triggerMyTurnGlow();
+      } else {
+        _chainedPasses = 0;
+        _turn = _turn == 1 ? 2 : 1;
+        _triggerMyTurnGlow();
+      }
       if (_room.isBotMode && _turn == 2) _scheduleBotFlick();
     }
 
@@ -277,8 +428,14 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
   void _scheduleBotFlick() {
     _botTimer?.cancel();
     _botTimer = Timer(const Duration(milliseconds: 620), () {
-      if (!mounted || !_room.isBotMode || _finished || _isSimulating || _turn != 2) return;
-      // Elige la chapa del Bot más cercana al balón y dispara hacia él / portería inferior
+      if (!mounted ||
+          !_room.isBotMode ||
+          _finished ||
+          _isSimulating ||
+          _goalCelebrationActive ||
+          _turn != 2) {
+        return;
+      }
       final ball = _discs.first;
       int bestIdx = 4;
       double bestDist = 999;
@@ -324,14 +481,19 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
                     color: Colors.white.withValues(alpha: 0.94),
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: _isMyTurn ? const Color(0xFF43A047) : GarabuTheme.warmSand,
+                      color: _eventToast != null
+                          ? const Color(0xFFFF8F00)
+                          : (_isMyTurn ? const Color(0xFF43A047) : GarabuTheme.warmSand),
                       width: 1.5,
                     ),
                   ),
                   child: Text(
-                    _isSimulating
-                        ? 'En juego...'
-                        : (_isMyTurn ? 'Arrastra una chapa para tirar' : 'Turno de ${_room.rivalName}'),
+                    _eventToast ??
+                        (_isSimulating
+                            ? 'En juego...'
+                            : (_isMyTurn
+                                ? 'Arrastra una chapa para tirar'
+                                : 'Turno de ${_room.rivalName}')),
                     style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.bold,
@@ -386,7 +548,6 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
                                 final cur = _dragCurrentNorm;
                                 if (idx == null || cur == null) return;
                                 final disc = _discs[idx];
-                                // Disparo en sentido inverso al arrastre (como resortera)
                                 final pullX = disc.x - cur.dx;
                                 final pullY = disc.y - cur.dy;
                                 final len = sqrt(pullX * pullX + pullY * pullY);
@@ -439,12 +600,87 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
                                         ),
                                       ),
 
-                                    // Chapas de ambos equipos + balón fruta
-                                    for (int i = 0; i < _discs.length; i++) ...[
-                                      Positioned(
-                                        left: toDisp(_discs[i].x, _discs[i].y).dx - _discs[i].radius * w,
-                                        top: toDisp(_discs[i].x, _discs[i].y).dy - _discs[i].radius * w,
-                                        child: _buildDiscWidget(_discs[i], _discs[i].radius * 2 * w),
+                                    // Chapas de ambos equipos + balón fruta (con brillito sutil y breve al inicio de tu turno)
+                                    AnimatedBuilder(
+                                      animation: _turnGlowCtrl,
+                                      builder: (_, __) {
+                                        final pulse = _turnGlowCtrl.isAnimating
+                                            ? sin(_turnGlowCtrl.value * pi)
+                                            : 0.0;
+                                        return Stack(
+                                          children: [
+                                            for (int i = 0; i < _discs.length; i++)
+                                              Positioned(
+                                                left: toDisp(_discs[i].x, _discs[i].y).dx -
+                                                    _discs[i].radius * w,
+                                                top: toDisp(_discs[i].x, _discs[i].y).dy -
+                                                    _discs[i].radius * w,
+                                                child: _buildDiscWidget(
+                                                  _discs[i],
+                                                  _discs[i].radius * 2 * w,
+                                                  turnGlowAlpha: (_discs[i].team == _myId)
+                                                      ? pulse
+                                                      : 0.0,
+                                                ),
+                                              ),
+                                          ],
+                                        );
+                                      },
+                                    ),
+
+                                    // Efecto de ¡GOL! (onda en portería + confeti + letrero animado)
+                                    if (_goalCelebrationActive) ...[
+                                      Positioned.fill(
+                                        child: IgnorePointer(
+                                          child: CustomPaint(
+                                            painter: _GoalCelebrationPainter(
+                                              confetti: _goalConfetti,
+                                              waveProgress: _goalWaveProgress,
+                                              goalAtTop: mirror ? _lastGoalBy == 2 : _lastGoalBy == 1,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      Center(
+                                        child: IgnorePointer(
+                                          child: TweenAnimationBuilder<double>(
+                                            tween: Tween(begin: 0.6, end: 1.05),
+                                            duration: const Duration(milliseconds: 340),
+                                            curve: Curves.elasticOut,
+                                            builder: (_, sc, child) =>
+                                                Transform.scale(scale: sc, child: child),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 24,
+                                                vertical: 10,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: _lastGoalBy == _myId
+                                                    ? const Color(0xFFFFD54F)
+                                                    : const Color(0xFFD81B60),
+                                                borderRadius: BorderRadius.circular(24),
+                                                border: Border.all(color: Colors.white, width: 3),
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: Colors.black.withValues(alpha: 0.28),
+                                                    blurRadius: 14,
+                                                  ),
+                                                ],
+                                              ),
+                                              child: Text(
+                                                '¡GOL!',
+                                                style: TextStyle(
+                                                  fontSize: 30,
+                                                  fontWeight: FontWeight.w900,
+                                                  letterSpacing: 1.5,
+                                                  color: _lastGoalBy == _myId
+                                                      ? GarabuTheme.deepEspresso
+                                                      : Colors.white,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                     ],
                                   ],
@@ -477,7 +713,7 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
     );
   }
 
-  Widget _buildDiscWidget(_ChapaDisc disc, double diameter) {
+  Widget _buildDiscWidget(_ChapaDisc disc, double diameter, {double turnGlowAlpha = 0.0}) {
     if (disc.team == 0) {
       return Container(
         width: diameter,
@@ -506,13 +742,24 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         shape: BoxShape.circle,
-        border: Border.all(color: ringColor, width: 3),
+        border: Border.all(
+          color: turnGlowAlpha > 0.05
+              ? Color.lerp(ringColor, const Color(0xFFFFEE58), turnGlowAlpha * 0.75)!
+              : ringColor,
+          width: 3,
+        ),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.18),
             blurRadius: 5,
             offset: const Offset(0, 2),
           ),
+          if (turnGlowAlpha > 0.02)
+            BoxShadow(
+              color: const Color(0xFFFFF59D).withValues(alpha: 0.65 * turnGlowAlpha),
+              blurRadius: 12 * turnGlowAlpha,
+              spreadRadius: 3.5 * turnGlowAlpha,
+            ),
         ],
       ),
       child: ClipOval(
@@ -527,13 +774,56 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen> {
   }
 }
 
+class _GoalCelebrationPainter extends CustomPainter {
+  final List<_GoalConfetti> confetti;
+  final double waveProgress;
+  final bool goalAtTop;
+
+  const _GoalCelebrationPainter({
+    required this.confetti,
+    required this.waveProgress,
+    required this.goalAtTop,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    // Onda expansiva desde la portería donde cayó el gol
+    final origin = Offset(w * 0.5, goalAtTop ? 8 : h - 8);
+    final waveAlpha = (1.0 - waveProgress).clamp(0.0, 1.0);
+    if (waveAlpha > 0.02) {
+      canvas.drawCircle(
+        origin,
+        24 + waveProgress * w * 0.62,
+        Paint()
+          ..color = const Color(0xFFFFF59D).withValues(alpha: 0.65 * waveAlpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 6 * waveAlpha,
+      );
+    }
+
+    for (final c in confetti) {
+      final a = c.life.clamp(0.0, 1.0);
+      canvas.drawCircle(
+        Offset(c.x * w, c.y * h),
+        c.size * 0.5,
+        Paint()..color = c.color.withValues(alpha: a),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _GoalCelebrationPainter oldDelegate) => true;
+}
+
 class _SoccerPitchPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
 
-    // Franjas alternadas de césped
     const stripes = 8;
     final sh = h / stripes;
     for (int i = 0; i < stripes; i++) {
@@ -552,7 +842,6 @@ class _SoccerPitchPainter extends CustomPainter {
     canvas.drawLine(Offset(0, h / 2), Offset(w, h / 2), line);
     canvas.drawCircle(Offset(w / 2, h / 2), w * 0.16, line);
 
-    // Porterías
     final gw = _P2PFutbolChapasScreenState._goalHalfW * 2 * w;
     final gl = (w - gw) / 2;
     canvas.drawRect(Rect.fromLTWH(gl, 0, gw, 7), Paint()..color = const Color(0xFFD81B60));

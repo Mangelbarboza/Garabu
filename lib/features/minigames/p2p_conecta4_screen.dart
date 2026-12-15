@@ -49,7 +49,8 @@ class P2PConecta4Screen extends ConsumerStatefulWidget {
   ConsumerState<P2PConecta4Screen> createState() => _P2PConecta4ScreenState();
 }
 
-class _P2PConecta4ScreenState extends ConsumerState<P2PConecta4Screen> {
+class _P2PConecta4ScreenState extends ConsumerState<P2PConecta4Screen>
+    with SingleTickerProviderStateMixin {
   static const int _rows = 6;
   static const int _cols = 7;
 
@@ -64,14 +65,28 @@ class _P2PConecta4ScreenState extends ConsumerState<P2PConecta4Screen> {
   int _myWins = 0;
   int _rivalWins = 0;
   Timer? _botTimer;
+  Timer? _clackTimer;
+
+  // Ficha arrastrable por encima del tablero + animación real de caída con rebote
+  int _hoverCol = 3;
+  bool _isDraggingChip = false;
+  late final AnimationController _dropCtrl;
+  int? _droppingRow;
+  int? _droppingCol;
+  int? _droppingPlayer;
 
   int get _myPlayerId => _room.isHost ? 1 : 2;
-  bool get _isMyTurn => _winner == 0 && _turn == _myPlayerId;
+  bool get _isDropping => _droppingRow != null;
+  bool get _isMyTurn => _winner == 0 && _turn == _myPlayerId && !_isDropping;
 
   @override
   void initState() {
     super.initState();
     _fruits = decodePetFruits(widget.pet);
+    _dropCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    );
     _room = P2PRoomController(
       ref: ref,
       couple: widget.couple,
@@ -90,18 +105,27 @@ class _P2PConecta4ScreenState extends ConsumerState<P2PConecta4Screen> {
   @override
   void dispose() {
     _botTimer?.cancel();
+    _clackTimer?.cancel();
+    _dropCtrl.dispose();
     _room.dispose();
     super.dispose();
   }
 
   void _resetBoard({bool resetScores = false}) {
     _botTimer?.cancel();
+    _clackTimer?.cancel();
+    _dropCtrl.stop();
     _room.resetRewardFlag();
     setState(() {
       _board = List.filled(_rows * _cols, 0);
       _turn = 1;
       _winner = 0;
       _winLine = [];
+      _droppingRow = null;
+      _droppingCol = null;
+      _droppingPlayer = null;
+      _isDraggingChip = false;
+      _hoverCol = 3;
       if (resetScores) {
         _myWins = 0;
         _rivalWins = 0;
@@ -120,7 +144,7 @@ class _P2PConecta4ScreenState extends ConsumerState<P2PConecta4Screen> {
     }
   }
 
-  void _onTapColumn(int col) {
+  void _commitColumnDrop(int col) {
     if (!_room.isReadyToPlay || !_isMyTurn) return;
     if (_findDropRow(col) == -1) return;
     _room.send({'t': 'drop', 'c': col, 'p': _myPlayerId});
@@ -136,47 +160,73 @@ class _P2PConecta4ScreenState extends ConsumerState<P2PConecta4Screen> {
   }
 
   void _applyDrop({required int col, required int player}) {
-    if (_winner != 0 || _turn != player) return;
+    if (_winner != 0 || _turn != player || _isDropping) return;
     final row = _findDropRow(col);
     if (row == -1) return;
 
-    ref.read(audioServiceProvider).playTap();
+    final durationMs = 230 + row * 48;
+    _dropCtrl.duration = Duration(milliseconds: durationMs);
+
     setState(() {
-      _board[row * _cols + col] = player;
-      final winCells = findConnect4Winner(_board);
-      if (winCells != null) {
-        _winner = player;
-        _winLine = winCells;
-        final iWon = player == _myPlayerId;
-        if (iWon) {
-          _myWins++;
-          ref.read(audioServiceProvider).playWin();
-        } else {
-          _rivalWins++;
-          ref.read(audioServiceProvider).playBomb();
-        }
-        _room.claimMatchReward(iWon: iWon);
-      } else if (!_board.contains(0)) {
-        _winner = 3;
-        _room.claimMatchReward(iWon: false, isDraw: true);
-      } else {
-        _turn = player == 1 ? 2 : 1;
+      _droppingRow = row;
+      _droppingCol = col;
+      _droppingPlayer = player;
+      _hoverCol = col;
+      _isDraggingChip = false;
+    });
+
+    // Sonido de dos plastiquitos al impactar la ficha en su casilla
+    _clackTimer?.cancel();
+    _clackTimer = Timer(Duration(milliseconds: (durationMs * 0.56).round()), () {
+      if (mounted) {
+        ref.read(audioServiceProvider).playClack();
       }
     });
 
-    if (_room.isBotMode && _winner == 0 && _turn == 2) {
-      _scheduleBotMove();
-    }
+    _dropCtrl.forward(from: 0.0).then((_) {
+      if (!mounted || _droppingRow == null) return;
+      final landedRow = _droppingRow!;
+      final landedCol = _droppingCol!;
+      final landedPlayer = _droppingPlayer!;
+      setState(() {
+        _droppingRow = null;
+        _droppingCol = null;
+        _droppingPlayer = null;
+        _board[landedRow * _cols + landedCol] = landedPlayer;
+        final winCells = findConnect4Winner(_board);
+        if (winCells != null) {
+          _winner = landedPlayer;
+          _winLine = winCells;
+          final iWon = landedPlayer == _myPlayerId;
+          if (iWon) {
+            _myWins++;
+            ref.read(audioServiceProvider).playWin();
+          } else {
+            _rivalWins++;
+            ref.read(audioServiceProvider).playBomb();
+          }
+          _room.claimMatchReward(iWon: iWon);
+        } else if (!_board.contains(0)) {
+          _winner = 3;
+          _room.claimMatchReward(iWon: false, isDraw: true);
+        } else {
+          _turn = landedPlayer == 1 ? 2 : 1;
+        }
+      });
+
+      if (_room.isBotMode && _winner == 0 && _turn == 2) {
+        _scheduleBotMove();
+      }
+    });
   }
 
   void _scheduleBotMove() {
     _botTimer?.cancel();
-    _botTimer = Timer(const Duration(milliseconds: 520), () {
-      if (!mounted || !_room.isBotMode || _winner != 0 || _turn != 2) return;
+    _botTimer = Timer(const Duration(milliseconds: 460), () {
+      if (!mounted || !_room.isBotMode || _winner != 0 || _turn != 2 || _isDropping) return;
       final validCols = [for (int c = 0; c < _cols; c++) if (_findDropRow(c) != -1) c];
       if (validCols.isEmpty) return;
 
-      // 1. Ganar si puede; 2. Bloquear al jugador; 3. Preferir centro
       int? pick;
       for (final targetPlayer in [2, 1]) {
         for (final c in validCols) {
@@ -195,6 +245,37 @@ class _P2PConecta4ScreenState extends ConsumerState<P2PConecta4Screen> {
           : validCols[_rng.nextInt(validCols.length)];
       _applyDrop(col: pick, player: 2);
     });
+  }
+
+  Widget _buildChipToken(int player, double size, {bool isWin = false}) {
+    final isP1 = player == 1;
+    final fill = isP1 ? const Color(0xFFFFEBEE) : const Color(0xFFF3E5F5);
+    final ring = isWin
+        ? const Color(0xFFFFB300)
+        : (isP1 ? const Color(0xFFE53935) : const Color(0xFF8E24AA));
+    return Container(
+      width: size,
+      height: size,
+      padding: EdgeInsets.all(size * 0.12),
+      decoration: BoxDecoration(
+        color: fill,
+        shape: BoxShape.circle,
+        border: Border.all(color: ring, width: isWin ? 3.2 : 2.2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.16),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: GarabuFruitSprite(
+        fruitKey: isP1 ? 'manzana' : 'uva',
+        decodedFruits: _fruits,
+        pet: widget.pet,
+        size: size * 0.72,
+      ),
+    );
   }
 
   @override
@@ -239,7 +320,7 @@ class _P2PConecta4ScreenState extends ConsumerState<P2PConecta4Screen> {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          _isMyTurn ? 'Tu turno' : 'Turno de ${_room.rivalName}',
+                          _isMyTurn ? 'Arrastra o toca una columna' : 'Turno de ${_room.rivalName}',
                           style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.bold,
@@ -250,77 +331,188 @@ class _P2PConecta4ScreenState extends ConsumerState<P2PConecta4Screen> {
                     ),
                   ),
 
-                  // Tablero 7×6 estilo madera de libreta
+                  // Área interactiva con ficha deslizante arriba + tablero con caída animada real
                   Expanded(
                     child: Center(
                       child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: AspectRatio(
-                          aspectRatio: _cols / _rows,
-                          child: Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF8D6E63),
-                              borderRadius: BorderRadius.circular(22),
-                              border: Border.all(color: GarabuTheme.deepEspresso, width: 3),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.14),
-                                  blurRadius: 12,
-                                  offset: const Offset(0, 5),
-                                ),
-                              ],
-                            ),
-                            child: Row(
-                              children: List.generate(_cols, (col) {
-                                return Expanded(
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () => _onTapColumn(col),
-                                    child: Column(
-                                      children: List.generate(_rows, (row) {
-                                        final idx = row * _cols + col;
-                                        final cell = _board[idx];
-                                        final isWinCell = _winLine.contains(idx);
-                                        return Expanded(
-                                          child: Container(
-                                            margin: const EdgeInsets.all(3),
-                                            decoration: BoxDecoration(
-                                              color: cell == 0
-                                                  ? GarabuTheme.paperWhite
-                                                  : (cell == 1
-                                                      ? const Color(0xFFFFEBEE)
-                                                      : const Color(0xFFF3E5F5)),
-                                              shape: BoxShape.circle,
-                                              border: Border.all(
-                                                color: isWinCell
-                                                    ? const Color(0xFFFFB300)
-                                                    : (cell == 1
-                                                        ? const Color(0xFFE53935)
-                                                        : (cell == 2
-                                                            ? const Color(0xFF8E24AA)
-                                                            : GarabuTheme.deepEspresso.withValues(alpha: 0.35))),
-                                                width: isWinCell ? 3.2 : 1.8,
-                                              ),
+                        padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            const pad = 8.0;
+                            final maxBoardW = constraints.maxWidth;
+                            final maxBoardH = constraints.maxHeight - 54.0;
+                            final boardW = min(maxBoardW, maxBoardH * (_cols / _rows));
+                            final boardH = boardW * (_rows / _cols);
+                            final innerW = boardW - pad * 2;
+                            final innerH = boardH - pad * 2;
+                            final cellW = innerW / _cols;
+                            final cellH = innerH / _rows;
+                            final chipSize = min(cellW, cellH) - 6;
+
+                            int colFromDx(double dx) {
+                              final rel = (dx - pad).clamp(0.0, innerW - 1);
+                              return (rel / cellW).floor().clamp(0, _cols - 1);
+                            }
+
+                            return GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTapDown: (d) {
+                                if (!_isMyTurn) return;
+                                final c = colFromDx(d.localPosition.dx);
+                                setState(() => _hoverCol = c);
+                              },
+                              onTapUp: (d) {
+                                if (!_isMyTurn) return;
+                                final c = colFromDx(d.localPosition.dx);
+                                _commitColumnDrop(c);
+                              },
+                              onPanStart: (d) {
+                                if (!_isMyTurn) return;
+                                final c = colFromDx(d.localPosition.dx);
+                                setState(() {
+                                  _isDraggingChip = true;
+                                  _hoverCol = c;
+                                });
+                              },
+                              onPanUpdate: (d) {
+                                if (!_isMyTurn || !_isDraggingChip) return;
+                                final c = colFromDx(d.localPosition.dx);
+                                if (c != _hoverCol) {
+                                  ref.read(audioServiceProvider).hapticSelection();
+                                  setState(() => _hoverCol = c);
+                                }
+                              },
+                              onPanEnd: (_) {
+                                if (!_isDraggingChip) return;
+                                final targetCol = _hoverCol;
+                                setState(() => _isDraggingChip = false);
+                                _commitColumnDrop(targetCol);
+                              },
+                              child: SizedBox(
+                                width: boardW,
+                                height: boardH + 50,
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    // Ficha flotante arriba del tablero lista para soltar
+                                    if (_isMyTurn)
+                                      AnimatedPositioned(
+                                        duration: const Duration(milliseconds: 90),
+                                        curve: Curves.easeOut,
+                                        left: pad + _hoverCol * cellW + (cellW - chipSize) / 2,
+                                        top: _isDraggingChip ? 0 : 4,
+                                        child: Column(
+                                          children: [
+                                            _buildChipToken(_myPlayerId, chipSize),
+                                            Icon(
+                                              Icons.arrow_drop_down_rounded,
+                                              size: 16,
+                                              color: GarabuTheme.deepEspresso.withValues(alpha: 0.7),
                                             ),
-                                            padding: const EdgeInsets.all(4),
-                                            child: cell == 0
-                                                ? null
-                                                : GarabuFruitSprite(
-                                                    fruitKey: cell == 1 ? 'manzana' : 'uva',
-                                                    decodedFruits: _fruits,
-                                                    pet: widget.pet,
-                                                    size: 32,
+                                          ],
+                                        ),
+                                      ),
+
+                                    // Tablero 7×6 estilo madera de libreta
+                                    Positioned(
+                                      top: 48,
+                                      left: 0,
+                                      width: boardW,
+                                      height: boardH,
+                                      child: Container(
+                                        padding: const EdgeInsets.all(pad),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF8D6E63),
+                                          borderRadius: BorderRadius.circular(22),
+                                          border: Border.all(
+                                              color: GarabuTheme.deepEspresso, width: 3),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: Colors.black.withValues(alpha: 0.14),
+                                              blurRadius: 12,
+                                              offset: const Offset(0, 5),
+                                            ),
+                                          ],
+                                        ),
+                                        child: Stack(
+                                          clipBehavior: Clip.none,
+                                          children: [
+                                            // Columna resaltada al arrastrar
+                                            if (_isMyTurn && _isDraggingChip)
+                                              Positioned(
+                                                left: _hoverCol * cellW,
+                                                top: 0,
+                                                width: cellW,
+                                                height: innerH,
+                                                child: Container(
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.white.withValues(alpha: 0.16),
+                                                    borderRadius: BorderRadius.circular(12),
                                                   ),
-                                          ),
-                                        );
-                                      }),
+                                                ),
+                                              ),
+
+                                            // Celdas y fichas colocadas
+                                            for (int row = 0; row < _rows; row++)
+                                              for (int col = 0; col < _cols; col++)
+                                                Positioned(
+                                                  left: col * cellW + (cellW - chipSize) / 2,
+                                                  top: row * cellH + (cellH - chipSize) / 2,
+                                                  child: _board[row * _cols + col] == 0
+                                                      ? Container(
+                                                          width: chipSize,
+                                                          height: chipSize,
+                                                          decoration: BoxDecoration(
+                                                            color: GarabuTheme.paperWhite,
+                                                            shape: BoxShape.circle,
+                                                            border: Border.all(
+                                                              color: GarabuTheme.deepEspresso
+                                                                  .withValues(alpha: 0.35),
+                                                              width: 1.6,
+                                                            ),
+                                                          ),
+                                                        )
+                                                      : _buildChipToken(
+                                                          _board[row * _cols + col],
+                                                          chipSize,
+                                                          isWin: _winLine
+                                                              .contains(row * _cols + col),
+                                                        ),
+                                                ),
+
+                                            // Ficha animada cayendo con gravedad y rebote suave
+                                            if (_droppingRow != null &&
+                                                _droppingCol != null &&
+                                                _droppingPlayer != null)
+                                              AnimatedBuilder(
+                                                animation: _dropCtrl,
+                                                builder: (_, __) {
+                                                  final t = Curves.bounceOut
+                                                      .transform(_dropCtrl.value);
+                                                  final startY = -cellH * 0.95;
+                                                  final endY = _droppingRow! * cellH +
+                                                      (cellH - chipSize) / 2;
+                                                  final curY = startY + (endY - startY) * t;
+                                                  return Positioned(
+                                                    left: _droppingCol! * cellW +
+                                                        (cellW - chipSize) / 2,
+                                                    top: curY,
+                                                    child: _buildChipToken(
+                                                      _droppingPlayer!,
+                                                      chipSize,
+                                                    ),
+                                                  );
+                                                },
+                                              ),
+                                          ],
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                );
-                              }),
-                            ),
-                          ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ),
