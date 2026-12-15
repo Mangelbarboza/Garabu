@@ -119,12 +119,23 @@ class MainActivity : FlutterActivity() {
                             (call.argument<Int>("energy"))?.let { editor.putInt("energy", it) }
                             (call.argument<Int>("happiness"))?.let { editor.putInt("happiness", it) }
                             (call.argument<Boolean>("isSleeping"))?.let { editor.putBoolean("is_sleeping", it) }
-                            editor.apply()
+                            (call.argument<String>("noteAuthor"))?.let { editor.putString("note_author", it) }
+                            (call.argument<String>("noteCaption"))?.let { editor.putString("note_caption", it) }
 
                             val imageBytes = call.argument<ByteArray>("imageBytes")
                             if (imageBytes != null && imageBytes.isNotEmpty()) {
                                 File(filesDir, "garabu_widget_pet.png").writeBytes(imageBytes)
                             }
+
+                            val noteBytes = call.argument<ByteArray>("noteImageBytes")
+                            if (noteBytes != null && noteBytes.isNotEmpty()) {
+                                File(filesDir, "garabu_widget_note.png").writeBytes(noteBytes)
+                                editor.putBoolean("has_note", true)
+                            } else if (call.argument<Boolean>("clearNote") == true) {
+                                File(filesDir, "garabu_widget_note.png").delete()
+                                editor.putBoolean("has_note", false)
+                            }
+                            editor.apply()
 
                             GarabuHomeWidgetProvider.updateAllWidgets(this)
                             result.success(true)

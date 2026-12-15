@@ -49,7 +49,6 @@ class GarabuHomeWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int
         ) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val petName = prefs.getString("pet_name", "Garabu") ?: "Garabu"
             val streak = prefs.getInt("streak", 1)
             val streakLitDate = prefs.getString("streak_lit_date", "") ?: ""
             val isStreakFrozen = prefs.getBoolean("is_streak_frozen", false)
@@ -58,11 +57,13 @@ class GarabuHomeWidgetProvider : AppWidgetProvider() {
             val energy = prefs.getInt("energy", 100).coerceIn(0, 100)
             val happiness = prefs.getInt("happiness", 100).coerceIn(0, 100)
             val isSleeping = prefs.getBoolean("is_sleeping", false)
+            val noteAuthor = prefs.getString("note_author", "") ?: ""
+            val noteCaption = prefs.getString("note_caption", "") ?: ""
+            val hasNote = prefs.getBoolean("has_note", false)
 
             val isLitToday = !isStreakFrozen && streakLitDate == todayIsoDate()
 
             val views = RemoteViews(context.packageName, R.layout.garabu_home_widget)
-            views.setTextViewText(R.id.widget_pet_name, petName)
             views.setTextViewText(R.id.widget_streak_count, "$streak")
 
             when {
@@ -95,7 +96,7 @@ class GarabuHomeWidgetProvider : AppWidgetProvider() {
                 }
             }
 
-            // Barras de estadísticas idénticas a las del juego
+            // Mini barras ultradiscretas del estado del Garabu
             views.setProgressBar(R.id.widget_bar_food, 100, hunger, false)
             views.setProgressBar(R.id.widget_bar_water, 100, thirst, false)
             views.setProgressBar(R.id.widget_bar_heart, 100, happiness, false)
@@ -112,16 +113,50 @@ class GarabuHomeWidgetProvider : AppWidgetProvider() {
                 views.setProgressBar(R.id.widget_bar_sleep, 100, energy, false)
             }
 
-            try {
-                val imgFile = File(context.filesDir, "garabu_widget_pet.png")
-                if (imgFile.exists()) {
-                    val bmp = BitmapFactory.decodeFile(imgFile.absolutePath)
-                    if (bmp != null) {
-                        views.setImageViewBitmap(R.id.widget_pet_image, bmp)
+            // Notita dibujada protagonista (o estado inicial con mini Garabu si aún no hay notita)
+            var noteRendered = false
+            if (hasNote) {
+                try {
+                    val noteFile = File(context.filesDir, "garabu_widget_note.png")
+                    if (noteFile.exists()) {
+                        val bmp = BitmapFactory.decodeFile(noteFile.absolutePath)
+                        if (bmp != null) {
+                            views.setImageViewBitmap(R.id.widget_note_image, bmp)
+                            views.setViewVisibility(R.id.widget_note_image, View.VISIBLE)
+                            views.setViewVisibility(R.id.widget_empty_state, View.GONE)
+                            noteRendered = true
+                        }
                     }
+                } catch (_: Exception) {}
+            }
+
+            if (noteRendered) {
+                if (noteAuthor.isNotBlank()) {
+                    views.setTextViewText(R.id.widget_note_author, noteAuthor)
+                    views.setViewVisibility(R.id.widget_note_author, View.VISIBLE)
+                } else {
+                    views.setViewVisibility(R.id.widget_note_author, View.GONE)
                 }
-            } catch (_: Exception) {
-                // Mantiene ícono predeterminado si aún no hay imagen guardada
+                if (noteCaption.isNotBlank()) {
+                    views.setTextViewText(R.id.widget_note_caption, noteCaption)
+                    views.setViewVisibility(R.id.widget_note_caption, View.VISIBLE)
+                } else {
+                    views.setViewVisibility(R.id.widget_note_caption, View.GONE)
+                }
+            } else {
+                views.setViewVisibility(R.id.widget_note_image, View.GONE)
+                views.setViewVisibility(R.id.widget_empty_state, View.VISIBLE)
+                views.setViewVisibility(R.id.widget_note_author, View.GONE)
+                views.setViewVisibility(R.id.widget_note_caption, View.GONE)
+                try {
+                    val imgFile = File(context.filesDir, "garabu_widget_pet.png")
+                    if (imgFile.exists()) {
+                        val bmp = BitmapFactory.decodeFile(imgFile.absolutePath)
+                        if (bmp != null) {
+                            views.setImageViewBitmap(R.id.widget_pet_image, bmp)
+                        }
+                    }
+                } catch (_: Exception) {}
             }
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {

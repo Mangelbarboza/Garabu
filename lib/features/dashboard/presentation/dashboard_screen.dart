@@ -19,6 +19,8 @@ import '../../canvas/presentation/body_canvas_screen.dart';
 import '../../canvas/presentation/clothes_canvas_screen.dart';
 import '../../canvas/presentation/fruit_canvas_screen.dart';
 import '../../canvas/presentation/widgets/eye_widget.dart';
+import '../../daily_question/domain/daily_question_bank.dart';
+import '../../daily_question/presentation/daily_question_bottom_sheet.dart';
 import '../../lobby/data/lobby_repository.dart';
 import '../../lobby/domain/couple_model.dart';
 import '../../lobby/presentation/lobby_screen.dart';
@@ -399,6 +401,45 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         notif.showImmediateNotification(
           title: petName,
           body: '$partnerName está en línea cuidando a $petName',
+          petImageUrl: petImg,
+        );
+      }
+    }
+
+    // Notificación de nueva Notita Dibujada para el Widget
+    final prevNote = prev.widgetNote;
+    final nextNote = next.widgetNote;
+    if (settings.lettersEnabled &&
+        nextNote != null &&
+        nextNote['updatedAt'] != prevNote?['updatedAt'] &&
+        nextNote['senderId'] != myUid) {
+      notif.showImmediateNotification(
+        title: petName,
+        body: '$partnerName dejó una notita dibujada en tu widget',
+        petImageUrl: petImg,
+      );
+    }
+
+    // Notificación de Pregunta Diaria respondida por la pareja
+    final prevDq = prev.dailyQuestion;
+    final nextDq = next.dailyQuestion;
+    final partnerUid = isUser1 ? next.user2Id : next.user1Id;
+    if (settings.coupleGamesEnabled &&
+        partnerUid != null &&
+        nextDq != null &&
+        nextDq['date'] == dailyQuestionDateKey()) {
+      final prevAns = prevDq?['answers'] is Map ? (prevDq!['answers'] as Map) : const {};
+      final nextAns = nextDq['answers'] is Map ? (nextDq['answers'] as Map) : const {};
+      final partnerJustAnswered =
+          nextAns.containsKey(partnerUid) &&
+          (!prevAns.containsKey(partnerUid) || prevDq?['date'] != nextDq['date']);
+      if (partnerJustAnswered) {
+        final iAlreadyAnswered = nextAns.containsKey(myUid);
+        notif.showImmediateNotification(
+          title: petName,
+          body: iAlreadyAnswered
+              ? '$partnerName respondió la pregunta de hoy — ya pueden ver sus respuestas'
+              : '$partnerName respondió la pregunta de hoy — responde para destaparla',
           petImageUrl: petImg,
         );
       }
@@ -1097,8 +1138,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     }
   }
 
+  bool get _isContestHighlightDay {
+    final now = DateTime.now();
+    // Lunes (nueva temática desde 7 AM) o Domingo (cierre de votaciones hasta 7 PM)
+    if (now.weekday == DateTime.monday && now.hour >= 7) return true;
+    if (now.weekday == DateTime.sunday && now.hour < 19) return true;
+    return false;
+  }
+
   Widget _buildParkChip(PetModel pet, CoupleModel couple) {
     final s = ref.watch(appStringsProvider);
+    final showContestDot = _isContestHighlightDay;
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: () {
@@ -1140,6 +1190,102 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 color: Color(0xFF1B5E20),
               ),
             ),
+            if (showContestDot) ...[
+              const SizedBox(width: 4),
+              const Icon(
+                Icons.auto_awesome_rounded,
+                size: 12,
+                color: Color(0xFFF57C00),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Botón ultraminimalista (solo ícono, sin texto largo) junto al Parque
+  /// para abrir la Pregunta Diaria con revelación oculta.
+  Widget _buildDailyQuestionChip(PetModel pet, CoupleModel couple) {
+    final s = ref.watch(appStringsProvider);
+    final myUid = ref.watch(currentUserProvider)?.id ?? couple.user1Id;
+    final partnerUid = myUid == couple.user1Id ? couple.user2Id : couple.user1Id;
+    final today = dailyQuestionDateKey();
+    final dq = couple.dailyQuestion;
+    final isToday = dq != null && dq['date'] == today;
+    final answers = (isToday && dq['answers'] is Map)
+        ? Map<String, dynamic>.from(dq['answers'] as Map)
+        : const <String, dynamic>{};
+
+    final iAnswered = answers.containsKey(myUid);
+    final partnerAnswered = partnerUid != null && answers.containsKey(partnerUid);
+    final completed = couple.isSoloMode ? iAnswered : (iAnswered && partnerAnswered);
+    final partnerWaitingMe = !iAnswered && partnerAnswered && !couple.isSoloMode;
+
+    return Tooltip(
+      message: s.tr('Pregunta de hoy', 'Today\'s question'),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () {
+          ref.read(audioServiceProvider).playTap();
+          DailyQuestionBottomSheet.show(
+            context: context,
+            couple: couple,
+            pet: pet,
+          );
+        },
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
+              decoration: BoxDecoration(
+                color: partnerWaitingMe
+                    ? const Color(0xFFFFF3E0)
+                    : (completed ? const Color(0xFFF3EFE9) : GarabuTheme.paperWhite),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: partnerWaitingMe
+                      ? GarabuTheme.primaryBrown
+                      : GarabuTheme.warmSand,
+                  width: partnerWaitingMe ? 1.4 : 1.1,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: GarabuTheme.deepEspresso.withValues(alpha: 0.06),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
+              ),
+              child: Icon(
+                completed
+                    ? Icons.forum_outlined
+                    : (partnerWaitingMe
+                        ? Icons.mark_chat_unread_rounded
+                        : Icons.contact_support_rounded),
+                size: 16,
+                color: completed
+                    ? GarabuTheme.textSecondary
+                    : GarabuTheme.primaryBrown,
+              ),
+            ),
+            if (!completed)
+              Positioned(
+                top: -2,
+                right: -2,
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: partnerWaitingMe
+                        ? const Color(0xFFE53935)
+                        : const Color(0xFFFF9800),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 1.2),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -1720,6 +1866,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
             if (pet != null) ...[
               const SizedBox(height: 14),
+              _buildStreakMilestonesSection(ctx, couple, pet),
+              const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
@@ -1728,9 +1876,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     _showBirthCertificateDialog(context, couple, pet);
                   },
                   icon: const Icon(Icons.workspace_premium_rounded, size: 18),
-                  label: const Text(
-                    'Acta de Nacimiento',
-                    style: TextStyle(fontWeight: FontWeight.bold),
+                  label: Text(
+                    ref.read(appStringsProvider).tr('Acta de Nacimiento', 'Birth Certificate'),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: GarabuTheme.primaryBrown,
@@ -1771,6 +1919,144 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             onPressed: () => Navigator.of(ctx).pop(),
             child: const Text('Cerrar', style: TextStyle(color: GarabuTheme.primaryBrown)),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStreakMilestonesSection(
+    BuildContext dialogCtx,
+    CoupleModel couple,
+    PetModel pet,
+  ) {
+    final s = ref.read(appStringsProvider);
+    final milestones = <({int day, int coins, String label})>[
+      (day: 3, coins: 120, label: s.tr('Día 3 · +120 monedas', 'Day 3 · +120 coins')),
+      (day: 7, coins: 250, label: s.tr('Día 7 · +250 monedas', 'Day 7 · +250 coins')),
+      (
+        day: 14,
+        coins: 500,
+        label: s.tr('Día 14 · +500 y +2 clóset', 'Day 14 · +500 & +2 closet'),
+      ),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBF2),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: GarabuTheme.warmSand),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            s.tr('Hitos de Racha', 'Streak Milestones'),
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: GarabuTheme.primaryBrown,
+            ),
+          ),
+          const SizedBox(height: 6),
+          for (final m in milestones)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                children: [
+                  Icon(
+                    couple.claimedStreakMilestones.contains(m.day)
+                        ? Icons.check_circle_rounded
+                        : (couple.streak >= m.day
+                            ? Icons.card_giftcard_rounded
+                            : Icons.lock_outline_rounded),
+                    size: 16,
+                    color: couple.claimedStreakMilestones.contains(m.day)
+                        ? const Color(0xFF2E7D32)
+                        : (couple.streak >= m.day
+                            ? const Color(0xFFE65100)
+                            : GarabuTheme.textSecondary),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      m.label,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: GarabuTheme.deepEspresso,
+                      ),
+                    ),
+                  ),
+                  if (couple.claimedStreakMilestones.contains(m.day))
+                    Text(
+                      s.tr('Listo', 'Done'),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF2E7D32),
+                      ),
+                    )
+                  else if (couple.streak >= m.day)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () async {
+                        final messenger = ScaffoldMessenger.of(context);
+                        Navigator.of(dialogCtx).pop();
+                        final ok = await ref
+                            .read(lobbyRepositoryProvider)
+                            .claimStreakMilestone(
+                              coupleId: couple.id,
+                              milestoneDay: m.day,
+                            );
+                        if (ok) {
+                          await ref.read(petRepositoryProvider).addCoins(
+                                petId: pet.id,
+                                amount: m.coins,
+                              );
+                          ref.read(audioServiceProvider).playWin();
+                          if (mounted) {
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  s.tr(
+                                    '¡Hito de ${m.day} días reclamado! +${m.coins} monedas',
+                                    'Day ${m.day} milestone claimed! +${m.coins} coins',
+                                  ),
+                                ),
+                                backgroundColor: const Color(0xFF2E7D32),
+                              ),
+                            );
+                          }
+                        }
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE65100),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          s.tr('Reclamar', 'Claim'),
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    Text(
+                      '${couple.streak}/${m.day}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: GarabuTheme.textSecondary,
+                      ),
+                    ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -2439,6 +2725,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                   children: [
                                     _buildCoinsChip(pet),
                                     _buildParkChip(pet, currentCouple),
+                                    _buildDailyQuestionChip(pet, currentCouple),
                                     PetVitalBars(pet: pet, isCompact: true),
                                     InkWell(
                                       onTap: () => setState(() => _showStatsDrawer = !_showStatsDrawer),
@@ -2478,6 +2765,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                                     _buildCoinsChip(pet),
                                                     const SizedBox(width: 8),
                                                     _buildParkChip(pet, currentCouple),
+                                                    const SizedBox(width: 6),
+                                                    _buildDailyQuestionChip(pet, currentCouple),
                                                   ],
                                                 ),
                                                 const SizedBox(height: 10),
@@ -2545,7 +2834,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                       label: ref.watch(appStringsProvider).mailbox,
                                       badgeText: unreadLettersCount > 0 ? '$unreadLettersCount' : null,
                                       badgeColor: const Color(0xFFE53935),
-                                      onTap: () => MailboxBottomSheet.show(context, currentCouple),
+                                      onTap: () => MailboxBottomSheet.show(
+                                        context,
+                                        currentCouple,
+                                        pet: pet,
+                                      ),
                                     ),
 
                                     // 5. Fondos

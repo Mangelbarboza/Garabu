@@ -46,10 +46,17 @@ class HomeWidgetService {
     final avatarBytes = _lastRenderedAvatarBytes ?? _decodeBodyPng(pet.bodyImageUrl);
     final hasComposite = _lastRenderedAvatarBytes != null ? 1 : 0;
 
+    final noteMap = couple.widgetNote;
+    final noteUrl = noteMap?['imageDataUrl'] as String?;
+    final noteAuthor = (noteMap?['senderName'] as String?) ?? '';
+    final noteCaption = (noteMap?['caption'] as String?) ?? '';
+    final noteUpdatedAt = (noteMap?['updatedAt'] as String?) ?? '';
+    final noteBytes = (noteUrl != null && noteUrl.isNotEmpty) ? _decodeBodyPng(noteUrl) : null;
+
     final sig =
         '${pet.id}|${pet.name}|${couple.streak}|$streakLitDate|${couple.isStreakFrozen}|'
         '${pet.hungerPercent}|${pet.thirstPercent}|${pet.energyPercent}|${pet.happinessPercent}|'
-        '${pet.isSleeping}|$hasComposite|${avatarBytes?.length ?? 0}';
+        '${pet.isSleeping}|$hasComposite|${avatarBytes?.length ?? 0}|$noteUpdatedAt|${noteBytes?.length ?? 0}';
     if (!force && sig == _lastSyncedSig) return;
     _lastSyncedSig = sig;
 
@@ -65,6 +72,10 @@ class HomeWidgetService {
         'happiness': pet.happinessPercent,
         'isSleeping': pet.isSleeping,
         'imageBytes': avatarBytes,
+        'noteImageBytes': noteBytes,
+        'noteAuthor': noteAuthor,
+        'noteCaption': noteCaption,
+        'clearNote': noteBytes == null,
       });
     } catch (_) {}
   }

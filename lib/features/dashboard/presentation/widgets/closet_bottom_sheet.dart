@@ -99,12 +99,22 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
         );
   }
 
+  int get _effectiveClosetLimit =>
+      kMaxClosetSlots +
+      (widget.couple.claimedStreakMilestones.contains(14) ? 2 : 0);
+
   void _openDrawNewGarment(PetModel livePet) {
-    if (livePet.closet.length >= kMaxClosetSlots) {
+    if (livePet.closet.length >= _effectiveClosetLimit) {
+      final s = ref.read(appStringsProvider);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Tu clóset alcanzó el límite de $kMaxClosetSlots prendas.'),
-          duration: Duration(seconds: 2),
+        SnackBar(
+          content: Text(
+            s.tr(
+              'Tu clóset alcanzó el límite de $_effectiveClosetLimit prendas.',
+              'Your closet reached the limit of $_effectiveClosetLimit items.',
+            ),
+          ),
+          duration: const Duration(seconds: 2),
         ),
       );
       return;
@@ -126,7 +136,8 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
     final petAsync = ref.watch(currentPetProvider(widget.pet.id));
     final livePet = petAsync.value ?? widget.pet;
     final closet = livePet.closet;
-    final isFull = closet.length >= kMaxClosetSlots;
+    final maxSlots = _effectiveClosetLimit;
+    final isFull = closet.length >= maxSlots;
 
     return Container(
       decoration: const BoxDecoration(
@@ -187,8 +198,8 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
                       ),
                       Text(
                         s.tr(
-                          'Equipadas: ${_localEquippedIds.length}/5 · Espacio: ${closet.length}/$kMaxClosetSlots',
-                          'Equipped: ${_localEquippedIds.length}/5 · Slots: ${closet.length}/$kMaxClosetSlots',
+                          'Equipadas: ${_localEquippedIds.length}/5 · Espacio: ${closet.length}/$maxSlots',
+                          'Equipped: ${_localEquippedIds.length}/5 · Slots: ${closet.length}/$maxSlots',
                         ),
                         style: const TextStyle(
                           fontSize: 12,

@@ -2,24 +2,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/l10n/app_strings.dart';
 import '../../../../core/theme/garabu_theme.dart';
+import '../../../../core/widgets/garabu_image.dart';
 import '../../../auth/data/auth_repository.dart';
+import '../../../canvas/presentation/widget_note_canvas_screen.dart';
+import '../../../lobby/data/lobby_repository.dart';
 import '../../../lobby/domain/couple_model.dart';
 import '../../../mailbox/data/mailbox_repository.dart';
+import '../../../pet/domain/pet_model.dart';
 
 class MailboxBottomSheet extends ConsumerWidget {
   final CoupleModel couple;
+  final PetModel? pet;
 
   const MailboxBottomSheet({
     super.key,
     required this.couple,
+    this.pet,
   });
 
-  static void show(BuildContext context, CoupleModel couple) {
+  static void show(BuildContext context, CoupleModel couple, {PetModel? pet}) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => MailboxBottomSheet(couple: couple),
+      builder: (_) => MailboxBottomSheet(couple: couple, pet: pet),
     );
   }
 
@@ -125,8 +131,13 @@ class MailboxBottomSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(appStringsProvider);
+    final liveCouple = ref.watch(currentCoupleProvider(couple.id)).value ?? couple;
     final lettersAsync = ref.watch(lettersProvider(couple.id));
     final currentUser = ref.watch(currentUserProvider);
+    final noteMap = liveCouple.widgetNote;
+    final noteImageUrl = noteMap?['imageDataUrl'] as String?;
+    final noteAuthor = (noteMap?['senderName'] as String?) ?? '';
+    final noteCaption = (noteMap?['caption'] as String?) ?? '';
 
     return Container(
       decoration: const BoxDecoration(
@@ -156,45 +167,153 @@ class MailboxBottomSheet extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
 
-          // Título y Botón de Redactar
+          // Título y Botones de Notita (Widget) y Carta
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    s.tr('Buzón de Cartas', 'Mailbox'),
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: GarabuTheme.deepEspresso,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.tr('Buzón y Notitas', 'Mailbox & Notes'),
+                      style: const TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.bold,
+                        color: GarabuTheme.deepEspresso,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    couple.isSoloMode
-                        ? s.tr('Tu diario de notas y cartas personales', 'Your personal journal & notes')
-                        : s.tr('Notas y mensajes privados entre ustedes', 'Private notes and messages between you two'),
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: GarabuTheme.textSecondary,
+                    const SizedBox(height: 2),
+                    Text(
+                      liveCouple.isSoloMode
+                          ? s.tr('Cartas y notitas para tu widget', 'Letters & widget notes')
+                          : s.tr('Cartas y notitas dibujadas al widget', 'Letters & drawn widget notes'),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: GarabuTheme.textSecondary,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: GarabuTheme.deepEspresso,
+                  backgroundColor: const Color(0xFFFFF8E1),
+                  side: const BorderSide(color: GarabuTheme.primaryBrown, width: 1.2),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+                ),
+                icon: const Icon(Icons.brush_rounded, size: 16),
+                label: Text(
+                  s.tr('Notita', 'Note'),
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                ),
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => WidgetNoteCanvasScreen(
+                        couple: liveCouple,
+                        pet: pet,
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(width: 6),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
                 ),
-                icon: const Icon(Icons.edit_note_rounded, size: 18),
-                label: Text(s.tr('Escribir', 'Write'), style: const TextStyle(fontSize: 13)),
+                icon: const Icon(Icons.edit_note_rounded, size: 17),
+                label: Text(s.tr('Carta', 'Letter'), style: const TextStyle(fontSize: 12.5)),
                 onPressed: () => _openWriteLetterDialog(context, ref),
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+
+          // Tarjeta de la última Notita Dibujada del Widget
+          InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => WidgetNoteCanvasScreen(
+                    couple: liveCouple,
+                    pet: pet,
+                  ),
+                ),
+              );
+            },
+            child: Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBF2),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: GarabuTheme.warmSand, width: 1.3),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 62,
+                    height: 62,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: GarabuTheme.warmSand),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: (noteImageUrl != null && noteImageUrl.isNotEmpty)
+                        ? GarabuImage(imageUrl: noteImageUrl, fit: BoxFit.cover)
+                        : const Icon(
+                            Icons.draw_rounded,
+                            color: GarabuTheme.primaryBrown,
+                            size: 28,
+                          ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          (noteImageUrl != null && noteImageUrl.isNotEmpty)
+                              ? s.tr('Notita actual en Widget · $noteAuthor', 'Current Widget Note · $noteAuthor')
+                              : s.tr('Dibuja una notita para el Widget', 'Draw a note for the Widget'),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: GarabuTheme.deepEspresso,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          noteCaption.isNotEmpty
+                              ? noteCaption
+                              : s.tr(
+                                  'Toca para dibujar y actualizar su pantalla de inicio',
+                                  'Tap to draw and update their home screen',
+                                ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: GarabuTheme.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: GarabuTheme.textSecondary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
 
           // Lista de Cartas
           ConstrainedBox(

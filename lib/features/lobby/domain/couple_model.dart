@@ -28,6 +28,11 @@ class CoupleModel {
   final Map<String, dynamic>? activePinturillo;
   final Map<String, dynamic>? activeTicTacToe;
   final Map<String, dynamic>? activeP2PGame;
+  final Map<String, dynamic>? widgetNote;
+  final Map<String, dynamic>? dailyQuestion;
+  final List<Map<String, dynamic>> dailyQuestionHistory;
+  final List<int> usedTriviaIds;
+  final List<int> claimedStreakMilestones;
   final String? user1LastInteractionDate;
   final String? user2LastInteractionDate;
   final DateTime? user1LastSeen;
@@ -64,6 +69,11 @@ class CoupleModel {
     this.activePinturillo,
     this.activeTicTacToe,
     this.activeP2PGame,
+    this.widgetNote,
+    this.dailyQuestion,
+    this.dailyQuestionHistory = const [],
+    this.usedTriviaIds = const [],
+    this.claimedStreakMilestones = const [],
     this.user1LastInteractionDate,
     this.user2LastInteractionDate,
     this.user1LastSeen,
@@ -233,6 +243,11 @@ class CoupleModel {
       'activePinturillo': activePinturillo,
       'activeTicTacToe': activeTicTacToe,
       'activeP2PGame': activeP2PGame,
+      'widgetNote': widgetNote,
+      'dailyQuestion': dailyQuestion,
+      'dailyQuestionHistory': dailyQuestionHistory,
+      'usedTriviaIds': usedTriviaIds,
+      'claimedStreakMilestones': claimedStreakMilestones,
       'user1LastInteractionDate': user1LastInteractionDate,
       'user2LastInteractionDate': user2LastInteractionDate,
       'user1LastSeen': user1LastSeen?.toIso8601String(),
@@ -295,6 +310,25 @@ class CoupleModel {
       activeP2PGame: map['activeP2PGame'] is Map<String, dynamic>
           ? map['activeP2PGame'] as Map<String, dynamic>
           : null,
+      widgetNote: map['widgetNote'] is Map
+          ? Map<String, dynamic>.from(map['widgetNote'] as Map)
+          : null,
+      dailyQuestion: map['dailyQuestion'] is Map
+          ? Map<String, dynamic>.from(map['dailyQuestion'] as Map)
+          : null,
+      dailyQuestionHistory: (map['dailyQuestionHistory'] as List?)
+              ?.whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList() ??
+          const [],
+      usedTriviaIds: (map['usedTriviaIds'] as List?)
+              ?.map((e) => (e as num).toInt())
+              .toList() ??
+          const [],
+      claimedStreakMilestones: (map['claimedStreakMilestones'] as List?)
+              ?.map((e) => (e as num).toInt())
+              .toList() ??
+          const [],
       user1LastInteractionDate: map['user1LastInteractionDate'] as String?,
       user2LastInteractionDate: map['user2LastInteractionDate'] as String?,
       user1LastSeen: map['user1LastSeen'] != null
@@ -342,6 +376,11 @@ class CoupleModel {
     Map<String, dynamic>? activePinturillo,
     Map<String, dynamic>? activeTicTacToe,
     Map<String, dynamic>? activeP2PGame,
+    Map<String, dynamic>? widgetNote,
+    Map<String, dynamic>? dailyQuestion,
+    List<Map<String, dynamic>>? dailyQuestionHistory,
+    List<int>? usedTriviaIds,
+    List<int>? claimedStreakMilestones,
     String? user1LastInteractionDate,
     String? user2LastInteractionDate,
     DateTime? user1LastSeen,
@@ -380,6 +419,11 @@ class CoupleModel {
       activePinturillo: activePinturillo ?? this.activePinturillo,
       activeTicTacToe: activeTicTacToe ?? this.activeTicTacToe,
       activeP2PGame: activeP2PGame ?? this.activeP2PGame,
+      widgetNote: widgetNote ?? this.widgetNote,
+      dailyQuestion: dailyQuestion ?? this.dailyQuestion,
+      dailyQuestionHistory: dailyQuestionHistory ?? this.dailyQuestionHistory,
+      usedTriviaIds: usedTriviaIds ?? this.usedTriviaIds,
+      claimedStreakMilestones: claimedStreakMilestones ?? this.claimedStreakMilestones,
       user1LastInteractionDate:
           user1LastInteractionDate ?? this.user1LastInteractionDate,
       user2LastInteractionDate:

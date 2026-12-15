@@ -4,179 +4,220 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/garabu_widget_bg"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:padding="11dp">
+    android:orientation="vertical"
+    android:padding="8dp">
 
-    <ImageView
-        android:id="@+id/widget_pet_image"
-        android:layout_width="78dp"
-        android:layout_height="78dp"
-        android:background="@drawable/garabu_widget_avatar_bg"
-        android:contentDescription="Garabu"
-        android:padding="4dp"
-        android:scaleType="fitCenter"
-        android:src="@mipmap/ic_launcher" />
-
-    <LinearLayout
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="12dp"
+    <!-- Lienzo protagonista: Notita dibujada por la pareja -->
+    <FrameLayout
+        android:id="@+id/widget_note_container"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
         android:layout_weight="1"
-        android:orientation="vertical">
+        android:background="@drawable/garabu_widget_avatar_bg">
 
-        <!-- Nombre + Racha (solo fueguito y número; gris si no interactuó hoy) -->
-        <LinearLayout
+        <ImageView
+            android:id="@+id/widget_note_image"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:layout_height="match_parent"
+            android:contentDescription="Notita Garabu"
+            android:padding="2dp"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+
+        <!-- Estado inicial limpio si todavía no han dibujado una notita -->
+        <LinearLayout
+            android:id="@+id/widget_empty_state"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="8dp">
+
+            <ImageView
+                android:id="@+id/widget_pet_image"
+                android:layout_width="54dp"
+                android:layout_height="54dp"
+                android:contentDescription="Garabu"
+                android:scaleType="fitCenter"
+                android:src="@mipmap/ic_launcher" />
 
             <TextView
-                android:id="@+id/widget_pet_name"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="Garabu"
-                android:textColor="#2C2420"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-
-            <LinearLayout
-                android:id="@+id/widget_streak_pill"
+                android:id="@+id/widget_empty_hint"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/garabu_widget_streak_active_bg"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="7dp"
-                android:paddingTop="3dp"
-                android:paddingEnd="8dp"
-                android:paddingBottom="3dp">
-
-                <ImageView
-                    android:id="@+id/widget_streak_icon"
-                    android:layout_width="14dp"
-                    android:layout_height="14dp"
-                    android:contentDescription="Racha"
-                    android:src="@drawable/ic_widget_flame_active" />
-
-                <TextView
-                    android:id="@+id/widget_streak_count"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="3dp"
-                    android:text="1"
-                    android:textColor="#2C2420"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
+                android:layout_marginTop="4dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Toca para dibujar una notita"
+                android:textColor="#8D7B6C"
+                android:textSize="11sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Fila 1 de barras: Comida y Sed (mismos íconos y colores que dentro del juego) -->
-        <LinearLayout
-            android:layout_width="match_parent"
+        <!-- Etiqueta discreta del autor arriba a la izquierda -->
+        <TextView
+            android:id="@+id/widget_note_author"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:layout_gravity="top|start"
+            android:layout_margin="5dp"
+            android:background="@drawable/garabu_widget_streak_active_bg"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingStart="6dp"
+            android:paddingTop="1dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="1dp"
+            android:textColor="#5C4033"
+            android:textSize="9.5sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
 
-            <ImageView
-                android:layout_width="15dp"
-                android:layout_height="15dp"
-                android:contentDescription="Comida"
-                android:src="@drawable/ic_widget_food" />
-
-            <ProgressBar
-                android:id="@+id/widget_bar_food"
-                style="@android:style/Widget.ProgressBar.Horizontal"
-                android:layout_width="0dp"
-                android:layout_height="7dp"
-                android:layout_marginStart="5dp"
-                android:layout_marginEnd="10dp"
-                android:layout_weight="1"
-                android:max="100"
-                android:progress="100"
-                android:progressDrawable="@drawable/garabu_widget_progress_food" />
-
-            <ImageView
-                android:layout_width="15dp"
-                android:layout_height="15dp"
-                android:contentDescription="Sed"
-                android:src="@drawable/ic_widget_water" />
-
-            <ProgressBar
-                android:id="@+id/widget_bar_water"
-                style="@android:style/Widget.ProgressBar.Horizontal"
-                android:layout_width="0dp"
-                android:layout_height="7dp"
-                android:layout_marginStart="5dp"
-                android:layout_weight="1"
-                android:max="100"
-                android:progress="100"
-                android:progressDrawable="@drawable/garabu_widget_progress_water" />
-        </LinearLayout>
-
-        <!-- Fila 2 de barras: Sueño y Ánimo -->
-        <LinearLayout
-            android:layout_width="match_parent"
+        <!-- Frase corta opcional abajo del dibujo -->
+        <TextView
+            android:id="@+id/widget_note_caption"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="4dp"
+            android:background="@drawable/garabu_widget_streak_inactive_bg"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingStart="7dp"
+            android:paddingTop="1dp"
+            android:paddingEnd="7dp"
+            android:paddingBottom="1dp"
+            android:textColor="#2C2420"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <!-- Franja inferior ultraminimalista: mini barritas del Garabu + racha discreta -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="2dp"
+        android:paddingEnd="2dp">
+
+        <ImageView
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:contentDescription="Comida"
+            android:src="@drawable/ic_widget_food" />
+
+        <ProgressBar
+            android:id="@+id/widget_bar_food"
+            style="@android:style/Widget.ProgressBar.Horizontal"
+            android:layout_width="0dp"
+            android:layout_height="4dp"
+            android:layout_marginStart="2dp"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="1"
+            android:max="100"
+            android:progress="100"
+            android:progressDrawable="@drawable/garabu_widget_progress_food" />
+
+        <ImageView
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:contentDescription="Sed"
+            android:src="@drawable/ic_widget_water" />
+
+        <ProgressBar
+            android:id="@+id/widget_bar_water"
+            style="@android:style/Widget.ProgressBar.Horizontal"
+            android:layout_width="0dp"
+            android:layout_height="4dp"
+            android:layout_marginStart="2dp"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="1"
+            android:max="100"
+            android:progress="100"
+            android:progressDrawable="@drawable/garabu_widget_progress_water" />
+
+        <ImageView
+            android:id="@+id/widget_sleep_icon"
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:contentDescription="Sueño"
+            android:src="@drawable/ic_widget_sleep" />
+
+        <ProgressBar
+            android:id="@+id/widget_bar_sleep"
+            style="@android:style/Widget.ProgressBar.Horizontal"
+            android:layout_width="0dp"
+            android:layout_height="4dp"
+            android:layout_marginStart="2dp"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="1"
+            android:max="100"
+            android:progress="100"
+            android:progressDrawable="@drawable/garabu_widget_progress_sleep" />
+
+        <ProgressBar
+            android:id="@+id/widget_bar_sleep_charging"
+            style="@android:style/Widget.ProgressBar.Horizontal"
+            android:layout_width="0dp"
+            android:layout_height="4dp"
+            android:layout_marginStart="2dp"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="1"
+            android:max="100"
+            android:progress="100"
+            android:progressDrawable="@drawable/garabu_widget_progress_sleep_charging"
+            android:visibility="gone" />
+
+        <ImageView
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:contentDescription="Ánimo"
+            android:src="@drawable/ic_widget_heart" />
+
+        <ProgressBar
+            android:id="@+id/widget_bar_heart"
+            style="@android:style/Widget.ProgressBar.Horizontal"
+            android:layout_width="0dp"
+            android:layout_height="4dp"
+            android:layout_marginStart="2dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:max="100"
+            android:progress="100"
+            android:progressDrawable="@drawable/garabu_widget_progress_heart" />
+
+        <!-- Racha súper compacta -->
+        <LinearLayout
+            android:id="@+id/widget_streak_pill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/garabu_widget_streak_active_bg"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:paddingStart="4dp"
+            android:paddingTop="1dp"
+            android:paddingEnd="5dp"
+            android:paddingBottom="1dp">
 
             <ImageView
-                android:id="@+id/widget_sleep_icon"
-                android:layout_width="15dp"
-                android:layout_height="15dp"
-                android:contentDescription="Sueño"
-                android:src="@drawable/ic_widget_sleep" />
+                android:id="@+id/widget_streak_icon"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:contentDescription="Racha"
+                android:src="@drawable/ic_widget_flame_active" />
 
-            <ProgressBar
-                android:id="@+id/widget_bar_sleep"
-                style="@android:style/Widget.ProgressBar.Horizontal"
-                android:layout_width="0dp"
-                android:layout_height="7dp"
-                android:layout_marginStart="5dp"
-                android:layout_marginEnd="10dp"
-                android:layout_weight="1"
-                android:max="100"
-                android:progress="100"
-                android:progressDrawable="@drawable/garabu_widget_progress_sleep" />
-
-            <ProgressBar
-                android:id="@+id/widget_bar_sleep_charging"
-                style="@android:style/Widget.ProgressBar.Horizontal"
-                android:layout_width="0dp"
-                android:layout_height="7dp"
-                android:layout_marginStart="5dp"
-                android:layout_marginEnd="10dp"
-                android:layout_weight="1"
-                android:max="100"
-                android:progress="100"
-                android:progressDrawable="@drawable/garabu_widget_progress_sleep_charging"
-                android:visibility="gone" />
-
-            <ImageView
-                android:layout_width="15dp"
-                android:layout_height="15dp"
-                android:contentDescription="Ánimo"
-                android:src="@drawable/ic_widget_heart" />
-
-            <ProgressBar
-                android:id="@+id/widget_bar_heart"
-                style="@android:style/Widget.ProgressBar.Horizontal"
-                android:layout_width="0dp"
-                android:layout_height="7dp"
-                android:layout_marginStart="5dp"
-                android:layout_weight="1"
-                android:max="100"
-                android:progress="100"
-                android:progressDrawable="@drawable/garabu_widget_progress_heart" />
+            <TextView
+                android:id="@+id/widget_streak_count"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="2dp"
+                android:text="1"
+                android:textColor="#2C2420"
+                android:textSize="9.5sp"
+                android:textStyle="bold" />
         </LinearLayout>
-
     </LinearLayout>
 </LinearLayout>

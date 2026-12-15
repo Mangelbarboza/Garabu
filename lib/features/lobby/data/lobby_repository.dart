@@ -1012,4 +1012,170 @@ class LobbyRepository {
     }
     return transferCustodyToWinner(coupleId: coupleId, winnerUserId: winnerId);
   }
+
+  /// Guarda la notita dibujada que aparece en el Widget rediseñado (0 streams extra).
+  Future<void> saveWidgetNote({
+    required String coupleId,
+    required String imageDataUrl,
+    required String senderId,
+    required String senderName,
+    String caption = '',
+    int paperColor = 0xFFFFFBF2,
+  }) async {
+    final now = DateTime.now();
+    final noteData = <String, dynamic>{
+      'imageDataUrl': imageDataUrl,
+      'caption': caption.trim(),
+      'paperColor': paperColor,
+      'senderId': senderId,
+      'senderName': senderName,
+      'updatedAt': now.toIso8601String(),
+    };
+
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set({
+        'widgetNote': noteData,
+        'lastInteraction': now.toIso8601String(),
+      }, SetOptions(merge: true));
+    } else if (_mockCouples.containsKey(coupleId)) {
+      final updated = _mockCouples[coupleId]!.copyWith(
+        widgetNote: noteData,
+        lastInteraction: now,
+      );
+      _mockCouples[coupleId] = updated;
+      _mockControllers[coupleId]?.add(updated);
+    }
+
+    await recordUserInteraction(coupleId: coupleId, userId: senderId);
+  }
+
+  /// Guarda la respuesta de un usuario a la Pregunta Diaria y la revela cuando ambos responden.
+  /// Retorna `true` si este envío acaba de destapar la pregunta del día (para entregar recompensa).
+  Future<bool> submitDailyQuestionAnswer({
+    required String coupleId,
+    required String dateKey,
+    required int questionIndex,
+    required String userId,
+    required String userName,
+    required String answerText,
+  }) async {
+    final current = await getCouple(coupleId);
+    if (current == null) return false;
+    final clean = answerText.trim();
+    if (clean.isEmpty) return false;
+
+    final now = DateTime.now();
+    final existing = current.dailyQuestion;
+    final isSameDay = existing != null && existing['date'] == dateKey;
+
+    final answers = isSameDay && existing['answers'] is Map
+        ? Map<String, dynamic>.from(existing['answers'] as Map)
+        : <String, dynamic>{};
+
+    answers[userId] = {
+      'text': clean,
+      'name': userName,
+      'answeredAt': now.toIso8601String(),
+    };
+
+    final wasRewarded = isSameDay && existing['rewarded'] == true;
+    final bool bothReady;
+    if (current.isSoloMode) {
+      bothReady = answers.containsKey(current.user1Id);
+    } else {
+      bothReady = answers.containsKey(current.user1Id) &&
+          current.user2Id != null &&
+          answers.containsKey(current.user2Id);
+    }
+    final justRevealed = bothReady && !wasRewarded;
+
+    final nextDaily = <String, dynamic>{
+      'date': dateKey,
+      'questionIndex': isSameDay
+          ? ((existing['questionIndex'] as num?)?.toInt() ?? questionIndex)
+          : questionIndex,
+      'answers': answers,
+      'rewarded': bothReady || wasRewarded,
+      'updatedAt': now.toIso8601String(),
+    };
+
+    final history = List<Map<String, dynamic>>.from(current.dailyQuestionHistory);
+    if (bothReady) {
+      history.removeWhere((h) => h['date'] == dateKey);
+      history.insert(0, {
+        'date': dateKey,
+        'questionIndex': nextDaily['questionIndex'],
+        'answers': answers,
+      });
+      if (history.length > 30) {
+        history.removeRange(30, history.length);
+      }
+    }
+
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set({
+        'dailyQuestion': nextDaily,
+        'dailyQuestionHistory': history,
+        'lastInteraction': now.toIso8601String(),
+      }, SetOptions(merge: true));
+    } else if (_mockCouples.containsKey(coupleId)) {
+      final updated = _mockCouples[coupleId]!.copyWith(
+        dailyQuestion: nextDaily,
+        dailyQuestionHistory: history,
+        lastInteraction: now,
+      );
+      _mockCouples[coupleId] = updated;
+      _mockControllers[coupleId]?.add(updated);
+    }
+
+    await recordUserInteraction(coupleId: coupleId, userId: userId);
+    return justRevealed;
+  }
+
+  /// Registra los IDs de preguntas de trivia usadas para evitar repeticiones.
+  Future<void> recordUsedTriviaIds({
+    required String coupleId,
+    required List<int> newIds,
+    required int totalBankSize,
+  }) async {
+    final current = await getCouple(coupleId);
+    if (current == null) return;
+    final set = <int>{...current.usedTriviaIds, ...newIds};
+    final nextList = set.length >= totalBankSize ? <int>[] : set.toList();
+
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set({
+        'usedTriviaIds': nextList,
+      }, SetOptions(merge: true));
+    } else if (_mockCouples.containsKey(coupleId)) {
+      final updated = _mockCouples[coupleId]!.copyWith(usedTriviaIds: nextList);
+      _mockCouples[coupleId] = updated;
+      _mockControllers[coupleId]?.add(updated);
+    }
+  }
+
+  /// Marca un hito de racha (ej. 3, 7 o 14 días) como reclamado.
+  Future<bool> claimStreakMilestone({
+    required String coupleId,
+    required int milestoneDay,
+  }) async {
+    final current = await getCouple(coupleId);
+    if (current == null) return false;
+    if (current.streak < milestoneDay) return false;
+    if (current.claimedStreakMilestones.contains(milestoneDay)) return false;
+
+    final next = <int>[...current.claimedStreakMilestones, milestoneDay]..sort();
+    if (_firestore != null) {
+      await _firestore!.collection('couples').doc(coupleId).set({
+        'claimedStreakMilestones': next,
+      }, SetOptions(merge: true));
+    } else if (_mockCouples.containsKey(coupleId)) {
+      final updated = _mockCouples[coupleId]!.copyWith(
+        claimedStreakMilestones: next,
+      );
+      _mockCouples[coupleId] = updated;
+      _mockControllers[coupleId]?.add(updated);
+    }
+    return true;
+  }
 }
