@@ -176,7 +176,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
   }
 
   int get _currentSpawnIntervalMs {
-    return (900 - (_difficultyFactor * 270)).round().clamp(300, 900);
+    return (920 - (_difficultyFactor * 235) - (_music.chaosLevel * 32)).round().clamp(240, 920);
   }
 
   void _startGame() {
@@ -216,16 +216,18 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
 
   void _spawnGarabuto() {
     final diff = _difficultyFactor;
-    if (diff >= 1.80) {
-      _music.setChaosLevel(4);
-    } else if (diff >= 1.35) {
-      _music.setChaosLevel(3);
-    } else if (diff >= 0.90) {
-      _music.setChaosLevel(2);
-    } else if (diff >= 0.48) {
-      _music.setChaosLevel(1);
+    final s = ref.read(appStringsProvider);
+    if (diff >= 2.00) {
+      _music.setChaosLevel(4, label: s.tr('¡Velocidad Máx!', 'Max Speed!'));
+    } else if (diff >= 1.60) {
+      _music.setChaosLevel(3, label: s.tr('¡Tormenta!', 'Storm!'));
+    } else if (diff >= 1.15) {
+      _music.setChaosLevel(2, label: s.tr('¡Lluvia Intensa!', 'Heavy Rain!'));
+    } else if (diff >= 0.65) {
+      _music.setChaosLevel(1, label: s.tr('¡Más Rápido!', 'Faster!'));
     }
-    final bombChance = (0.12 + diff * 0.08).clamp(0.12, 0.28);
+    final chaos = _music.chaosLevel;
+    final bombChance = (0.12 + diff * 0.07 + chaos * 0.025).clamp(0.12, 0.34);
     // Más probabilidad de corazón si faltan vidas
     final heartChance = _halfLives < _maxHalfLives ? 0.11 : 0.04;
     const starChance = 0.08;
@@ -245,9 +247,10 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
       fruitKey = kRequiredFruitGameKeys[_random.nextInt(kRequiredFruitGameKeys.length)];
     }
 
-    // Empieza lento (~0.0052) y acelera progresivamente
-    final baseSpeed = 0.0052 + (diff * 0.0046);
-    final speed = (baseSpeed + _random.nextDouble() * 0.0032).clamp(0.0048, 0.019);
+    // Empieza lento (~0.0052) y acelera progresivamente + empuje real por cada nivel de Caos
+    final baseSpeed = 0.0052 + (diff * 0.0044);
+    final speed = ((baseSpeed + _random.nextDouble() * 0.0032) * (1.0 + chaos * 0.11))
+        .clamp(0.0048, 0.024);
     final rotation = (_random.nextDouble() - 0.5) * 0.35;
 
     _items.add(

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/garabu_theme.dart';
@@ -178,8 +179,10 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
     _ballX = 0.5;
     _ballY = 0.5;
     final dirX = _rng.nextBool() ? 1.0 : -1.0;
+    final chaos = _room.chaosLevel;
+    final serveVy = 0.0112 + chaos * 0.0010;
     _ballVx = dirX * (0.0065 + _rng.nextDouble() * 0.003);
-    _ballVy = towardHost ? 0.0115 : -0.0115;
+    _ballVy = towardHost ? serveVy : -serveVy;
     _curvePhase = 0.0;
     _rally = 0;
     _waitingRivalSide = false;
@@ -470,7 +473,7 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
           y: 0.34 + _rng.nextDouble() * 0.32,
           type: types[_rng.nextInt(types.length)],
         );
-        _orbCooldownFrames = 310 + _rng.nextInt(140);
+        _orbCooldownFrames = max(150, 310 - _room.chaosLevel * 36) + _rng.nextInt(120);
         if (_room.isLiveP2P) {
           _room.send({
             't': 'orb',
@@ -486,7 +489,8 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
     if (_room.isBotMode) {
       final target = _ballVy < 0 ? _ballX : 0.5;
       final gHalf = _guestHalfW;
-      _guestX = (_guestX + (target - _guestX).clamp(-0.0138, 0.0138))
+      final botStep = 0.0135 + _room.chaosLevel * 0.0011;
+      _guestX = (_guestX + (target - _guestX).clamp(-botStep, botStep))
           .clamp(gHalf + 0.01, 0.99 - gHalf);
     }
 
@@ -560,9 +564,13 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
               _ballY <= 0.935 &&
               (_ballX - _hostX).abs() <= hHalf + _ballR + 0.01) {
             final offset = ((_ballX - _hostX) / hHalf).clamp(-1.0, 1.0);
-            final maxSp = _turboFrames > 0 ? 0.036 : 0.029;
+            final chaos = _room.chaosLevel;
+            final maxSp = _turboFrames > 0
+                ? (0.036 + chaos * 0.0025)
+                : (0.027 + chaos * 0.0030);
+            final accelMul = 1.045 + chaos * 0.012;
             final nextSpeed =
-                (sqrt(_ballVx * _ballVx + _ballVy * _ballVy) * 1.055).clamp(0.012, maxSp);
+                (sqrt(_ballVx * _ballVx + _ballVy * _ballVy) * accelMul).clamp(0.012, maxSp);
             final angle = -pi / 2 + offset * 0.95;
             _ballVx = cos(angle) * nextSpeed;
             _ballVy = sin(angle) * nextSpeed;
@@ -594,9 +602,13 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
               _ballY >= 0.065 &&
               (_ballX - _guestX).abs() <= gHalf + _ballR + 0.01) {
             final offset = ((_ballX - _guestX) / gHalf).clamp(-1.0, 1.0);
-            final maxSp = _turboFrames > 0 ? 0.036 : 0.029;
+            final chaos = _room.chaosLevel;
+            final maxSp = _turboFrames > 0
+                ? (0.036 + chaos * 0.0025)
+                : (0.027 + chaos * 0.0030);
+            final accelMul = 1.045 + chaos * 0.012;
             final nextSpeed =
-                (sqrt(_ballVx * _ballVx + _ballVy * _ballVy) * 1.055).clamp(0.012, maxSp);
+                (sqrt(_ballVx * _ballVx + _ballVy * _ballVy) * accelMul).clamp(0.012, maxSp);
             final angle = pi / 2 - offset * 0.95;
             _ballVx = cos(angle) * nextSpeed;
             _ballVy = sin(angle) * nextSpeed;
@@ -631,12 +643,16 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
     }
 
     final maxGoals = max(_hostScore, _guestScore);
-    if (maxGoals >= 6 || _rally >= 16) {
-      _room.setChaosLevel(4);
-    } else if (maxGoals >= 5 || _rally >= 11) {
-      _room.setChaosLevel(3);
-    } else if (maxGoals >= 3 || _rally >= 6) {
-      _room.setChaosLevel(2);
+    final totalGoals = _hostScore + _guestScore;
+    final s = ref.read(appStringsProvider);
+    if ((_hostScore == 6 && _guestScore == 6) || _rally >= 36) {
+      _room.setChaosLevel(4, label: s.tr('¡Muerte Súbita!', 'Sudden Death!'));
+    } else if (maxGoals >= 6 || _rally >= 28) {
+      _room.setChaosLevel(3, label: s.tr('¡Punto de Partido!', 'Match Point!'));
+    } else if ((maxGoals >= 4 && totalGoals >= 7) || _rally >= 20) {
+      _room.setChaosLevel(2, label: s.tr('¡Duelo Caliente!', 'Heated Match!'));
+    } else if (totalGoals >= 5 || _rally >= 12) {
+      _room.setChaosLevel(1, label: s.tr('¡Ritmo Alto!', 'High Tempo!'));
     }
 
     setState(() {});

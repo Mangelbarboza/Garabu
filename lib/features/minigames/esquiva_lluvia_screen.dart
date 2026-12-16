@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/theme/garabu_theme.dart';
 import '../../core/widgets/notebook_background.dart';
@@ -105,7 +106,7 @@ class _EsquivaLluviaScreenState extends ConsumerState<EsquivaLluviaScreen> {
     final dx = targetX - x;
     final dy = targetY - y;
     final len = max(sqrt(dx * dx + dy * dy), 0.001);
-    final speed = (0.0065 + (_ticks / 18000.0)).clamp(0.0065, 0.016);
+    final speed = ((0.0065 + (_ticks / 22000.0)) * (1.0 + _music.chaosLevel * 0.14)).clamp(0.0065, 0.022);
 
     _objects.add(
       _ArenaHazard(
@@ -123,18 +124,22 @@ class _EsquivaLluviaScreenState extends ConsumerState<EsquivaLluviaScreen> {
     _ticks++;
     if (_ticks % 18 == 0) _score++;
 
-    if (_ticks >= 3100) {
-      _music.setChaosLevel(4);
-    } else if (_ticks >= 2200) {
-      _music.setChaosLevel(3);
-    } else if (_ticks >= 1400) {
-      _music.setChaosLevel(2);
-    } else if (_ticks >= 700) {
-      _music.setChaosLevel(1);
+    final s = ref.read(appStringsProvider);
+    if (_ticks >= 7800) {
+      _music.setChaosLevel(4, label: s.tr('130s · Ciclón', '130s · Cyclone'));
+    } else if (_ticks >= 5400) {
+      _music.setChaosLevel(3, label: s.tr('90s · Diluvio', '90s · Downpour'));
+    } else if (_ticks >= 3300) {
+      _music.setChaosLevel(2, label: s.tr('55s · Tormenta', '55s · Storm'));
+    } else if (_ticks >= 1500) {
+      _music.setChaosLevel(1, label: s.tr('25s · Lluvia Fuerte', '25s · Heavy Rain'));
     }
-    final spawnEvery = max(14, 34 - (_ticks ~/ 280));
+    final spawnEvery = max(12, 34 - (_ticks ~/ 360) - _music.chaosLevel * 2);
     if (_ticks % spawnEvery == 0) {
       _spawnHazard();
+      if (_music.chaosLevel >= 3 && _random.nextDouble() < 0.35) {
+        _spawnHazard();
+      }
     }
 
     final toRemove = <_ArenaHazard>[];

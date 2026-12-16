@@ -5,12 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/audio_service.dart';
 import '../theme/garabu_theme.dart';
 
-/// Capa global reactiva de efectos visuales y vibración rítmica para los 4 niveles de Caos:
-/// - Nivel 0: 0% sobrecarga (detiene animaciones y devuelve `child` intacto).
-/// - Nivel 1 (CAOS I): viñeta ámbar sutil + chispas leves en bordes.
-/// - Nivel 2 (CAOS II): viñeta naranja fuego + líneas de velocidad laterales + shake breve.
-/// - Nivel 3 (CAOS III): pulso rojo carmesí + líneas cinéticas rápidas + brasas + micro-latido háptico.
-/// - Nivel 4 (CAOS IV): energía fucsia/neón dorada + hipervelocidad + rayos garabato en esquinas + pulso háptico.
+/// Capa global reactiva de efectos visuales y vibración rítmica para los 4 niveles de intensidad:
+/// - Mantiene SIEMPRE el mismo árbol de widgets alrededor de `child` (jamás reparenta ni causa
+///   mini-stutter al pasar de nivel 0 → 1 → 2 → 3 → 4).
+/// - Muestra el motivo real del cambio de intensidad (ej. "3,000 m", "¡Punto de Partido!").
 class GarabuChaosOverlay extends ConsumerStatefulWidget {
   final Widget child;
 
@@ -27,6 +25,8 @@ class _GarabuChaosOverlayState extends ConsumerState<GarabuChaosOverlay>
   late final AudioService _audio;
 
   int _level = 0;
+  String? _bannerLabel;
+  int _bannerPulseId = 0;
   bool _showBanner = false;
   Timer? _bannerTimer;
   Timer? _heartbeatTimer;
@@ -41,10 +41,10 @@ class _GarabuChaosOverlayState extends ConsumerState<GarabuChaosOverlay>
     );
     _burstCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 460),
+      duration: const Duration(milliseconds: 420),
     );
-    _level = _audio.chaosLevelNotifier.value;
-    _audio.chaosLevelNotifier.addListener(_onChaosChanged);
+    _level = _audio.chaosStateNotifier.value.level;
+    _audio.chaosStateNotifier.addListener(_onChaosChanged);
     if (_level > 0) {
       _loopCtrl.repeat();
     }
@@ -52,7 +52,7 @@ class _GarabuChaosOverlayState extends ConsumerState<GarabuChaosOverlay>
 
   @override
   void dispose() {
-    _audio.chaosLevelNotifier.removeListener(_onChaosChanged);
+    _audio.chaosStateNotifier.removeListener(_onChaosChanged);
     _bannerTimer?.cancel();
     _heartbeatTimer?.cancel();
     _loopCtrl.dispose();
@@ -62,7 +62,8 @@ class _GarabuChaosOverlayState extends ConsumerState<GarabuChaosOverlay>
 
   void _onChaosChanged() {
     if (!mounted) return;
-    final next = _audio.chaosLevelNotifier.value.clamp(0, 4);
+    final state = _audio.chaosStateNotifier.value;
+    final next = state.level.clamp(0, 4);
     final escalated = next > _level;
     _level = next;
 
@@ -72,7 +73,10 @@ class _GarabuChaosOverlayState extends ConsumerState<GarabuChaosOverlay>
     if (_level == 0) {
       _loopCtrl.stop();
       _burstCtrl.stop();
-      setState(() => _showBanner = false);
+      setState(() {
+        _showBanner = false;
+        _bannerLabel = null;
+      });
       return;
     }
 
@@ -80,19 +84,22 @@ class _GarabuChaosOverlayState extends ConsumerState<GarabuChaosOverlay>
       _loopCtrl.repeat();
     }
 
-    if (escalated) {
+    if (escalated && state.showBanner && state.label != null && state.label!.isNotEmpty) {
       _burstCtrl.forward(from: 0.0);
-      setState(() => _showBanner = true);
-      _bannerTimer = Timer(const Duration(milliseconds: 1650), () {
+      setState(() {
+        _bannerLabel = state.label;
+        _bannerPulseId = state.pulseId;
+        _showBanner = true;
+      });
+      _bannerTimer = Timer(const Duration(milliseconds: 1850), () {
         if (mounted) setState(() => _showBanner = false);
       });
     } else {
-      setState(() {});
+      setState(() => _showBanner = false);
     }
 
-    // Latido háptico sutil en los niveles más altos (Caos III y IV)
     if (_level >= 3) {
-      final intervalMs = _level >= 4 ? 2100 : 3200;
+      final intervalMs = _level >= 4 ? 2200 : 3400;
       _heartbeatTimer = Timer.periodic(Duration(milliseconds: intervalMs), (_) {
         if (!mounted || _level < 3) return;
         if (_level >= 4) {
@@ -130,137 +137,124 @@ class _GarabuChaosOverlayState extends ConsumerState<GarabuChaosOverlay>
     }
   }
 
-  String _levelLabel(int lvl) {
-    switch (lvl) {
-      case 1:
-        return 'CAOS I';
-      case 2:
-        return 'CAOS II';
-      case 3:
-        return 'CAOS III';
-      default:
-        return 'CAOS IV';
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    if (_level <= 0) return widget.child;
-
-    final primary = _primaryColor(_level);
-    final secondary = _secondaryColor(_level);
-
-    return AnimatedBuilder(
-      animation: Listenable.merge([_loopCtrl, _burstCtrl]),
-      builder: (context, child) {
-        // Shake breve y contundente únicamente durante el estallido de subida de nivel
-        Offset shakeOffset = Offset.zero;
-        if (_burstCtrl.isAnimating) {
-          final decay = (1.0 - _burstCtrl.value);
-          final amp = (_level == 1 ? 2.0 : (_level == 2 ? 3.8 : (_level == 3 ? 5.6 : 7.6))) *
-              decay *
-              decay;
-          final t = _burstCtrl.value * 36.0;
-          shakeOffset = Offset(sin(t) * amp, cos(t * 1.3) * amp * 0.7);
-        }
-
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Transform.translate(
-              offset: shakeOffset,
+    // Estructura fija en todo momento: `widget.child` jamás se reparenta ni reconstruye al subir de nivel!
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // Solo escucha `_burstCtrl` (shake breve de 420ms) -> 0 trabajo en frames normales!
+        AnimatedBuilder(
+          animation: _burstCtrl,
+          child: widget.child,
+          builder: (context, child) {
+            if (!_burstCtrl.isAnimating || _level <= 0) {
+              return child!;
+            }
+            final decay = 1.0 - _burstCtrl.value;
+            final amp = (_level == 1 ? 2.0 : (_level == 2 ? 3.5 : (_level == 3 ? 5.2 : 7.0))) *
+                decay *
+                decay;
+            final t = _burstCtrl.value * 34.0;
+            return Transform.translate(
+              offset: Offset(sin(t) * amp, cos(t * 1.3) * amp * 0.7),
               child: child!,
-            ),
+            );
+          },
+        ),
 
-            // Efectos visuales perimetrales no bloqueantes (viñeta, líneas de velocidad, brasas y rayos)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(
+        // Capa VFX liviana en bordes (solo activa cuando _level > 0)
+        if (_level > 0)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: Listenable.merge([_loopCtrl, _burstCtrl]),
+                builder: (_, __) => CustomPaint(
                   painter: _ChaosVfxPainter(
                     level: _level,
                     phase: _loopCtrl.value,
                     burst: _burstCtrl.isAnimating ? (1.0 - _burstCtrl.value) : 0.0,
-                    primary: primary,
-                    secondary: secondary,
+                    primary: _primaryColor(_level),
+                    secondary: _secondaryColor(_level),
                   ),
                 ),
               ),
             ),
+          ),
 
-            // Banner minimalista temporal al subir de nivel de Caos (sin estorbar el juego)
-            if (_showBanner)
-              Positioned(
-                top: MediaQuery.of(context).padding.top + 66,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(
-                  child: Center(
-                    child: TweenAnimationBuilder<double>(
-                      key: ValueKey('chaos_badge_$_level'),
-                      tween: Tween(begin: 0.72, end: 1.0),
-                      duration: const Duration(milliseconds: 280),
-                      curve: Curves.elasticOut,
-                      builder: (_, sc, badge) => Transform.scale(scale: sc, child: badge),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(colors: [primary, secondary]),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: Colors.white, width: 2.4),
-                          boxShadow: [
-                            BoxShadow(
-                              color: primary.withValues(alpha: 0.55),
-                              blurRadius: 14,
-                              spreadRadius: 1,
-                            ),
-                          ],
+        // Banner contextual con el motivo real del cambio (ej. "3,000 m", "¡Turbo 1,500 m!")
+        if (_level > 0 && _showBanner && _bannerLabel != null)
+          Positioned(
+            top: MediaQuery.of(context).padding.top + 66,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: Center(
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey('chaos_badge_$_bannerPulseId'),
+                  tween: Tween(begin: 0.74, end: 1.0),
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.elasticOut,
+                  builder: (_, sc, badge) => Transform.scale(scale: sc, child: badge),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [_primaryColor(_level), _secondaryColor(_level)],
+                      ),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: Colors.white, width: 2.4),
+                      boxShadow: [
+                        BoxShadow(
+                          color: _primaryColor(_level).withValues(alpha: 0.55),
+                          blurRadius: 14,
+                          spreadRadius: 1,
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              _level >= 4
-                                  ? Icons.bolt_rounded
-                                  : Icons.local_fire_department_rounded,
-                              size: 17,
-                              color: Colors.white,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              _levelLabel(_level),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 1.4,
-                                decoration: TextDecoration.none,
-                                shadows: [
-                                  Shadow(
-                                    color: GarabuTheme.deepEspresso,
-                                    blurRadius: 4,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (_level >= 3) ...[
-                              const SizedBox(width: 5),
-                              const Icon(
-                                Icons.bolt_rounded,
-                                size: 17,
-                                color: Color(0xFFFFEE58),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _level >= 4
+                              ? Icons.bolt_rounded
+                              : Icons.local_fire_department_rounded,
+                          size: 17,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          _bannerLabel!,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.6,
+                            decoration: TextDecoration.none,
+                            shadows: [
+                              Shadow(
+                                color: GarabuTheme.deepEspresso,
+                                blurRadius: 4,
                               ),
                             ],
-                          ],
+                          ),
                         ),
-                      ),
+                        if (_level >= 3) ...[
+                          const SizedBox(width: 5),
+                          const Icon(
+                            Icons.bolt_rounded,
+                            size: 16,
+                            color: Color(0xFFFFEE58),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ),
               ),
-          ],
-        );
-      },
-      child: widget.child,
+            ),
+          ),
+      ],
     );
   }
 }
@@ -286,14 +280,13 @@ class _ChaosVfxPainter extends CustomPainter {
     final h = size.height;
     final pulse = 0.5 + 0.5 * sin(phase * 2 * pi * (level >= 3 ? 2.0 : 1.0));
 
-    // 1. Viñeta pulsante alrededor del borde (centro siempre 100% limpio para ver el juego!)
     final baseEdgeAlpha = switch (level) {
-      1 => 0.14 + pulse * 0.07,
-      2 => 0.22 + pulse * 0.10,
-      3 => 0.30 + pulse * 0.14,
-      _ => 0.38 + pulse * 0.16,
+      1 => 0.13 + pulse * 0.06,
+      2 => 0.20 + pulse * 0.09,
+      3 => 0.28 + pulse * 0.13,
+      _ => 0.36 + pulse * 0.15,
     };
-    final edgeAlpha = (baseEdgeAlpha + burst * 0.28).clamp(0.0, 0.72);
+    final edgeAlpha = (baseEdgeAlpha + burst * 0.26).clamp(0.0, 0.70);
     final edgeColor = Color.lerp(primary, secondary, pulse)!;
 
     final rect = Offset.zero & size;
@@ -311,15 +304,13 @@ class _ChaosVfxPainter extends CustomPainter {
       ).createShader(rect);
     canvas.drawRect(rect, vignette);
 
-    // Destello de impacto al subir de nivel
     if (burst > 0.04) {
       canvas.drawRect(
         rect,
-        Paint()..color = secondary.withValues(alpha: burst * 0.16),
+        Paint()..color = secondary.withValues(alpha: burst * 0.15),
       );
     }
 
-    // 2. Líneas de velocidad / acción en los bordes (Nivel 2..4)
     if (level >= 2) {
       final lineCount = level == 2 ? 8 : (level == 3 ? 14 : 20);
       final linePaint = Paint()
@@ -330,7 +321,7 @@ class _ChaosVfxPainter extends CustomPainter {
       for (int i = 0; i < lineCount; i++) {
         final isLeft = i.isEven;
         final seed = (i * 73 + 19) % 100 / 100.0;
-        final yProg = ((seed + phase * (level >= 4 ? 3.0 : (level == 3 ? 2.0 : 1.0))) % 1.0);
+        final yProg = (seed + phase * (level >= 4 ? 3.0 : (level == 3 ? 2.0 : 1.0))) % 1.0;
         final y = yProg * h;
         final len = 26.0 + (i % 3) * 14.0 + level * 6.0;
         final inset = 4.0 + (i % 4) * 5.0;
@@ -341,7 +332,6 @@ class _ChaosVfxPainter extends CustomPainter {
       }
     }
 
-    // 3. Chispas / brasas ascendentes en los márgenes laterales (Nivel 1..4)
     final sparkCount = level == 1 ? 6 : (level == 2 ? 10 : (level == 3 ? 16 : 22));
     for (int i = 0; i < sparkCount; i++) {
       final isLeft = i.isEven;
@@ -361,7 +351,6 @@ class _ChaosVfxPainter extends CustomPainter {
       );
     }
 
-    // 4. Rayos garabato eléctricos en las 4 esquinas en CAOS IV (Nivel máximo!)
     if (level >= 4) {
       final boltPaint = Paint()
         ..color = const Color(0xFFFFEE58).withValues(alpha: 0.45 + pulse * 0.40)

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/services/p2p_game_service.dart';
@@ -85,7 +86,10 @@ class AirHockeyStepEvents {
 }
 
 /// Resuelve 1 frame de física 2D de Air Hockey (testeable unitariamente).
-AirHockeyStepEvents stepAirHockeyPhysics(AirHockeyState s) {
+AirHockeyStepEvents stepAirHockeyPhysics(
+  AirHockeyState s, {
+  double speedScale = 1.0,
+}) {
   bool wallBounce = false;
   bool malletHit = false;
   int goalScoredBy = 0;
@@ -98,9 +102,9 @@ AirHockeyStepEvents stepAirHockeyPhysics(AirHockeyState s) {
   s.puckVy *= 0.992;
   s.puckAngle += (s.puckVx * 10 + s.puckVy * 6);
 
-  // Limitar velocidad máxima para mantener jugabilidad nítida en móvil
+  // Limitar velocidad máxima (escala con cada nivel de Caos para duelos más intensos)
   final speed = sqrt(s.puckVx * s.puckVx + s.puckVy * s.puckVy);
-  const maxSpeed = 0.036;
+  final maxSpeed = 0.036 * speedScale;
   if (speed > maxSpeed) {
     final k = maxSpeed / speed;
     s.puckVx *= k;
@@ -193,9 +197,10 @@ AirHockeyStepEvents stepAirHockeyPhysics(AirHockeyState s) {
 
       // Impulso mínimo para que nunca se quede pegado
       final postSp = sqrt(s.puckVx * s.puckVx + s.puckVy * s.puckVy);
-      if (postSp < 0.012) {
-        s.puckVx = nx * 0.014;
-        s.puckVy = ny * 0.014;
+      final minPush = 0.014 * speedScale;
+      if (postSp < 0.012 * speedScale) {
+        s.puckVx = nx * minPush;
+        s.puckVy = ny * minPush;
       }
 
       malletHit = true;
@@ -351,7 +356,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   @override
   void initState() {
     super.initState();
-    _music = GameMusicHandle.start(ref, GameMusicMode.chaos);
+    _music = GameMusicHandle.start(ref, GameMusicMode.chill);
     _parkDuel = ParkDuelBridge.consumeForGame('garabu_hockey');
     _fruits = decodePetFruits(widget.pet);
     _state.resetMatch(_randomFruitKey());
@@ -548,7 +553,10 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
         _stepBotAI();
       }
 
-      final events = stepAirHockeyPhysics(_state);
+      final events = stepAirHockeyPhysics(
+        _state,
+        speedScale: 1.0 + _music.chaosLevel * 0.09,
+      );
       if (events.malletHit) {
         ref.read(audioServiceProvider).playBounce();
         if (events.hitPoint != null) {
@@ -705,8 +713,10 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
       }
     }
 
-    final dx = (targetX - gx).clamp(-maxBotStep, maxBotStep);
-    final dy = (targetY - gy).clamp(-maxBotStep, maxBotStep);
+    final botScale = 1.0 + _music.chaosLevel * 0.06;
+    final scaledStep = maxBotStep * botScale;
+    final dx = (targetX - gx).clamp(-scaledStep, scaledStep);
+    final dy = (targetY - gy).clamp(-scaledStep, scaledStep);
     _state.guestVx = dx;
     _state.guestVy = dy;
     _state.guestX = (gx + dx).clamp(0.09, 0.91);
@@ -715,12 +725,16 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
 
   void _checkMatchEnd() {
     final topScore = max(_state.hostScore, _state.guestScore);
-    if (topScore >= 6) {
-      _music.setChaosLevel(4);
-    } else if (topScore >= 5) {
-      _music.setChaosLevel(3);
-    } else if (topScore >= 3) {
-      _music.setChaosLevel(2);
+    final totalGoals = _state.hostScore + _state.guestScore;
+    final s = ref.read(appStringsProvider);
+    if (_state.hostScore == 6 && _state.guestScore == 6) {
+      _music.setChaosLevel(4, label: s.tr('¡Muerte Súbita!', 'Sudden Death!'));
+    } else if (topScore >= 6) {
+      _music.setChaosLevel(3, label: s.tr('¡Punto de Partido!', 'Match Point!'));
+    } else if (topScore >= 4 && totalGoals >= 7) {
+      _music.setChaosLevel(2, label: s.tr('¡Duelo Intenso!', 'Intense Duel!'));
+    } else if (totalGoals >= 4) {
+      _music.setChaosLevel(1, label: s.tr('¡Ritmo Rápido!', 'Fast Pace!'));
     }
     if (_state.hostScore >= AirHockeyState.winScore ||
         _state.guestScore >= AirHockeyState.winScore) {

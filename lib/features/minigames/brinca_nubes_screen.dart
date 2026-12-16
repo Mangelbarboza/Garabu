@@ -116,14 +116,19 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
   }
 
   _CloudPlatform _makePlatform(double y) {
-    final difficulty = (_altitudeMeters / 900.0).clamp(0.0, 1.0);
+    final chaos = _music.chaosLevel;
+    final difficulty = (_altitudeMeters / 9500.0).clamp(0.0, 1.0);
     final r = _random.nextDouble();
 
     _CloudKind kind = _CloudKind.normal;
     double vx = 0.0;
 
-    final fragileChance = _altitudeMeters < 60 ? 0.08 : (0.18 + difficulty * 0.22);
-    final movingChance = _altitudeMeters < 35 ? 0.08 : (0.16 + difficulty * 0.24);
+    final fragileChance = _altitudeMeters < 200
+        ? 0.08
+        : (0.16 + difficulty * 0.22 + chaos * 0.04).clamp(0.08, 0.48);
+    final movingChance = _altitudeMeters < 120
+        ? 0.08
+        : (0.14 + difficulty * 0.24 + chaos * 0.04).clamp(0.08, 0.48);
     const boostChance = 0.12;
 
     if (r < boostChance) {
@@ -133,7 +138,7 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
     } else if (r < boostChance + fragileChance + movingChance) {
       kind = _CloudKind.moving;
       final dir = _random.nextBool() ? 1.0 : -1.0;
-      vx = dir * (0.0038 + difficulty * 0.0042);
+      vx = dir * (0.0035 + difficulty * 0.0034) * (1.0 + chaos * 0.22);
     }
 
     final hasFruit = kind != _CloudKind.fragile && _random.nextDouble() < 0.26;
@@ -150,17 +155,19 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
   }
 
   void _maybeSpawnHazard(double y) {
-    if (_altitudeMeters < 75) return;
-    if (_hazards.length >= 2) return;
-    final chance = (0.14 + (_altitudeMeters / 1600.0) * 0.22).clamp(0.14, 0.36);
+    if (_altitudeMeters < 260) return;
+    final chaos = _music.chaosLevel;
+    final maxHazards = 2 + chaos;
+    if (_hazards.length >= maxHazards) return;
+    final chance = (0.14 + (_altitudeMeters / 12000.0) * 0.22 + chaos * 0.03).clamp(0.14, 0.44);
     if (_random.nextDouble() < chance) {
       final dir = _random.nextBool() ? 1.0 : -1.0;
       _hazards.add(
         _SkyHazard(
           x: 0.18 + _random.nextDouble() * 0.64,
           y: y - 0.04,
-          vx: dir * (0.0022 + _random.nextDouble() * 0.0025),
-          isSpaceMine: _altitudeMeters >= 620,
+          vx: dir * (0.0022 + _random.nextDouble() * 0.0024) * (1.0 + chaos * 0.20),
+          isSpaceMine: _altitudeMeters >= 2400,
         ),
       );
     }
@@ -197,8 +204,8 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
       }
     }
 
-    // Rebote en el pasto inicial cuando aún estamos en el suelo (altitude < 12m)
-    if (_vy > 0 && _altitudeMeters < 12 && _petY >= 0.88) {
+    // Rebote en el pasto inicial cuando aún estamos en el suelo (altitude < 40m)
+    if (_vy > 0 && _altitudeMeters < 40 && _petY >= 0.88) {
       _petY = 0.88;
       _vy = -0.0235;
       ref.read(audioServiceProvider).playJump();
@@ -253,16 +260,16 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
     if (_petY < 0.44) {
       final shift = 0.44 - _petY;
       _petY = 0.44;
-      _altitudeMeters += shift * 62.0;
+      _altitudeMeters += shift * 195.0;
       _score += (shift * 38).round();
-      if (_altitudeMeters >= 1200) {
-        _music.setChaosLevel(4);
-      } else if (_altitudeMeters >= 850) {
-        _music.setChaosLevel(3);
-      } else if (_altitudeMeters >= 550) {
-        _music.setChaosLevel(2);
-      } else if (_altitudeMeters >= 280) {
-        _music.setChaosLevel(1);
+      if (_altitudeMeters >= 12000) {
+        _music.setChaosLevel(4, label: '12,000 m');
+      } else if (_altitudeMeters >= 9000) {
+        _music.setChaosLevel(3, label: '9,000 m');
+      } else if (_altitudeMeters >= 6000) {
+        _music.setChaosLevel(2, label: '6,000 m');
+      } else if (_altitudeMeters >= 3000) {
+        _music.setChaosLevel(1, label: '3,000 m');
       }
       for (final p in _platforms) {
         p.y += shift;
@@ -276,7 +283,7 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
     _platforms.removeWhere((p) => p.y > 1.08);
     _hazards.removeWhere((hz) => hz.y > 1.08);
 
-    final spacing = (0.125 + (_altitudeMeters / 1600.0) * 0.055).clamp(0.125, 0.185);
+    final spacing = (0.125 + (_altitudeMeters / 12000.0) * 0.048 + _music.chaosLevel * 0.005).clamp(0.125, 0.192);
     double highestY = _platforms.isEmpty ? 0.8 : _platforms.map((e) => e.y).reduce(min);
     while (highestY > -0.05) {
       highestY -= spacing;
@@ -314,35 +321,35 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
 
   Color _skyTopColor() {
     final m = _altitudeMeters;
-    if (m < 260) {
-      return Color.lerp(const Color(0xFFE3F2FD), const Color(0xFF90CAF9), m / 260)!;
+    if (m < 850) {
+      return Color.lerp(const Color(0xFFE3F2FD), const Color(0xFF90CAF9), m / 850)!;
     }
-    if (m < 620) {
-      return Color.lerp(const Color(0xFF90CAF9), const Color(0xFF3949AB), (m - 260) / 360)!;
+    if (m < 2100) {
+      return Color.lerp(const Color(0xFF90CAF9), const Color(0xFF3949AB), (m - 850) / 1250)!;
     }
-    if (m < 1050) {
-      return Color.lerp(const Color(0xFF3949AB), const Color(0xFF1A1B3A), (m - 620) / 430)!;
+    if (m < 3500) {
+      return Color.lerp(const Color(0xFF3949AB), const Color(0xFF1A1B3A), (m - 2100) / 1400)!;
     }
     return const Color(0xFF12132B);
   }
 
   Color _skyBottomColor() {
     final m = _altitudeMeters;
-    if (m < 260) {
-      return Color.lerp(const Color(0xFFFFFDF8), const Color(0xFFE1F5FE), m / 260)!;
+    if (m < 850) {
+      return Color.lerp(const Color(0xFFFFFDF8), const Color(0xFFE1F5FE), m / 850)!;
     }
-    if (m < 620) {
-      return Color.lerp(const Color(0xFFE1F5FE), const Color(0xFF7986CB), (m - 260) / 360)!;
+    if (m < 2100) {
+      return Color.lerp(const Color(0xFFE1F5FE), const Color(0xFF7986CB), (m - 850) / 1250)!;
     }
-    if (m < 1050) {
-      return Color.lerp(const Color(0xFF7986CB), const Color(0xFF282A52), (m - 620) / 430)!;
+    if (m < 3500) {
+      return Color.lerp(const Color(0xFF7986CB), const Color(0xFF282A52), (m - 2100) / 1400)!;
     }
     return const Color(0xFF1E2042);
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDarkSky = _altitudeMeters > 520;
+    final isDarkSky = _altitudeMeters > 1800;
 
     return Scaffold(
       backgroundColor: _skyBottomColor(),
@@ -676,7 +683,7 @@ class _SkyWorldPainter extends CustomPainter {
     final h = size.height;
 
     // 0. Pradera y pasto real de despegue (se aleja hacia abajo conforme subes!)
-    final groundTop = h - 46.0 + altitude * 3.8;
+    final groundTop = h - 46.0 + altitude * 1.25;
     if (groundTop < h + 80) {
       canvas.drawRect(
         Rect.fromLTWH(0, groundTop, w, h - groundTop + 80),
@@ -709,21 +716,21 @@ class _SkyWorldPainter extends CustomPainter {
       }
     }
 
-    // 1. Estrellas de garabato que aparecen al oscurecerse el cielo (> 420m)
-    if (altitude > 400) {
-      final starAlpha = ((altitude - 400) / 300.0).clamp(0.0, 0.92);
+    // 1. Estrellas de garabato que aparecen al oscurecerse el cielo (> 1,400m)
+    if (altitude > 1400) {
+      final starAlpha = ((altitude - 1400) / 1000.0).clamp(0.0, 0.92);
       final starPaint = Paint()..color = Colors.white.withValues(alpha: starAlpha);
       for (int i = 0; i < 34; i++) {
         final sx = ((i * 73.7) % w);
-        final sy = ((i * 97.3 + altitude * 1.45) % h);
+        final sy = ((i * 97.3 + altitude * 0.48) % h);
         final twinkle = 1.1 + sin(ticks * 0.08 + i) * 0.7;
         canvas.drawCircle(Offset(sx, sy), twinkle, starPaint);
       }
     }
 
-    // 2. Nubes reales de fondo con paralaje vertical real (0m - 620m)
-    if (altitude < 640) {
-      final fade = (1.0 - max(0.0, altitude - 360) / 280.0).clamp(0.0, 0.72);
+    // 2. Nubes reales de fondo con paralaje vertical real (0m - 2,200m)
+    if (altitude < 2200) {
+      final fade = (1.0 - max(0.0, altitude - 1200) / 1000.0).clamp(0.0, 0.72);
       final fill = Paint()..color = Colors.white.withValues(alpha: fade);
       final stroke = Paint()
         ..color = GarabuTheme.primaryBrown.withValues(alpha: fade * 0.35)
@@ -731,18 +738,18 @@ class _SkyWorldPainter extends CustomPainter {
         ..strokeWidth = 1.4;
       for (int i = 0; i < 5; i++) {
         final cx = ((i * 119.0 + ticks * (0.22 + (i % 2) * 0.1)) % (w + 130)) - 65;
-        final cy = ((i * 145.0 + altitude * 2.55) % (h + 120)) - 60;
+        final cy = ((i * 145.0 + altitude * 0.82) % (h + 120)) - 60;
         final cloud = _fluffyCloud(cx, cy, 0.8 + (i % 3) * 0.18);
         canvas.drawPath(cloud, fill);
         canvas.drawPath(cloud, stroke);
       }
     }
 
-    // 3. Pájaros de distintas clases (gaviotas y pajaritos azules, 15m - 420m)
-    if (altitude > 10 && altitude < 440) {
-      final fade = altitude < 40
-          ? (altitude - 10) / 30.0
-          : (altitude > 360 ? (440 - altitude) / 80.0 : 1.0);
+    // 3. Pájaros de distintas clases (gaviotas y pajaritos azules, 30m - 1,500m)
+    if (altitude > 30 && altitude < 1500) {
+      final fade = altitude < 130
+          ? (altitude - 30) / 100.0
+          : (altitude > 1200 ? (1500 - altitude) / 300.0 : 1.0);
       final birdInk = Paint()
         ..color = GarabuTheme.deepEspresso.withValues(alpha: 0.55 * fade)
         ..style = PaintingStyle.stroke
@@ -752,7 +759,7 @@ class _SkyWorldPainter extends CustomPainter {
         final goRight = i.isEven;
         final rawX = ((ticks * (1.2 + i * 0.25) + i * 130) % (w + 90)) - 45;
         final bx = goRight ? rawX : (w - rawX);
-        final by = ((i * 138.0 + altitude * 2.2) % (h + 80)) - 40;
+        final by = ((i * 138.0 + altitude * 0.72) % (h + 80)) - 40;
         final flap = sin(ticks * 0.15 + i * 2) * 5;
         if (i == 1 || i == 3) {
           // Pajarito azul colorido con piquito
@@ -773,11 +780,11 @@ class _SkyWorldPainter extends CustomPainter {
       }
     }
 
-    // 4. Globos aerostáticos de colores y avionetas (160m - 820m)
-    if (altitude > 150 && altitude < 840) {
-      final fade = altitude < 220
-          ? (altitude - 150) / 70.0
-          : (altitude > 720 ? (840 - altitude) / 120.0 : 1.0);
+    // 4. Globos aerostáticos de colores y avionetas (500m - 2,800m)
+    if (altitude > 500 && altitude < 2800) {
+      final fade = altitude < 750
+          ? (altitude - 500) / 250.0
+          : (altitude > 2400 ? (2800 - altitude) / 400.0 : 1.0);
       final ink = Paint()
         ..color = GarabuTheme.deepEspresso.withValues(alpha: 0.62 * fade)
         ..style = PaintingStyle.stroke
@@ -787,7 +794,7 @@ class _SkyWorldPainter extends CustomPainter {
 
       // Avioneta de boceto cruzando
       final px = ((ticks * 1.65) % (w + 150)) - 75;
-      final py = ((altitude * 2.1 + 120) % (h + 80)) - 40;
+      final py = ((altitude * 0.65 + 120) % (h + 80)) - 40;
       final plane = Path()
         ..moveTo(px - 20, py)
         ..lineTo(px + 22, py - 4)
@@ -812,7 +819,7 @@ class _SkyWorldPainter extends CustomPainter {
       for (int i = 0; i < balloonSpecs.length; i++) {
         final b = balloonSpecs[i];
         final gx = w * b.$1 + sin(ticks * 0.02 + i * 2) * 14;
-        final gy = ((altitude * 1.6 + b.$2) % (h + 140)) - 70;
+        final gy = ((altitude * 0.52 + b.$2) % (h + 140)) - 70;
         canvas.drawCircle(Offset(gx, gy), 19, Paint()..color = b.$3.withValues(alpha: 0.72 * fade));
         canvas.drawCircle(Offset(gx, gy), 19, ink);
         canvas.drawLine(Offset(gx - 6, gy + 18), Offset(gx - 4, gy + 28), ink);
@@ -821,11 +828,11 @@ class _SkyWorldPainter extends CustomPainter {
       }
     }
 
-    // 5. Cohetes garabato subiendo (520m - 1250m)
-    if (altitude > 520 && altitude < 1280) {
-      final fade = altitude < 620
-          ? (altitude - 520) / 100.0
-          : (altitude > 1160 ? (1280 - altitude) / 120.0 : 1.0);
+    // 5. Cohetes garabato subiendo (1,800m - 4,600m)
+    if (altitude > 1800 && altitude < 4600) {
+      final fade = altitude < 2150
+          ? (altitude - 1800) / 350.0
+          : (altitude > 4100 ? (4600 - altitude) / 500.0 : 1.0);
       final rx = w * 0.22 + sin(ticks * 0.03) * 10;
       final ry = h - (((ticks * 2.2) % (h + 160)) - 80);
 
@@ -852,22 +859,22 @@ class _SkyWorldPainter extends CustomPainter {
       canvas.drawPath(flame, Paint()..color = const Color(0xFFFFAB00).withValues(alpha: 0.9 * fade));
     }
 
-    // 6. Los 9 Planetas del Sistema Solar pasando por altura en el espacio profundo (> 850m)
+    // 6. Los 9 Planetas del Sistema Solar pasando por altura en el espacio profundo (3,200m - 12,400m)
     const planets = [
-      (name: 'Mercurio', alt: 980.0, xFrac: 0.24, r: 16.0, color: Color(0xFFB0BEC5), hasRing: false, hasBands: false),
-      (name: 'Venus', alt: 1220.0, xFrac: 0.76, r: 21.0, color: Color(0xFFFFCC80), hasRing: false, hasBands: false),
-      (name: 'Tierra', alt: 1480.0, xFrac: 0.28, r: 23.0, color: Color(0xFF42A5F5), hasRing: false, hasBands: false),
-      (name: 'Marte', alt: 1740.0, xFrac: 0.74, r: 19.0, color: Color(0xFFEF5350), hasRing: false, hasBands: false),
-      (name: 'Júpiter', alt: 2040.0, xFrac: 0.30, r: 30.0, color: Color(0xFFFFB74D), hasRing: false, hasBands: true),
-      (name: 'Saturno', alt: 2380.0, xFrac: 0.72, r: 25.0, color: Color(0xFFFFD54F), hasRing: true, hasBands: false),
-      (name: 'Urano', alt: 2720.0, xFrac: 0.26, r: 22.0, color: Color(0xFF80DEEA), hasRing: true, hasBands: false),
-      (name: 'Neptuno', alt: 3060.0, xFrac: 0.74, r: 22.0, color: Color(0xFF3F51B5), hasRing: false, hasBands: true),
-      (name: 'Plutón', alt: 3400.0, xFrac: 0.50, r: 14.0, color: Color(0xFFD7CCC8), hasRing: false, hasBands: false),
+      (name: 'Mercurio', alt: 3200.0, xFrac: 0.24, r: 16.0, color: Color(0xFFB0BEC5), hasRing: false, hasBands: false),
+      (name: 'Venus', alt: 4100.0, xFrac: 0.76, r: 21.0, color: Color(0xFFFFCC80), hasRing: false, hasBands: false),
+      (name: 'Tierra', alt: 5100.0, xFrac: 0.28, r: 23.0, color: Color(0xFF42A5F5), hasRing: false, hasBands: false),
+      (name: 'Marte', alt: 6200.0, xFrac: 0.74, r: 19.0, color: Color(0xFFEF5350), hasRing: false, hasBands: false),
+      (name: 'Júpiter', alt: 7400.0, xFrac: 0.30, r: 30.0, color: Color(0xFFFFB74D), hasRing: false, hasBands: true),
+      (name: 'Saturno', alt: 8700.0, xFrac: 0.72, r: 25.0, color: Color(0xFFFFD54F), hasRing: true, hasBands: false),
+      (name: 'Urano', alt: 10000.0, xFrac: 0.26, r: 22.0, color: Color(0xFF80DEEA), hasRing: true, hasBands: false),
+      (name: 'Neptuno', alt: 11200.0, xFrac: 0.74, r: 22.0, color: Color(0xFF3F51B5), hasRing: false, hasBands: true),
+      (name: 'Plutón', alt: 12400.0, xFrac: 0.50, r: 14.0, color: Color(0xFFD7CCC8), hasRing: false, hasBands: false),
     ];
 
     for (final pl in planets) {
       // Mapea la altura del planeta a su posición Y en pantalla (pasa de arriba hacia abajo conforme subes!)
-      final py = h * 0.45 + (altitude - pl.alt) * 2.4;
+      final py = h * 0.45 + (altitude - pl.alt) * 0.85;
       if (py < -90 || py > h + 90) continue;
       final px = w * pl.xFrac;
       final ink = Paint()

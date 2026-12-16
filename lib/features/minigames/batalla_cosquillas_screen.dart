@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/theme/garabu_theme.dart';
 import '../../core/widgets/notebook_background.dart';
@@ -74,6 +75,7 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
 
   final GlobalKey _petContainerKey = GlobalKey();
   late final GameMusicHandle _music;
+  int _lastFleaTimerChaos = 1;
 
   @override
   void initState() {
@@ -108,8 +110,40 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
     super.dispose();
   }
 
+  void _scheduleFleaTimersForChaos(int chaos) {
+    _lastFleaTimerChaos = chaos;
+    final extra = max(0, chaos - 1);
+    final spawnMs = (720 - extra * 95).clamp(400, 720);
+    final jumpMs = (880 - extra * 120).clamp(480, 880);
+    _fleaSpawnTimer?.cancel();
+    _fleaSpawnTimer = Timer.periodic(Duration(milliseconds: spawnMs), (_) {
+      if (!_isPlaying || !mounted) return;
+      _spawnFlea();
+    });
+    _fleaJumpTimer?.cancel();
+    _fleaJumpTimer = Timer.periodic(Duration(milliseconds: jumpMs), (_) {
+      if (!_isPlaying || !mounted) return;
+      _jumpFleas();
+    });
+  }
+
+  void _checkChaosEscalation() {
+    final s = ref.read(appStringsProvider);
+    if (_score >= 720 || (_timeLeft <= 5 && _score >= 360)) {
+      _music.setChaosLevel(4, label: s.tr('¡Frenesí Final!', 'Final Frenzy!'));
+    } else if (_score >= 460 || _timeLeft <= 10) {
+      _music.setChaosLevel(3, label: s.tr('¡Invasión!', 'Invasion!'));
+    } else if (_score >= 220 || _timeLeft <= 18) {
+      _music.setChaosLevel(2, label: s.tr('¡Plaga Veloz!', 'Fast Swarm!'));
+    }
+    if (_music.chaosLevel != _lastFleaTimerChaos) {
+      _scheduleFleaTimersForChaos(_music.chaosLevel);
+    }
+  }
+
   void _startGame() {
     _music.resetToInitial();
+    _lastFleaTimerChaos = 1;
     setState(() {
       _score = 0;
       _timeLeft = 30;
@@ -130,11 +164,7 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
       } else {
         setState(() {
           _timeLeft--;
-          if (_timeLeft <= 6 && (_isFeverMode || _score >= 380)) {
-            _music.setChaosLevel(4);
-          } else if (_timeLeft <= 12) {
-            _music.setChaosLevel(3);
-          }
+          _checkChaosEscalation();
           if (_isFeverMode && _laughMeter > 0.0) {
             _laughMeter = max(0.0, _laughMeter - 0.18);
             if (_laughMeter <= 0.0) {
@@ -145,17 +175,7 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
       }
     });
 
-    _fleaSpawnTimer?.cancel();
-    _fleaSpawnTimer = Timer.periodic(const Duration(milliseconds: 720), (_) {
-      if (!_isPlaying || !mounted) return;
-      _spawnFlea();
-    });
-
-    _fleaJumpTimer?.cancel();
-    _fleaJumpTimer = Timer.periodic(const Duration(milliseconds: 880), (_) {
-      if (!_isPlaying || !mounted) return;
-      _jumpFleas();
-    });
+    _scheduleFleaTimersForChaos(1);
 
     for (int i = 0; i < 3; i++) {
       _spawnFlea();
@@ -163,7 +183,7 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
   }
 
   void _spawnFlea() {
-    if (_fleas.length >= 7) return;
+    if (_fleas.length >= 6 + _music.chaosLevel) return;
 
     final isGolden = _random.nextDouble() < 0.20;
     final newFlea = _TickleFlea(
@@ -178,11 +198,12 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
   }
 
   void _jumpFleas() {
+    final jumpRange = 0.30 + _music.chaosLevel * 0.07;
     setState(() {
       for (final flea in _fleas) {
         flea.normalizedPos = Offset(
-          (flea.normalizedPos.dx + (_random.nextDouble() - 0.5) * 0.35).clamp(0.15, 0.85),
-          (flea.normalizedPos.dy + (_random.nextDouble() - 0.5) * 0.35).clamp(0.18, 0.82),
+          (flea.normalizedPos.dx + (_random.nextDouble() - 0.5) * jumpRange).clamp(0.15, 0.85),
+          (flea.normalizedPos.dy + (_random.nextDouble() - 0.5) * jumpRange).clamp(0.18, 0.82),
         );
       }
     });
@@ -235,13 +256,7 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
             ? (_isFeverMode ? 60 : 30)
             : (_isFeverMode ? 20 : 10);
         _score += points;
-        if (_score >= 520) {
-          _music.setChaosLevel(4);
-        } else if (_score >= 300) {
-          _music.setChaosLevel(3);
-        } else if (_score >= 140) {
-          _music.setChaosLevel(2);
-        }
+        _checkChaosEscalation();
 
         if (!_isFeverMode) {
           _laughMeter = (_laughMeter + (hitFlea.isGolden ? 0.28 : 0.16)).clamp(0.0, 1.0);
@@ -271,7 +286,6 @@ class _BatallaCosquillasScreenState extends ConsumerState<BatallaCosquillasScree
 
   void _activateFeverMode() {
     _isFeverMode = true;
-    _music.setChaosLevel(_score >= 300 ? 3 : 2);
     ref.read(audioServiceProvider).playPowerUp();
     final renderBox = _petContainerKey.currentContext?.findRenderObject() as RenderBox?;
     final centerPos = renderBox != null

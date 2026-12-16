@@ -52,9 +52,24 @@ enum GarabuSfx {
   const GarabuSfx(this.assetPath);
 }
 
+class ChaosVisualState {
+  final int level; // 0 = normal, 1..4 = intensidad creciente
+  final String? label; // Motivo real del cambio (ej: "3,000 m", "¡Punto de Partido!")
+  final bool showBanner;
+  final int pulseId;
+
+  const ChaosVisualState({
+    this.level = 0,
+    this.label,
+    this.showBanner = false,
+    this.pulseId = 0,
+  });
+}
+
 class _BgmDeck {
   final AudioPlayer player;
   GarabuBgmTrack? track;
+  GarabuBgmTrack? preloadedTrack;
   bool looping = false;
   double fadeGain = 0.0; // 0..1 multiplicado por targetBgmVolume
   double startGain = 0.0;
@@ -111,6 +126,7 @@ class AudioService {
   int _activeDeckIdx = 0;
   Timer? _fadeTicker;
   Timer? _ambientTimer;
+  Timer? _preloadTimer;
 
   bool _introStarted = false;
   bool _introFinished = false;
@@ -118,11 +134,13 @@ class AudioService {
   bool _inGameMusic = false;
   int _musicSessionCounter = 0;
   int _activeGameSessionId = 0;
+  int _chaosPulseId = 0;
   GarabuBgmTrack? _currentGameTrack;
 
-  /// Nivel visual y táctil de Caos activo (0 = sin caos, 1..4 = Caos I..IV).
-  final ValueNotifier<int> chaosLevelNotifier = ValueNotifier<int>(0);
-  int get currentChaosLevel => chaosLevelNotifier.value;
+  /// Estado visual y táctil de Caos activo (nivel 0..4 + motivo real del cambio).
+  final ValueNotifier<ChaosVisualState> chaosStateNotifier =
+      ValueNotifier<ChaosVisualState>(const ChaosVisualState());
+  int get currentChaosLevel => chaosStateNotifier.value.level;
 
   /// Un reproductor dedicado y precargado POR cada SFX:
   /// jamás vuelve a llamar `setSource(AssetSource)` en caliente, eliminando
@@ -297,6 +315,7 @@ class AudioService {
           if (deck.stopAfterFade) {
             deck.stopAfterFade = false;
             deck.track = null;
+            deck.preloadedTrack = null;
             deck.duration = null;
             deck.endingFadeTriggered = false;
             deck.player.stop().catchError((_) {});
@@ -333,17 +352,25 @@ class AudioService {
 
       _activeDeckIdx = _activeDeckIdx == 0 ? 1 : 0;
       final nextDeck = _activeDeck!;
+      final alreadyPreloaded = nextDeck.preloadedTrack == track && nextDeck.looping == looping;
       nextDeck.track = track;
+      nextDeck.preloadedTrack = null;
       nextDeck.looping = looping;
       nextDeck.duration = null;
       nextDeck.endingFadeTriggered = false;
       nextDeck.fadeGain = 0.0;
       nextDeck.stopAfterFade = false;
 
-      await nextDeck.player.stop();
-      await nextDeck.player.setReleaseMode(looping ? ReleaseMode.loop : ReleaseMode.stop);
-      await nextDeck.player.setVolume(0.0);
-      await nextDeck.player.play(AssetSource(track.assetPath));
+      if (alreadyPreloaded) {
+        // Cero extracción de MP3 ni inicialización de códec en caliente -> 0 lag al cambiar de pista!
+        await nextDeck.player.setVolume(0.0);
+        await nextDeck.player.resume();
+      } else {
+        await nextDeck.player.stop();
+        await nextDeck.player.setReleaseMode(looping ? ReleaseMode.loop : ReleaseMode.stop);
+        await nextDeck.player.setVolume(0.0);
+        await nextDeck.player.play(AssetSource(track.assetPath));
+      }
 
       nextDeck.beginFade(to: 1.0, durationMs: fadeInMs, stopOnFinish: false);
       _ensureFadeTicker();
@@ -352,6 +379,38 @@ class AudioService {
       debugPrint('BGM pendiente de interacción ($track): $e');
       return false;
     }
+  }
+
+  /// Precarga silenciosamente la siguiente pista de Caos en el deck inactivo para que
+  /// cuando llegue el hito el cambio sea instantáneo sin micro-lag de decodificación MP3.
+  void _schedulePreloadNextChaos(int sessionId, int nextChaosLevel) {
+    _preloadTimer?.cancel();
+    if (_disposed || _isBackgrounded || nextChaosLevel < 1 || nextChaosLevel > 4) return;
+    if (_computedBgmVolume <= 0.001) return;
+
+    final targetTrack = switch (nextChaosLevel) {
+      1 => GarabuBgmTrack.chaos,
+      2 => GarabuBgmTrack.chaos2,
+      3 => GarabuBgmTrack.chaos3,
+      _ => GarabuBgmTrack.chaos4,
+    };
+
+    _preloadTimer = Timer(const Duration(milliseconds: 1700), () async {
+      if (_disposed || !_inGameMusic || sessionId != _activeGameSessionId || _isBackgrounded) {
+        return;
+      }
+      try {
+        await _ensureDecks();
+        final standby = _activeDeckIdx == 0 ? _deckB : _deckA;
+        if (standby == null || standby.track != null || standby.isFading) return;
+        if (standby.preloadedTrack == targetTrack) return;
+        await standby.player.setReleaseMode(ReleaseMode.loop);
+        await standby.player.setVolume(0.0);
+        await standby.player.setSource(AssetSource(targetTrack.assetPath));
+        standby.looping = true;
+        standby.preloadedTrack = targetTrack;
+      } catch (_) {}
+    });
   }
 
   /// Al abrir la app por primera vez: siempre reproduce `Intro` con fade-in y fade-out suave,
@@ -403,7 +462,11 @@ class AudioService {
       GameMusicMode.chaos => GarabuBgmTrack.chaos,
     };
     _currentGameTrack = track;
-    chaosLevelNotifier.value = mode == GameMusicMode.chaos ? 1 : 0;
+    chaosStateNotifier.value = ChaosVisualState(
+      level: mode == GameMusicMode.chaos ? 1 : 0,
+      showBanner: false,
+      pulseId: _chaosPulseId,
+    );
 
     _playOnFreshDeck(
       track: track,
@@ -411,16 +474,18 @@ class AudioService {
       fadeInMs: 1100,
       fadeOutOldMs: 750,
     );
+    // Precargar la siguiente pista de Caos en segundo plano cuando el deck inactivo quede libre
+    _schedulePreloadNextChaos(sessionId, mode == GameMusicMode.chaos ? 2 : 1);
     return sessionId;
   }
 
-  /// Crossfade dinámico suave hacia niveles progresivos de Caos (1..4) con vibración escalada
-  /// y efectos visuales reactivos en pantalla.
-  void setChaosLevel(int sessionId, int level) {
+  /// Crossfade dinámico sin lag hacia niveles progresivos de Caos (1..4), mostrando
+  /// el motivo real del cambio (ej. "3,000 m", "¡Punto de Partido!"), vibración y efectos.
+  void setChaosLevel(int sessionId, int level, {String? label}) {
     if (_disposed || !_inGameMusic || sessionId != _activeGameSessionId) return;
     final clamped = level.clamp(0, 4);
     if (clamped == 0) {
-      chaosLevelNotifier.value = 0;
+      chaosStateNotifier.value = const ChaosVisualState(level: 0);
       return;
     }
 
@@ -431,9 +496,15 @@ class AudioService {
       _ => GarabuBgmTrack.chaos4,
     };
 
-    final prevLevel = chaosLevelNotifier.value;
+    final prevLevel = chaosStateNotifier.value.level;
     if (clamped != prevLevel) {
-      chaosLevelNotifier.value = clamped;
+      _chaosPulseId++;
+      chaosStateNotifier.value = ChaosVisualState(
+        level: clamped,
+        label: label,
+        showBanner: label != null && label.trim().isNotEmpty,
+        pulseId: _chaosPulseId,
+      );
       if (clamped > prevLevel) {
         triggerChaosHaptics(clamped);
         if (clamped >= 3) {
@@ -444,28 +515,34 @@ class AudioService {
       }
     }
 
-    if (_currentGameTrack == targetTrack) return;
-    _currentGameTrack = targetTrack;
+    if (_currentGameTrack != targetTrack) {
+      _currentGameTrack = targetTrack;
+      _playOnFreshDeck(
+        track: targetTrack,
+        looping: true,
+        fadeInMs: 1350,
+        fadeOutOldMs: 1250,
+      );
+    }
 
-    _playOnFreshDeck(
-      track: targetTrack,
-      looping: true,
-      fadeInMs: 1350,
-      fadeOutOldMs: 1250,
-    );
+    if (clamped < 4) {
+      _schedulePreloadNextChaos(sessionId, clamped + 1);
+    }
   }
 
   /// Crossfade dinámico suave hacia `Caos` nivel 1 cuando un juego tranquilo/nubes se pone intenso.
-  void escalateToChaos(int sessionId) {
-    setChaosLevel(sessionId, 1);
+  void escalateToChaos(int sessionId, {String? label}) {
+    setChaosLevel(sessionId, 1, label: label);
   }
 
   /// Al salir de un minijuego, apaga suavemente su música y vuelve al modo Minecraft del menú.
   void returnToMenuMusic(int sessionId) {
     if (_disposed || sessionId != _activeGameSessionId) return;
+    _preloadTimer?.cancel();
+    _preloadTimer = null;
     _inGameMusic = false;
     _currentGameTrack = null;
-    chaosLevelNotifier.value = 0;
+    chaosStateNotifier.value = const ChaosVisualState(level: 0);
 
     for (final deck in [_deckA, _deckB]) {
       if (deck != null && deck.track != null) {
@@ -836,7 +913,7 @@ class AudioService {
     }
     () async {
       for (int i = 0; i < clamped; i++) {
-        if (_disposed || chaosLevelNotifier.value < clamped) break;
+        if (_disposed || chaosStateNotifier.value.level < clamped) break;
         if (clamped >= 3 || i == clamped - 1) {
           hapticHeavy();
         } else {
@@ -853,8 +930,9 @@ class AudioService {
     _disposed = true;
     _fadeTicker?.cancel();
     _ambientTimer?.cancel();
+    _preloadTimer?.cancel();
     _engineActive = false;
-    chaosLevelNotifier.dispose();
+    chaosStateNotifier.dispose();
     _deckA?.dispose();
     _deckB?.dispose();
     _enginePlayer?.dispose();
@@ -888,15 +966,16 @@ class GameMusicHandle {
 
   int get chaosLevel => _chaosLevel;
 
-  /// Sube el nivel de Caos progresivamente (1 → 2 → 3 → 4) con crossfade, vibración y efectos visuales.
-  void setChaosLevel(int level) {
+  /// Sube el nivel de Caos progresivamente (1 → 2 → 3 → 4) con crossfade sin lag,
+  /// vibración, efectos visuales y etiqueta explicando el motivo real del cambio.
+  void setChaosLevel(int level, {String? label}) {
     final clamped = level.clamp(1, 4);
     if (clamped <= _chaosLevel || _sessionId == 0) return;
     _chaosLevel = clamped;
-    _audio.setChaosLevel(_sessionId, clamped);
+    _audio.setChaosLevel(_sessionId, clamped, label: label);
   }
 
-  void escalateToChaos() => setChaosLevel(1);
+  void escalateToChaos({String? label}) => setChaosLevel(1, label: label);
 
   void resetToInitial() {
     final baseLevel = initialMode == GameMusicMode.chaos ? 1 : 0;

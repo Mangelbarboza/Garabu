@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/theme/garabu_theme.dart';
 import '../../core/widgets/notebook_background.dart';
@@ -88,7 +89,7 @@ class _TorreGarabuScreenState extends ConsumerState<TorreGarabuScreen> {
 
   void _tick() {
     if (!mounted || _gameOver) return;
-    final speed = (0.011 + (_stack.length * 0.00055)).clamp(0.011, 0.028);
+    final speed = (0.011 + (_stack.length * 0.00038) + _music.chaosLevel * 0.0022).clamp(0.011, 0.034);
     _movingLeft += speed * _dir;
     if (_movingLeft <= 0.0) {
       _movingLeft = 0.0;
@@ -130,14 +131,16 @@ class _TorreGarabuScreenState extends ConsumerState<TorreGarabuScreen> {
       ref.read(audioServiceProvider).playBounce();
     }
 
-    if (_stack.length >= 35) {
-      _music.setChaosLevel(4);
-    } else if (_stack.length >= 26) {
-      _music.setChaosLevel(3);
-    } else if (_stack.length >= 18) {
-      _music.setChaosLevel(2);
-    } else if (_stack.length >= 10) {
-      _music.setChaosLevel(1);
+    final s = ref.read(appStringsProvider);
+    final floors = _stack.length; // el próximo piso que se está apilando
+    if (floors >= 60) {
+      _music.setChaosLevel(4, label: s.tr('60 Pisos', '60 Floors'));
+    } else if (floors >= 42) {
+      _music.setChaosLevel(3, label: s.tr('42 Pisos', '42 Floors'));
+    } else if (floors >= 28) {
+      _music.setChaosLevel(2, label: s.tr('28 Pisos', '28 Floors'));
+    } else if (floors >= 15) {
+      _music.setChaosLevel(1, label: s.tr('15 Pisos', '15 Floors'));
     }
 
     setState(() {

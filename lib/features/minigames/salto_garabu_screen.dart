@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/garabu_theme.dart';
@@ -125,7 +126,7 @@ class _SaltoGarabuScreenState extends ConsumerState<SaltoGarabuScreen> {
   }
 
   void _spawnPipe(double startX) {
-    final gapH = (0.31 - (_score * 0.0014)).clamp(0.22, 0.31);
+    final gapH = (0.31 - (_score * 0.0008) - _music.chaosLevel * 0.011).clamp(0.20, 0.31);
     _pipes.add(
       _PipeObstacle(
         x: startX,
@@ -136,13 +137,26 @@ class _SaltoGarabuScreenState extends ConsumerState<SaltoGarabuScreen> {
     );
   }
 
+  void _checkChaosEscalation() {
+    final s = ref.read(appStringsProvider);
+    if (_score >= 850) {
+      _music.setChaosLevel(4, label: s.tr('850 pts · Extremo', '850 pts · Extreme'));
+    } else if (_score >= 550) {
+      _music.setChaosLevel(3, label: s.tr('550 pts · Huracán', '550 pts · Hurricane'));
+    } else if (_score >= 320) {
+      _music.setChaosLevel(2, label: s.tr('320 pts · Turbulencia', '320 pts · Turbulence'));
+    } else if (_score >= 150) {
+      _music.setChaosLevel(1, label: s.tr('150 pts · Viento', '150 pts · Wind'));
+    }
+  }
+
   void _tick() {
     if (!mounted || _gameOver) return;
 
     _vy += 0.00080;
     _petY += _vy;
 
-    final speed = (0.0066 + (_score * 0.00009)).clamp(0.0066, 0.012);
+    final speed = (0.0066 + (_score * 0.00006) + _music.chaosLevel * 0.0011).clamp(0.0066, 0.0145);
     _scroll += speed * 420;
 
     const petX = 0.26;
@@ -160,6 +174,7 @@ class _SaltoGarabuScreenState extends ConsumerState<SaltoGarabuScreen> {
           (p.gapCenterY - _petY).abs() < 0.082) {
         p.fruitCollected = true;
         _score += 10;
+        _checkChaosEscalation();
         _playSingleScoreSound(isFruit: true);
       }
 
@@ -167,15 +182,7 @@ class _SaltoGarabuScreenState extends ConsumerState<SaltoGarabuScreen> {
       if (!p.passed && p.x < petX - 0.06) {
         p.passed = true;
         _score += 5;
-        if (_score >= 420) {
-          _music.setChaosLevel(4);
-        } else if (_score >= 280) {
-          _music.setChaosLevel(3);
-        } else if (_score >= 170) {
-          _music.setChaosLevel(2);
-        } else if (_score >= 80) {
-          _music.setChaosLevel(1);
-        }
+        _checkChaosEscalation();
         if (!p.fruitCollected) {
           _playSingleScoreSound(isFruit: false);
         }

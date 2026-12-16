@@ -649,7 +649,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
                   ? 62.0
                   : 34.0;
       _hazards.add(_HillHazard(worldX: _nextHazardX, width: hWidth, type: hType));
-      final baseSpacing = (560.0 - (meters * 0.04)).clamp(330.0, 560.0);
+      final baseSpacing = (560.0 - (meters * 0.04) - _music.chaosLevel * 38.0).clamp(240.0, 560.0);
       final extraSandGap = hType == HillHazardType.quicksand ? 250.0 : 0.0;
       _nextHazardX += baseSpacing + extraSandGap + _rng.nextDouble() * 190.0;
     }
@@ -666,10 +666,15 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
       spanMeters: _biomeSpanMeters,
     );
 
-    // 1. Consumo de combustible exigente (acelerar a fondo todo el rato gasta más rápido)
-    final drainRate = _gasDown
+    final chaos = _music.chaosLevel;
+    final chaosSpeedBoost = 1.0 + chaos * 0.11;
+    final chaosMaxSpeed = 560.0 + chaos * 75.0;
+    final chaosJoltBoost = 1.0 + chaos * 0.08;
+
+    // 1. Consumo de combustible exigente (escala con el nivel de Caos)
+    final drainRate = (_gasDown
         ? 0.062
-        : (_brakeDown ? 0.045 : 0.020);
+        : (_brakeDown ? 0.045 : 0.020)) * (1.0 + chaos * 0.07);
     _fuel = (_fuel - drainRate * dt).clamp(0.0, 1.0);
     final hasFuel = _fuel > 0.0;
 
@@ -712,7 +717,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
           if (nearGround && _frame - hz.lastHitFrame > 26 && _vx.abs() > 85) {
             hz.lastHitFrame = _frame;
             // Golpear piedra/tronco muy rápido levanta fuerte la nariz -> obliga a controlar el ángulo!
-            final kick = (_vx.abs() / 360.0).clamp(0.4, 1.45);
+            final kick = (_vx.abs() / 360.0).clamp(0.4, 1.45) * chaosJoltBoost;
             _vy = max(_vy, 145.0 * kick);
             _angVel += (hz.type == HillHazardType.log ? 2.6 : 2.0) * kick;
             _vx *= 0.80;
@@ -724,7 +729,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
           if (nearGround && _frame - hz.lastHitFrame > 28 && _vx.abs() > 110) {
             hz.lastHitFrame = _frame;
             // Bache/cráter hunde la trompa hacia adelante si entras sin frenar
-            final jolt = (_vx.abs() / 340.0).clamp(0.45, 1.5);
+            final jolt = (_vx.abs() / 340.0).clamp(0.45, 1.5) * chaosJoltBoost;
             _vx *= 0.72;
             _vy = max(_vy, 110.0 * jolt);
             _angVel -= 2.5 * jolt;
@@ -858,7 +863,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
 
       final grip = onIce ? 0.48 : (onQuicksand ? 0.78 : 1.0);
       if (_gasDown && hasFuel) {
-        final accel = (rearTouch ? 580.0 : 285.0) * grip;
+        final accel = (rearTouch ? 580.0 : 285.0) * grip * chaosSpeedBoost;
         _vx += cos(slopeAngle) * accel * dt;
         // En arenas movedizas siempre conserva tracción mínima para poder salir acelerando
         if (onQuicksand && _vx < 95.0) {
@@ -909,7 +914,7 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
       _airFlipAccum += _angVel * dt;
     }
 
-    _vx = _vx.clamp(-240.0, 580.0);
+    _vx = _vx.clamp(-240.0, chaosMaxSpeed);
     _angVel = _angVel.clamp(-7.4, 7.4);
 
     _carX += _vx * dt;
@@ -971,14 +976,15 @@ class _GarabuColinasScreenState extends ConsumerState<GarabuColinasScreen>
     bool hudDirty = false;
     if (meters > _maxMeters) {
       _maxMeters = meters;
-      if (_maxMeters >= 5000) {
-        _music.setChaosLevel(4);
-      } else if (_maxMeters >= 3600) {
-        _music.setChaosLevel(3);
-      } else if (_maxMeters >= 2200) {
-        _music.setChaosLevel(2);
-      } else if (_maxMeters >= 1000) {
-        _music.setChaosLevel(1);
+      final s = ref.read(appStringsProvider);
+      if (_maxMeters >= 7500) {
+        _music.setChaosLevel(4, label: s.tr('7,500 m · Sin Frenos', '7,500 m · No Brakes'));
+      } else if (_maxMeters >= 5000) {
+        _music.setChaosLevel(3, label: s.tr('5,000 m · Extremo', '5,000 m · Extreme'));
+      } else if (_maxMeters >= 3000) {
+        _music.setChaosLevel(2, label: s.tr('3,000 m · Peligro', '3,000 m · Danger'));
+      } else if (_maxMeters >= 1500) {
+        _music.setChaosLevel(1, label: s.tr('1,500 m · Turbo', '1,500 m · Turbo'));
       }
       hudDirty = true;
       final curStage = _maxMeters ~/ _biomeSpanMeters;

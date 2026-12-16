@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/garabu_theme.dart';
@@ -206,22 +207,28 @@ class _CortaFrutasScreenState extends ConsumerState<CortaFrutasScreen> {
   }
 
   void _spawnWave() {
-    final difficulty = (_score / 320.0).clamp(0.0, 1.0);
-    final count = _random.nextDouble() < (0.35 + difficulty * 0.35)
-        ? 3 + _random.nextInt(2)
-        : 1 + _random.nextInt(2);
+    final chaos = _music.chaosLevel;
+    final difficulty = (_score / 650.0).clamp(0.0, 1.0);
+    final extraCount = chaos >= 3 ? 1 : 0;
+    final count = (_random.nextDouble() < (0.35 + difficulty * 0.35)
+            ? 3 + _random.nextInt(2)
+            : 1 + _random.nextInt(2)) +
+        extraCount;
 
-    bool spawnedBombInWave = false;
+    final maxBombs = chaos >= 3 ? 2 : 1;
+    int spawnedBombsInWave = 0;
+    final arcSpeedScale = 1.0 + max(0, chaos - 1) * 0.045;
     for (int i = 0; i < count; i++) {
-      final canBomb = !spawnedBombInWave && _ticks > 90;
-      final isBomb = canBomb && _random.nextDouble() < (0.14 + difficulty * 0.12);
-      if (isBomb) spawnedBombInWave = true;
+      final canBomb = spawnedBombsInWave < maxBombs && _ticks > 90;
+      final bombChance = (0.13 + difficulty * 0.10 + max(0, chaos - 1) * 0.035).clamp(0.13, 0.34);
+      final isBomb = canBomb && _random.nextDouble() < bombChance;
+      if (isBomb) spawnedBombsInWave++;
 
       final startX = 0.16 + _random.nextDouble() * 0.68;
       // Apunta hacia el centro para formar arcos limpios estilo Fruit Ninja
       final targetBias = (0.5 - startX) * (0.012 + _random.nextDouble() * 0.008);
-      final vx = targetBias + (_random.nextDouble() - 0.5) * 0.005;
-      final vy = -(0.0255 + _random.nextDouble() * 0.0075);
+      final vx = (targetBias + (_random.nextDouble() - 0.5) * 0.005) * arcSpeedScale;
+      final vy = -(0.0255 + _random.nextDouble() * 0.0075) * arcSpeedScale;
 
       _items.add(
         _FlyingFruit(
@@ -245,18 +252,20 @@ class _CortaFrutasScreenState extends ConsumerState<CortaFrutasScreen> {
     if (!mounted || _gameOver) return;
     _ticks++;
 
-    if (_score >= 450) {
-      _music.setChaosLevel(4);
+    final s = ref.read(appStringsProvider);
+    if (_score >= 950) {
+      _music.setChaosLevel(4, label: s.tr('950 pts · Frenesí', '950 pts · Frenzy'));
+    } else if (_score >= 560) {
+      _music.setChaosLevel(3, label: s.tr('560 pts · Tormenta', '560 pts · Storm'));
     } else if (_score >= 260) {
-      _music.setChaosLevel(3);
-    } else if (_score >= 120) {
-      _music.setChaosLevel(2);
+      _music.setChaosLevel(2, label: s.tr('260 pts · Veloz', '260 pts · Fast'));
     }
 
     if (_ticks >= _nextWaveTick) {
       _spawnWave();
-      final gap = max(46, 86 - (_score ~/ 25));
-      _nextWaveTick = _ticks + gap + _random.nextInt(24);
+      final chaosBoost = max(0, _music.chaosLevel - 1) * 7;
+      final gap = max(32, 86 - (_score ~/ 32) - chaosBoost);
+      _nextWaveTick = _ticks + gap + _random.nextInt(22);
     }
 
     if (_bombFlash > 0) {
@@ -289,7 +298,7 @@ class _CortaFrutasScreenState extends ConsumerState<CortaFrutasScreen> {
     for (final it in _items) {
       it.x += it.vx;
       it.y += it.vy;
-      it.vy += 0.00058;
+      it.vy += 0.00058 * (1.0 + max(0, _music.chaosLevel - 1) * 0.08);
       it.angle += it.spin;
       // Rebote suave si se pega demasiado al borde lateral
       if (it.x < 0.08 && it.vx < 0) it.vx = -it.vx * 0.7;

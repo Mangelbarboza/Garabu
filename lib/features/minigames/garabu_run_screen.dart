@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/garabu_theme.dart';
@@ -263,12 +264,26 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
     }
   }
 
+  void _checkChaosEscalation() {
+    final s = ref.read(appStringsProvider);
+    if (_score >= 2000) {
+      _music.setChaosLevel(4, label: s.tr('2,000 pts · Velocidad Luz', '2,000 pts · Light Speed'));
+    } else if (_score >= 1300) {
+      _music.setChaosLevel(3, label: s.tr('1,300 pts · Extremo', '1,300 pts · Extreme'));
+    } else if (_score >= 750) {
+      _music.setChaosLevel(2, label: s.tr('750 pts · Turbo', '750 pts · Turbo'));
+    } else if (_score >= 350) {
+      _music.setChaosLevel(1, label: s.tr('350 pts · Sprint', '350 pts · Sprint'));
+    }
+  }
+
   void _tick() {
     if (!mounted || _gameOver) return;
     _ticks++;
 
     if (_ticks % 12 == 0) {
       _score++;
+      _checkChaosEscalation();
     }
 
     final wasAirborne = _petJumpY > 0.0;
@@ -290,14 +305,15 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
       _spawnDustBurst(count: 1);
     }
 
-    final speed = (0.011 + (_ticks * 0.0000048)).clamp(0.011, 0.0225);
+    final chaos = _music.chaosLevel;
+    final speed = (0.011 + (_ticks * 0.0000038) + chaos * 0.0016).clamp(0.011, 0.0265);
     _scroll += speed * 430;
 
     _nextSpawnTicks--;
     if (_nextSpawnTicks <= 0) {
       _spawnWave();
-      final minGap = max(32, 60 - (_ticks ~/ 110));
-      _nextSpawnTicks = minGap + _random.nextInt(26);
+      final minGap = max(25, 60 - (_ticks ~/ 140) - chaos * 4);
+      _nextSpawnTicks = minGap + _random.nextInt(24);
     }
 
     const petX = 0.20;
@@ -334,15 +350,7 @@ class _GarabuRunScreenState extends ConsumerState<GarabuRunScreen> {
             ref.read(audioServiceProvider).playPowerUp();
           } else {
             _score += 15;
-            if (_score >= 900) {
-              _music.setChaosLevel(4);
-            } else if (_score >= 620) {
-              _music.setChaosLevel(3);
-            } else if (_score >= 380) {
-              _music.setChaosLevel(2);
-            } else if (_score >= 180) {
-              _music.setChaosLevel(1);
-            }
+            _checkChaosEscalation();
             ref.read(audioServiceProvider).playCoin();
           }
         }

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/garabu_theme.dart';
@@ -69,7 +70,7 @@ class _ViboraFrutalScreenState extends ConsumerState<ViboraFrutalScreen> {
 
   void _startTickTimer() {
     _timer?.cancel();
-    final ms = max(105, 195 - (_score ~/ 25) * 6);
+    final ms = max(78, 195 - (_score ~/ 30) * 5 - _music.chaosLevel * 8);
     _timer = Timer.periodic(Duration(milliseconds: ms), (_) => _step());
   }
 
@@ -117,14 +118,15 @@ class _ViboraFrutalScreenState extends ConsumerState<ViboraFrutalScreen> {
       _snake.insert(0, next);
       if (willEat) {
         _score += 15;
-        if (_snake.length >= 30) {
-          _music.setChaosLevel(4);
-        } else if (_snake.length >= 23) {
-          _music.setChaosLevel(3);
-        } else if (_snake.length >= 16) {
-          _music.setChaosLevel(2);
-        } else if (_snake.length >= 10) {
-          _music.setChaosLevel(1);
+        final s = ref.read(appStringsProvider);
+        if (_snake.length >= 50) {
+          _music.setChaosLevel(4, label: s.tr('Largo 50', 'Length 50'));
+        } else if (_snake.length >= 36) {
+          _music.setChaosLevel(3, label: s.tr('Largo 36', 'Length 36'));
+        } else if (_snake.length >= 24) {
+          _music.setChaosLevel(2, label: s.tr('Largo 24', 'Length 24'));
+        } else if (_snake.length >= 14) {
+          _music.setChaosLevel(1, label: s.tr('Largo 14', 'Length 14'));
         }
         if (_snake.length % 5 == 0) {
           ref.read(audioServiceProvider).playCombo();

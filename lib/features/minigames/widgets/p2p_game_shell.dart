@@ -353,9 +353,7 @@ class P2PRoomController {
   }
 
   static GameMusicMode _musicModeForGame(String key) {
-    if (key == 'garabu_hockey' ||
-        key == 'p2p_pong' ||
-        key == 'p2p_duelo_reflejos' ||
+    if (key == 'p2p_duelo_reflejos' ||
         key == 'p2p_tiro_blanco' ||
         key.startsWith('p2p_2v2_')) {
       return GameMusicMode.chaos;
@@ -378,7 +376,9 @@ class P2PRoomController {
 
   bool get isParkDuel => _parkDuel != null;
   bool get isSpectator => _parkDuel?.isSpectator ?? false;
-  void setChaosLevel(int level) => _music.setChaosLevel(level);
+  int get chaosLevel => _music.chaosLevel;
+  void setChaosLevel(int level, {String? label}) =>
+      _music.setChaosLevel(level, label: label);
   void resetMusic() => _music.resetToInitial();
 
   String get myUid =>
