@@ -53,7 +53,8 @@ class _EsquivaLluviaScreenState extends ConsumerState<EsquivaLluviaScreen> {
   @override
   void initState() {
     super.initState();
-    _music = GameMusicHandle.start(ref, GameMusicMode.clouds);
+    // Comienza directamente en Caos 1 y escala más rápido porque el juego es intenso
+    _music = GameMusicHandle.start(ref, GameMusicMode.chaos);
     _reset();
   }
 
@@ -106,7 +107,8 @@ class _EsquivaLluviaScreenState extends ConsumerState<EsquivaLluviaScreen> {
     final dx = targetX - x;
     final dy = targetY - y;
     final len = max(sqrt(dx * dx + dy * dy), 0.001);
-    final speed = ((0.0065 + (_ticks / 22000.0)) * (1.0 + _music.chaosLevel * 0.14)).clamp(0.0065, 0.022);
+    final chaosExtra = max(0, _music.chaosLevel - 1);
+    final speed = ((0.0065 + (_ticks / 20000.0)) * (1.0 + chaosExtra * 0.14)).clamp(0.0065, 0.022);
 
     _objects.add(
       _ArenaHazard(
@@ -125,16 +127,14 @@ class _EsquivaLluviaScreenState extends ConsumerState<EsquivaLluviaScreen> {
     if (_ticks % 18 == 0) _score++;
 
     final s = ref.read(appStringsProvider);
-    if (_ticks >= 7800) {
-      _music.setChaosLevel(4, label: s.tr('130s · Ciclón', '130s · Cyclone'));
-    } else if (_ticks >= 5400) {
-      _music.setChaosLevel(3, label: s.tr('90s · Diluvio', '90s · Downpour'));
-    } else if (_ticks >= 3300) {
-      _music.setChaosLevel(2, label: s.tr('55s · Tormenta', '55s · Storm'));
-    } else if (_ticks >= 1500) {
-      _music.setChaosLevel(1, label: s.tr('25s · Lluvia Fuerte', '25s · Heavy Rain'));
+    if (_ticks >= 2520) {
+      _music.setChaosLevel(4, label: s.tr('42s · Ciclón', '42s · Cyclone'));
+    } else if (_ticks >= 1560) {
+      _music.setChaosLevel(3, label: s.tr('26s · Diluvio', '26s · Downpour'));
+    } else if (_ticks >= 720) {
+      _music.setChaosLevel(2, label: s.tr('12s · Tormenta', '12s · Storm'));
     }
-    final spawnEvery = max(12, 34 - (_ticks ~/ 360) - _music.chaosLevel * 2);
+    final spawnEvery = max(12, 34 - (_ticks ~/ 300) - max(0, _music.chaosLevel - 1) * 2);
     if (_ticks % spawnEvery == 0) {
       _spawnHazard();
       if (_music.chaosLevel >= 3 && _random.nextDouble() < 0.35) {

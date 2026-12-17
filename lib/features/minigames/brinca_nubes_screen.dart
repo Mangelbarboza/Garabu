@@ -22,6 +22,8 @@ class _CloudPlatform {
   double breakFall = 0.0;
   final String? fruitKey;
   bool fruitCollected = false;
+  final bool hasHeart;
+  bool heartCollected = false;
 
   _CloudPlatform({
     required this.x,
@@ -29,6 +31,7 @@ class _CloudPlatform {
     this.kind = _CloudKind.normal,
     this.vx = 0.0,
     this.fruitKey,
+    this.hasHeart = false,
   });
 }
 
@@ -60,9 +63,14 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
   final Random _random = Random();
   late final Map<String, Uint8List> _fruits;
 
+  static const int _maxLives = 3;
+
   Timer? _loop;
   bool _gameOver = false;
   int _score = 0;
+  int _lives = _maxLives;
+  int _invulnerableTicks = 0;
+  int _platformsSinceHeart = 0;
   double _altitudeMeters = 0.0;
   int _ticks = 0;
 
@@ -95,6 +103,8 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
     _hazards.clear();
     _altitudeMeters = 0.0;
     _ticks = 0;
+    _invulnerableTicks = 0;
+    _platformsSinceHeart = 0;
 
     // Empieza literalmente en el pasto (altura 0m) con impulso inicial hacia las primeras nubes
     _platforms.add(_CloudPlatform(x: 0.5, y: 0.88));
@@ -107,6 +117,7 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
     setState(() {
       _gameOver = false;
       _score = 0;
+      _lives = _maxLives;
       _petX = 0.5;
       _petY = 0.84;
       _vy = -0.0245;
@@ -141,7 +152,17 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
       vx = dir * (0.0035 + difficulty * 0.0034) * (1.0 + chaos * 0.22);
     }
 
-    final hasFruit = kind != _CloudKind.fragile && _random.nextDouble() < 0.26;
+    _platformsSinceHeart++;
+    // Corazones poco frecuentes (mínimo 22 plataformas entre cada uno y solo a partir de 250m)
+    final canSpawnHeart = kind != _CloudKind.fragile &&
+        _altitudeMeters >= 250 &&
+        _platformsSinceHeart >= 22 &&
+        _random.nextDouble() < 0.08;
+    if (canSpawnHeart) {
+      _platformsSinceHeart = 0;
+    }
+
+    final hasFruit = !canSpawnHeart && kind != _CloudKind.fragile && _random.nextDouble() < 0.26;
 
     return _CloudPlatform(
       x: 0.16 + _random.nextDouble() * 0.68,
@@ -151,6 +172,7 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
       fruitKey: hasFruit
           ? kRequiredFruitGameKeys[_random.nextInt(kRequiredFruitGameKeys.length)]
           : null,
+      hasHeart: canSpawnHeart,
     );
   }
 
@@ -176,6 +198,7 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
   void _tick() {
     if (!mounted || _gameOver) return;
     _ticks++;
+    if (_invulnerableTicks > 0) _invulnerableTicks--;
 
     _vy += 0.00086;
     _petY += _vy;
@@ -234,24 +257,48 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
       }
     }
 
-    // Recoger frutas
+    // Recoger frutas y corazones
     for (final p in _platforms) {
-      if (!p.broken && p.fruitKey != null && !p.fruitCollected) {
+      if (p.broken) continue;
+      if (p.fruitKey != null && !p.fruitCollected) {
         if ((p.x - _petX).abs() < 0.10 && (p.y - 0.055 - _petY).abs() < 0.065) {
           p.fruitCollected = true;
           _score += 20;
           ref.read(audioServiceProvider).playCoin();
         }
       }
+      if (p.hasHeart && !p.heartCollected) {
+        if ((p.x - _petX).abs() < 0.10 && (p.y - 0.055 - _petY).abs() < 0.065) {
+          p.heartCollected = true;
+          if (_lives < _maxLives) {
+            _lives++;
+            ref.read(audioServiceProvider).playPowerUp();
+          } else {
+            _score += 40;
+            ref.read(audioServiceProvider).playCoin();
+          }
+        }
+      }
     }
 
-    // Colisión con bombas (solo si no está saliendo disparado con resorte)
-    if (_vy > -0.030) {
-      for (final hz in _hazards) {
+    // Colisión con bombas (solo si no está invulnerable ni saliendo disparado con resorte)
+    if (_invulnerableTicks == 0 && _vy > -0.030) {
+      for (int i = _hazards.length - 1; i >= 0; i--) {
+        final hz = _hazards[i];
         final dist = sqrt(pow(hz.x - _petX, 2) + pow(hz.y - _petY, 2));
         if (dist < 0.068) {
-          _endGame();
-          return;
+          _hazards.removeAt(i);
+          _lives--;
+          ref.read(audioServiceProvider).playBomb();
+          if (_lives <= 0) {
+            _endGame();
+            return;
+          }
+          _invulnerableTicks = 85;
+          if (_vy > -0.012) {
+            _vy = -0.018;
+          }
+          break;
         }
       }
     }
@@ -293,8 +340,17 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
     }
 
     if (_petY > 1.06) {
-      _endGame();
-      return;
+      _lives--;
+      ref.read(audioServiceProvider).playBomb();
+      if (_lives <= 0) {
+        _endGame();
+        return;
+      }
+      // Impulso de rescate hacia arriba si todavía le quedan vidas
+      _petY = 0.90;
+      _vy = -0.031;
+      _invulnerableTicks = 90;
+      _platforms.add(_CloudPlatform(x: _petX.clamp(0.18, 0.82), y: 0.93));
     }
 
     setState(() {});
@@ -370,6 +426,24 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
                   Navigator.of(context).pop();
                 },
                 score: _score,
+                centerPill: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.92),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: GarabuTheme.warmSand),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: List.generate(_maxLives, (i) {
+                      return Icon(
+                        i < _lives ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                        size: 16,
+                        color: i < _lives ? const Color(0xFFE91E63) : GarabuTheme.warmSand,
+                      );
+                    }),
+                  ),
+                ),
                 couple: widget.couple,
                 gameKey: 'brinca_nubes',
                 extraRight: Container(
@@ -446,6 +520,34 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
                                   size: 32,
                                 ),
                               ),
+                            if (!p.broken && p.hasHeart && !p.heartCollected)
+                              Positioned(
+                                left: p.x * w - 15,
+                                top: p.y * h - 44 + sin(_ticks * 0.12) * 3.0,
+                                child: Container(
+                                  width: 30,
+                                  height: 30,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.95),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: const Color(0xFFE91E63),
+                                      width: 2,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: const Color(0xFFE91E63).withValues(alpha: 0.35),
+                                        blurRadius: 8,
+                                      ),
+                                    ],
+                                  ),
+                                  child: const Icon(
+                                    Icons.favorite_rounded,
+                                    size: 18,
+                                    color: Color(0xFFE91E63),
+                                  ),
+                                ),
+                              ),
                           ],
 
                           // Bombas / minas garabato para esquivar
@@ -469,12 +571,19 @@ class _BrincaNubesScreenState extends ConsumerState<BrincaNubesScreen> {
                           Positioned(
                             left: _petX * w - 32,
                             top: _petY * h - 32,
-                            child: GarabuPetAvatar(
-                              pet: widget.pet,
-                              size: 64,
-                              emotion: _gameOver ? PetEmotion.sad : PetEmotion.happy,
-                              mouthOpen: _vy < -0.025,
-                              eyesOpen: !_gameOver,
+                            child: Opacity(
+                              opacity: _invulnerableTicks > 0 && (_invulnerableTicks ~/ 5).isEven
+                                  ? 0.45
+                                  : 1.0,
+                              child: GarabuPetAvatar(
+                                pet: widget.pet,
+                                size: 64,
+                                emotion: (_gameOver || _invulnerableTicks > 0)
+                                    ? PetEmotion.sad
+                                    : PetEmotion.happy,
+                                mouthOpen: _vy < -0.025,
+                                eyesOpen: !_gameOver,
+                              ),
                             ),
                           ),
                         ],
