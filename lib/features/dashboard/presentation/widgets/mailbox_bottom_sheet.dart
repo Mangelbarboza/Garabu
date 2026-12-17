@@ -29,103 +29,92 @@ class MailboxBottomSheet extends ConsumerWidget {
     );
   }
 
-  void _openWriteLetterDialog(BuildContext context, WidgetRef ref) {
+  Future<void> _openWriteLetterDialog(BuildContext context, WidgetRef ref) async {
     final s = ref.read(appStringsProvider);
     final currentUser = ref.read(currentUserProvider);
     final textController = TextEditingController();
 
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: GarabuTheme.cardSurface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: Row(
-          children: [
-            const Icon(Icons.mark_email_unread_outlined, color: GarabuTheme.primaryBrown),
-            const SizedBox(width: 8),
-            Text(
-              s.tr('Escribir Carta', 'Write a Letter'),
-              style: const TextStyle(
-                color: GarabuTheme.deepEspresso,
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
-              ),
-            ),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              couple.isSoloMode
-                  ? s.tr(
-                      'Escribe una nota o recuerdo personal para tu buzón:',
-                      'Write a personal note or memory for your mailbox:',
-                    )
-                  : s.tr(
-                      'Escríbele una nota especial a tu pareja:',
-                      'Write a special note to your partner:',
-                    ),
-              style: const TextStyle(color: GarabuTheme.textSecondary, fontSize: 13),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              decoration: BoxDecoration(
-                color: GarabuTheme.paperWhite,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: GarabuTheme.warmSand),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: TextField(
-                controller: textController,
-                maxLines: 5,
-                autofocus: true,
-                decoration: InputDecoration(
-                  hintText: s.tr('Querido amor...', 'Dear love...'),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  filled: false,
+    try {
+      await showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: GarabuTheme.cardSurface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: Row(
+            children: [
+              const Icon(Icons.mark_email_unread_outlined, color: GarabuTheme.primaryBrown),
+              const SizedBox(width: 8),
+              Text(
+                s.tr('Escribir Carta', 'Write a Letter'),
+                style: const TextStyle(
+                  color: GarabuTheme.deepEspresso,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 18,
                 ),
               ),
+            ],
+          ),
+          content: Container(
+            decoration: BoxDecoration(
+              color: GarabuTheme.paperWhite,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: GarabuTheme.warmSand),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: TextField(
+              controller: textController,
+              maxLines: 5,
+              maxLength: 500,
+              autofocus: true,
+              decoration: InputDecoration(
+                hintText: s.tr('Querido amor...', 'Dear love...'),
+                counterText: '',
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(s.cancel, style: const TextStyle(color: GarabuTheme.textSecondary)),
+            ),
+            ElevatedButton.icon(
+              icon: const Icon(Icons.send_rounded, size: 16),
+              label: Text(s.tr('Enviar carta', 'Send letter')),
+              onPressed: () async {
+                final content = textController.text.trim();
+                if (content.isEmpty) return;
+
+                final mailboxRepo = ref.read(mailboxRepositoryProvider);
+                await mailboxRepo.sendLetter(
+                  coupleId: couple.id,
+                  senderId: currentUser?.id ?? 'user',
+                  senderName: currentUser?.name ?? s.tr('Tu pareja', 'Your partner'),
+                  content: content,
+                );
+
+                if (ctx.mounted) {
+                  Navigator.of(ctx).pop();
+                }
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(s.tr('¡Carta depositada en el buzón!', 'Letter dropped in mailbox!')),
+                      backgroundColor: GarabuTheme.primaryBrown,
+                    ),
+                  );
+                }
+              },
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(s.cancel, style: const TextStyle(color: GarabuTheme.textSecondary)),
-          ),
-          ElevatedButton.icon(
-            icon: const Icon(Icons.send_rounded, size: 16),
-            label: Text(s.tr('Enviar carta', 'Send letter')),
-            onPressed: () async {
-              final content = textController.text.trim();
-              if (content.isEmpty) return;
-
-              final mailboxRepo = ref.read(mailboxRepositoryProvider);
-              await mailboxRepo.sendLetter(
-                coupleId: couple.id,
-                senderId: currentUser?.id ?? 'user',
-                senderName: currentUser?.name ?? s.tr('Tu pareja', 'Your partner'),
-                content: content,
-              );
-
-              if (context.mounted) {
-                Navigator.of(ctx).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(s.tr('¡Carta depositada en el buzón!', 'Letter dropped in mailbox!')),
-                    backgroundColor: GarabuTheme.primaryBrown,
-                  ),
-                );
-              }
-            },
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      textController.dispose();
+    }
   }
 
   @override
@@ -171,28 +160,14 @@ class MailboxBottomSheet extends ConsumerWidget {
           Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      s.tr('Buzón y Notitas', 'Mailbox & Notes'),
-                      style: const TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.bold,
-                        color: GarabuTheme.deepEspresso,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      liveCouple.isSoloMode
-                          ? s.tr('Cartas y notitas para tu widget', 'Letters & widget notes')
-                          : s.tr('Cartas y notitas dibujadas al widget', 'Letters & drawn widget notes'),
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: GarabuTheme.textSecondary,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  s.tr('Buzón y Notitas', 'Mailbox & Notes'),
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.bold,
+                    color: GarabuTheme.deepEspresso,
+                  ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               OutlinedButton.icon(

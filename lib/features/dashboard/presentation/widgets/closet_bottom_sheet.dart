@@ -75,15 +75,21 @@ class _ClosetBottomSheetState extends ConsumerState<ClosetBottomSheet> {
   }
 
   void _toggleGarmentEquip(String garmentId) {
+    final s = ref.read(appStringsProvider);
     setState(() {
       if (_localEquippedIds.contains(garmentId)) {
         _localEquippedIds.remove(garmentId);
       } else {
         if (_localEquippedIds.length >= 5) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('¡Ya tienes 5 prendas equipadas! Quita una primero para poner otra.'),
-              duration: Duration(seconds: 2),
+            SnackBar(
+              content: Text(
+                s.tr(
+                  'Máximo 5 prendas equipadas. Quita una primero.',
+                  'Maximum 5 equipped items. Remove one first.',
+                ),
+              ),
+              duration: const Duration(seconds: 2),
             ),
           );
           return;

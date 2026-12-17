@@ -68,12 +68,14 @@ class ShopBottomSheet extends ConsumerStatefulWidget {
   final PetModel pet;
   final int initialTab;
   final FoodCategory initialFoodCategory;
+  final int maxClosetSlots;
 
   const ShopBottomSheet({
     super.key,
     required this.pet,
     this.initialTab = 0,
     this.initialFoodCategory = FoodCategory.main,
+    this.maxClosetSlots = kMaxClosetSlots,
   });
 
   static void show({
@@ -81,6 +83,7 @@ class ShopBottomSheet extends ConsumerStatefulWidget {
     required PetModel pet,
     int initialTab = 0,
     FoodCategory initialFoodCategory = FoodCategory.main,
+    int maxClosetSlots = kMaxClosetSlots,
   }) {
     showModalBottomSheet(
       context: context,
@@ -90,6 +93,7 @@ class ShopBottomSheet extends ConsumerStatefulWidget {
         pet: pet,
         initialTab: initialTab,
         initialFoodCategory: initialFoodCategory,
+        maxClosetSlots: maxClosetSlots,
       ),
     );
   }
@@ -112,11 +116,13 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
   Timer? _holdDelayTimer;
   Timer? _holdRepeatTimer;
   Future<void> _flushChain = Future<void>.value();
+  late final PetRepository _petRepo;
   bool _shownNoCoinsSnack = false;
 
   @override
   void initState() {
     super.initState();
+    _petRepo = ref.read(petRepositoryProvider);
     _selectedTab = widget.initialTab;
     _selectedFoodCat = widget.initialFoodCategory;
   }
@@ -202,7 +208,7 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
 
     final batchQty = Map<String, int>.from(_pendingBuyQty);
     final batchCost = _pendingSpentCoins;
-    final petRepo = ref.read(petRepositoryProvider);
+    final petRepo = _petRepo;
     final petId = widget.pet.id;
 
     _flushChain = _flushChain.then((_) async {
@@ -231,21 +237,29 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
   }
 
   Future<void> _onBuyClothing(CatalogItem item, PetModel pet) async {
+    final s = ref.read(appStringsProvider);
     if (pet.coins < item.price) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No tienes suficientes monedas para esta prenda.'),
-          duration: Duration(seconds: 2),
+        SnackBar(
+          content: Text(
+            s.tr('No tienes suficientes monedas.', 'Not enough coins.'),
+          ),
+          duration: const Duration(seconds: 2),
         ),
       );
       return;
     }
-    if (pet.closet.length >= kMaxClosetSlots &&
+    if (pet.closet.length >= widget.maxClosetSlots &&
         !pet.closet.any((g) => g.id == item.id)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Tu clóset alcanzó el límite de $kMaxClosetSlots prendas.'),
-          duration: Duration(seconds: 2),
+        SnackBar(
+          content: Text(
+            s.tr(
+              'Tu clóset alcanzó el límite de ${widget.maxClosetSlots} prendas.',
+              'Your closet reached the limit of ${widget.maxClosetSlots} items.',
+            ),
+          ),
+          duration: const Duration(seconds: 2),
         ),
       );
       return;
@@ -253,8 +267,12 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
     setState(() => _animatingItemKey = item.id);
     ref.read(audioServiceProvider).playCoin();
     final garment = await item.toGarmentItem();
-    final petRepo = ref.read(petRepositoryProvider);
-    await petRepo.buyGarment(petId: pet.id, garment: garment, price: item.price);
+    await _petRepo.buyGarment(
+      petId: pet.id,
+      garment: garment,
+      price: item.price,
+      maxSlots: widget.maxClosetSlots,
+    );
     Future.delayed(const Duration(milliseconds: 280), () {
       if (mounted) setState(() => _animatingItemKey = null);
     });
@@ -347,26 +365,23 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
 
   Future<void> _showCoinPacksModal(BuildContext context, AppStrings s) async {
     ref.read(audioServiceProvider).playTap();
-    final packs = [
+    final ways = [
       (
-        title: s.tr('Puñado de Monedas', 'Handful of Coins'),
-        coins: 500,
-        price: '\$0.99',
-        tag: null,
+        icon: Icons.sports_esports_rounded,
+        title: s.tr('Minijuegos diarios', 'Daily Minigames'),
+        reward: '+8 – 30',
         color: const Color(0xFFFFF8E1),
       ),
       (
-        title: s.tr('Bolsa Garabu', 'Garabu Pouch'),
-        coins: 1500,
-        price: '\$2.49',
-        tag: s.tr('Popular', 'Popular'),
+        icon: Icons.local_fire_department_rounded,
+        title: s.tr('Hitos de racha', 'Streak Milestones'),
+        reward: '+120 – 500',
         color: const Color(0xFFFFECB3),
       ),
       (
-        title: s.tr('Cofre de Tesoro', 'Treasure Chest'),
-        coins: 4000,
-        price: '\$4.99',
-        tag: s.tr('Mejor valor', 'Best value'),
+        icon: Icons.emoji_events_rounded,
+        title: s.tr('Concurso semanal de moda', 'Weekly Fashion Contest'),
+        reward: '+5,000',
         color: const Color(0xFFFFE082),
       ),
     ];
@@ -408,122 +423,58 @@ class _ShopBottomSheetState extends ConsumerState<ShopBottomSheet> {
                 ],
               ),
               const SizedBox(height: 10),
-              for (final p in packs) ...[
-                Material(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
-                  child: InkWell(
+              for (final w in ways) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
                     borderRadius: BorderRadius.circular(18),
-                    onTap: () {
-                      ref.read(audioServiceProvider).playTap();
-                      Navigator.of(ctx).pop();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(s.coinsComingSoon),
-                          duration: const Duration(seconds: 3),
+                    border: Border.all(color: GarabuTheme.warmSand, width: 1.3),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: w.color,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: const Color(0xFFFFB300)),
                         ),
-                      );
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: GarabuTheme.warmSand, width: 1.3),
+                        child: Icon(w.icon, color: const Color(0xFFFF8F00), size: 20),
                       ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: p.color,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: const Color(0xFFFFB300)),
-                            ),
-                            child: const Icon(
-                              Icons.monetization_on_rounded,
-                              color: Color(0xFFFF8F00),
-                              size: 22,
-                            ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          w.title,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.bold,
+                            color: GarabuTheme.deepEspresso,
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Text(
-                                      '+${p.coins}',
-                                      style: const TextStyle(
-                                        fontSize: 15.5,
-                                        fontWeight: FontWeight.w900,
-                                        color: GarabuTheme.deepEspresso,
-                                      ),
-                                    ),
-                                    if (p.tag != null) ...[
-                                      const SizedBox(width: 6),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 6, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFFFFF3E0),
-                                          borderRadius: BorderRadius.circular(8),
-                                          border: Border.all(color: const Color(0xFFFFB74D)),
-                                        ),
-                                        child: Text(
-                                          p.tag!,
-                                          style: const TextStyle(
-                                            fontSize: 9.5,
-                                            fontWeight: FontWeight.bold,
-                                            color: Color(0xFFE65100),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                                Text(
-                                  p.title,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: GarabuTheme.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: GarabuTheme.primaryBrown,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              p.price,
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF8E1),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFFFD54F)),
+                        ),
+                        child: Text(
+                          w.reward,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFFE65100),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 8),
               ],
-              const SizedBox(height: 2),
-              Text(
-                s.comingSoon,
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: GarabuTheme.textSecondary,
-                ),
-              ),
             ],
           ),
         ),

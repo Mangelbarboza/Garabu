@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:uuid/uuid.dart';
 import '../domain/letter_model.dart';
 
 final mailboxRepositoryProvider = Provider<MailboxRepository>((ref) {
@@ -51,7 +52,9 @@ class MailboxRepository {
     required String content,
   }) async {
     final now = DateTime.now();
-    final letterId = 'letter_${now.millisecondsSinceEpoch}';
+    final letterId = _firestore != null
+        ? _firestore!.collection('couples').doc(coupleId).collection('letters').doc().id
+        : 'letter_${const Uuid().v4()}';
 
     final letter = LetterModel(
       id: letterId,

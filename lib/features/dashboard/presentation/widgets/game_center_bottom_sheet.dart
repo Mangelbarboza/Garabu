@@ -386,9 +386,86 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
     );
   }
 
+  bool _ensureAwakeAndEnergized(PetModel livePet) {
+    final s = ref.read(appStringsProvider);
+    if (livePet.isSleeping) {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: GarabuTheme.paperWhite,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: Row(
+            children: [
+              const Icon(Icons.nightlight_round, color: Color(0xFF5C6BC0)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  s.tr('${livePet.name} está durmiendo', '${livePet.name} is sleeping'),
+                  style: const TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.bold,
+                    color: GarabuTheme.deepEspresso,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: Text(
+            s.tr(
+              'Despiértalo encendiendo la luz para poder jugar.',
+              'Wake it up by turning on the light before playing.',
+            ),
+            style: const TextStyle(fontSize: 13.5, color: GarabuTheme.textSecondary),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(s.close, style: const TextStyle(color: GarabuTheme.textSecondary)),
+            ),
+            ElevatedButton.icon(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                ref.read(audioServiceProvider).setSleepingDuck(false);
+                await ref.read(petRepositoryProvider).toggleSleep(
+                      petId: livePet.id,
+                      isSleeping: false,
+                    );
+              },
+              icon: const Icon(Icons.lightbulb_rounded, size: 17),
+              label: Text(s.tr('Despertar', 'Wake up')),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: GarabuTheme.primaryBrown,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+          ],
+        ),
+      );
+      return false;
+    }
+    if (livePet.energyAt(DateTime.now()) <= 0.055) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            s.tr(
+              '${livePet.name} está muy cansado. Déjalo dormir o dale una Poción.',
+              '${livePet.name} is too tired. Let it sleep or give it a Potion.',
+            ),
+          ),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+      return false;
+    }
+    return true;
+  }
+
   void _launchSoloEntry(PetModel livePet, _GameCatalogEntry entry) {
     final s = ref.read(appStringsProvider);
     ref.read(audioServiceProvider).playTap();
+    if (!_ensureAwakeAndEnergized(livePet)) return;
     if (entry.requires6Fruits) {
       final missing = getMissingFruitsForGame(livePet, includeWater: entry.requiresWater);
       if (missing.isNotEmpty) {
@@ -603,8 +680,8 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
           ),
           content: Text(
             s.tr(
-              'Los juegos de pareja requieren otra persona real (sin bots). Puedes enlazar una pareja o enviar un pase de visita de 24 h desde Ajustes, o entrar al Parquecito para jugar con otros jugadores.',
-              'Couple games require another real player (no bots). Link a partner or send a 24h guest pass in Settings, or head to the Park to challenge other players.',
+              'Enlaza una pareja o envía un pase de visita 24 h en Ajustes, o reta a otros en el Parquecito.',
+              'Link a partner or send a 24h guest pass in Settings, or challenge others in the Park.',
             ),
             style: const TextStyle(
               fontSize: 13.5,
@@ -630,7 +707,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
 
     String? winsRecord(String key) {
       if (liveCouple == null) return null;
-      if (isSoloNoGuest) return s.tr('Modo prueba con Bot (temporal)', 'Bot test mode (temporary)');
+      if (isSoloNoGuest) return null;
       final r1 = liveCouple.gameRecords['${key}_${liveCouple.user1Id}'] ?? 0;
       final r2 = liveCouple.gameRecords['${key}_${liveCouple.user2Id}'] ?? 0;
       return '$u1 $r1 · $u2 $r2';
@@ -742,38 +819,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
       shrinkWrap: true,
       physics: const BouncingScrollPhysics(),
       children: [
-        if (isSoloNoGuest)
-          Container(
-            padding: const EdgeInsets.all(12),
-            margin: const EdgeInsets.only(bottom: 10),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFF3E0),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFFFCC80)),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.people_outline_rounded, size: 19, color: Color(0xFFE65100)),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Text(
-                    s.tr(
-                      'No tienes con quién jugar en pareja todavía. Enlaza una pareja o envía un pase de visita de 24 h en Ajustes, o entra al Parquecito para retar a otras personas.',
-                      "You don't have a partner to play with yet. Link a partner or send a 24h guest pass in Settings, or visit the Park to challenge others.",
-                    ),
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: GarabuTheme.deepEspresso,
-                      height: 1.35,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          )
-        else if (!isOnline)
+        if (!isSoloNoGuest && !isOnline)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             margin: const EdgeInsets.only(bottom: 10),
@@ -805,25 +851,26 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
             recordText: winsRecord(entry.id),
             howToPlay: entry.howToPlay,
             showDotAlert: !isSoloNoGuest && isPartnerWaitingP2P(entry.id),
-            isLocked: false,
-            onPlay: liveCouple != null
-                ? () {
-                    ref.read(audioServiceProvider).playTap();
-                    Navigator.of(context).pop();
-                    Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => entry.builder()),
-                    );
-                  }
-                : null,
+            isLocked: isSoloNoGuest,
+            onPlay: isSoloNoGuest
+                ? showNoPartnerDialog
+                : ((isOnline && liveCouple != null)
+                    ? () {
+                        ref.read(audioServiceProvider).playTap();
+                        if (!_ensureAwakeAndEnergized(livePet)) return;
+                        Navigator.of(context).pop();
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => entry.builder()),
+                        );
+                      }
+                    : null),
           ),
           const SizedBox(height: 10),
         ],
         _buildMinimalGameTile(
           gameId: 'tic_tac_toe',
           title: 'Tic-Tac-Toe',
-          recordText: isSoloNoGuest
-              ? s.tr('Requiere pareja o visita 24 h', 'Requires partner or 24h visit')
-              : winsRecord('tic_tac_toe'),
+          recordText: winsRecord('tic_tac_toe'),
           howToPlay: s.tr(
             'Gato clásico 3×3 por turnos con tu pareja.',
             'Classic 3×3 turn-based Tic-Tac-Toe with your partner.',
@@ -835,6 +882,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
               : ((isOnline && liveCouple != null)
                   ? () {
                       ref.read(audioServiceProvider).playTap();
+                      if (!_ensureAwakeAndEnergized(livePet)) return;
                       Navigator.of(context).pop();
                       Navigator.of(context).push(
                         MaterialPageRoute(
@@ -848,9 +896,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         _buildMinimalGameTile(
           gameId: 'trivia_pareja',
           title: s.tr('Trivia de Pareja', 'Couple Trivia'),
-          recordText: isSoloNoGuest
-              ? s.tr('Requiere pareja o visita 24 h', 'Requires partner or 24h visit')
-              : winsRecord('trivia_pareja'),
+          recordText: winsRecord('trivia_pareja'),
           howToPlay: s.tr(
             'Responde preguntas y descubre cuántos match logran juntos.',
             'Answer questions and see how many matches you get together.',
@@ -861,6 +907,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
               : (isOnline
                   ? () {
                       ref.read(audioServiceProvider).playTap();
+                      if (!_ensureAwakeAndEnergized(livePet)) return;
                       Navigator.of(context).pop();
                       Navigator.of(context).push(
                         MaterialPageRoute(
@@ -874,9 +921,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
         _buildMinimalGameTile(
           gameId: 'dibuja_adivina',
           title: s.tr('Dibuja y Adivina', 'Draw & Guess'),
-          recordText: isSoloNoGuest
-              ? s.tr('Requiere pareja o visita 24 h', 'Requires partner or 24h visit')
-              : winsRecord('dibuja_adivina'),
+          recordText: winsRecord('dibuja_adivina'),
           howToPlay: s.tr(
             'Dibuja una palabra secreta para que tu pareja la adivine.',
             'Draw a secret word for your partner to guess.',
@@ -887,6 +932,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
               : (isOnline
                   ? () {
                       ref.read(audioServiceProvider).playTap();
+                      if (!_ensureAwakeAndEnergized(livePet)) return;
                       Navigator.of(context).pop();
                       Navigator.of(context).push(
                         MaterialPageRoute(

@@ -6,6 +6,100 @@ import '../../../core/theme/garabu_theme.dart';
 import '../../../core/widgets/privacy_screen.dart';
 import '../data/auth_repository.dart';
 
+/// Validadores centralizados de registro e inicio de sesión (testeables unitariamente).
+class AuthValidators {
+  static final RegExp emailRegex =
+      RegExp(r'^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$');
+  static final RegExp nameAllowedRegex = RegExp(r"^[a-zA-ZÀ-ÿñÑ0-9 '\-_]+$");
+  static final RegExp letterRegex = RegExp(r'[a-zA-ZÀ-ÿñÑ]');
+  static final RegExp digitRegex = RegExp(r'[0-9]');
+  static final RegExp urlHintRegex =
+      RegExp(r'(https?:|www\.|\.com\b|\.net\b|\.org\b)', caseSensitive: false);
+
+  static String? validateName(String? value, AppStrings s) {
+    final clean = (value ?? '').trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (clean.isEmpty) {
+      return s.tr('Ingresa tu nombre', 'Enter your name');
+    }
+    if (clean.length < 2 || clean.length > 24) {
+      return s.tr('Entre 2 y 24 caracteres', 'Between 2 and 24 characters');
+    }
+    if (!nameAllowedRegex.hasMatch(clean) || urlHintRegex.hasMatch(clean)) {
+      return s.tr(
+        'Usa solo letras, números o espacios',
+        'Use only letters, numbers, or spaces',
+      );
+    }
+    if (letterRegex.allMatches(clean).length < 2) {
+      return s.tr(
+        'Incluye al menos 2 letras en tu nombre',
+        'Include at least 2 letters in your name',
+      );
+    }
+    return null;
+  }
+
+  static String? validateAge(String? value, AppStrings s) {
+    final clean = (value ?? '').trim();
+    if (clean.isEmpty) {
+      return s.tr('Ingresa tu edad', 'Enter your age');
+    }
+    final num = int.tryParse(clean);
+    if (num == null || num < 13 || num > 110) {
+      return s.tr('Edad entre 13 y 110 años', 'Age must be between 13 and 110');
+    }
+    return null;
+  }
+
+  static String? validateEmail(String? value, AppStrings s) {
+    final clean = (value ?? '').trim().toLowerCase();
+    if (clean.isEmpty) {
+      return s.tr('Ingresa tu correo', 'Enter your email');
+    }
+    if (clean.length > 80 ||
+        clean.contains('..') ||
+        clean.startsWith('.') ||
+        !emailRegex.hasMatch(clean)) {
+      return s.tr('Formato de correo no válido', 'Invalid email format');
+    }
+    return null;
+  }
+
+  static String? validatePassword(String? value, AppStrings s, {required bool isRegister}) {
+    final raw = value ?? '';
+    if (raw.isEmpty) {
+      return s.tr('Ingresa tu contraseña', 'Enter your password');
+    }
+    if (raw.trim() != raw) {
+      return s.tr(
+        'Sin espacios al inicio ni al final',
+        'No leading or trailing spaces',
+      );
+    }
+    if (raw.length < 6 || raw.length > 40) {
+      return s.tr('Entre 6 y 40 caracteres', 'Between 6 and 40 characters');
+    }
+    if (isRegister && (!letterRegex.hasMatch(raw) || !digitRegex.hasMatch(raw))) {
+      return s.tr(
+        'Incluye al menos una letra y un número',
+        'Include at least one letter and one number',
+      );
+    }
+    return null;
+  }
+
+  static String? validateConfirmPassword(
+    String? value,
+    String password,
+    AppStrings s,
+  ) {
+    if ((value ?? '') != password) {
+      return s.tr('Las contraseñas no coinciden', 'Passwords do not match');
+    }
+    return null;
+  }
+}
+
 class AuthScreen extends ConsumerStatefulWidget {
   const AuthScreen({super.key});
 
@@ -17,6 +111,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
   final _nameController = TextEditingController();
   final _ageController = TextEditingController();
 
@@ -25,15 +120,11 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   bool _isLoading = false;
   String? _errorMessage;
 
-  static final RegExp _emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
-  static final RegExp _nameAllowedRegex = RegExp(r"^[a-zA-ZÀ-ÿñÑ0-9 '\-_]+$");
-  static final RegExp _hasLetterRegex = RegExp(r'[a-zA-ZÀ-ÿñÑ]');
-  static final RegExp _hasDigitRegex = RegExp(r'[0-9]');
-
   @override
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
+    _confirmPasswordController.dispose();
     _nameController.dispose();
     _ageController.dispose();
     super.dispose();
@@ -55,6 +146,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         'This email is already registered. Try signing in instead.',
       );
     }
+    if (str.contains('account-exists-with-different-credential')) {
+      return s.tr(
+        'Este correo ya está vinculado con otro método de acceso.',
+        'This email is already linked with another sign-in method.',
+      );
+    }
     if (str.contains('invalid-email')) {
       return s.tr(
         'El formato del correo electrónico no es válido.',
@@ -67,14 +164,46 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         'Password must be at least 6 characters with letters and numbers.',
       );
     }
+    if (str.contains('too-many-requests')) {
+      return s.tr(
+        'Demasiados intentos seguidos. Espera un momento e intenta de nuevo.',
+        'Too many attempts. Please wait a moment and try again.',
+      );
+    }
+    if (str.contains('user-disabled')) {
+      return s.tr(
+        'Esta cuenta se encuentra deshabilitada.',
+        'This account has been disabled.',
+      );
+    }
+    if (str.contains('unauthorized-domain')) {
+      return s.tr(
+        'Dominio no autorizado para Google en Firebase.',
+        'This domain is not authorized for Google Sign-In in Firebase.',
+      );
+    }
+    if (str.contains('operation-not-allowed')) {
+      return s.tr(
+        'El acceso con Google no está habilitado en el servidor.',
+        'Google Sign-In is not enabled on the server.',
+      );
+    }
     if (str.contains('network') || str.contains('socket') || str.contains('timeout')) {
       return s.tr(
         'No se pudo conectar. Comprueba tu conexión a internet.',
         'Could not connect. Please check your internet connection.',
       );
     }
-    if (str.contains('popup-closed-by-user')) {
+    if (str.contains('popup-closed-by-user') ||
+        str.contains('canceled') ||
+        str.contains('cancelled')) {
       return s.tr('Inicio con Google cancelado.', 'Google sign-in cancelled.');
+    }
+    if (str.contains('sign_in_failed') || str.contains('apiexception: 10')) {
+      return s.tr(
+        'No se pudo validar el acceso con Google en este dispositivo.',
+        'Could not verify Google Sign-In on this device.',
+      );
     }
     return s.tr(
       'Hubo un detalle con tus datos. Revisa e intenta de nuevo.',
@@ -83,6 +212,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   }
 
   Future<void> _submit() async {
+    if (_isLoading) return;
     if (!_formKey.currentState!.validate()) return;
     final s = ref.read(appStringsProvider);
 
@@ -96,21 +226,23 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       if (_isRegister) {
         final age = int.tryParse(_ageController.text.trim()) ?? 18;
         await authRepo.registerWithEmail(
-          email: _emailController.text.trim(),
+          email: _emailController.text.trim().toLowerCase(),
           password: _passwordController.text,
-          name: _nameController.text.trim(),
+          name: _nameController.text.trim().replaceAll(RegExp(r'\s+'), ' '),
           age: age,
         );
       } else {
         await authRepo.signIn(
-          email: _emailController.text.trim(),
+          email: _emailController.text.trim().toLowerCase(),
           password: _passwordController.text,
         );
       }
     } catch (e) {
-      setState(() {
-        _errorMessage = _parseAuthError(e, s);
-      });
+      if (mounted) {
+        setState(() {
+          _errorMessage = _parseAuthError(e, s);
+        });
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -121,6 +253,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   }
 
   Future<void> _signInGoogle() async {
+    if (_isLoading) return;
     final s = ref.read(appStringsProvider);
     setState(() {
       _isLoading = true;
@@ -131,9 +264,11 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       final authRepo = ref.read(authRepositoryProvider);
       await authRepo.signInWithGoogle();
     } catch (e) {
-      setState(() {
-        _errorMessage = _parseAuthError(e, s);
-      });
+      if (mounted) {
+        setState(() {
+          _errorMessage = _parseAuthError(e, s);
+        });
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -232,10 +367,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                         children: [
                           Expanded(
                             child: GestureDetector(
-                              onTap: () => setState(() {
-                                _isRegister = false;
-                                _errorMessage = null;
-                              }),
+                              onTap: _isLoading
+                                  ? null
+                                  : () => setState(() {
+                                        _isRegister = false;
+                                        _errorMessage = null;
+                                      }),
                               child: AnimatedContainer(
                                 duration: const Duration(milliseconds: 160),
                                 padding: const EdgeInsets.symmetric(vertical: 10),
@@ -268,10 +405,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                           ),
                           Expanded(
                             child: GestureDetector(
-                              onTap: () => setState(() {
-                                _isRegister = true;
-                                _errorMessage = null;
-                              }),
+                              onTap: _isLoading
+                                  ? null
+                                  : () => setState(() {
+                                        _isRegister = true;
+                                        _errorMessage = null;
+                                      }),
                               child: AnimatedContainer(
                                 duration: const Duration(milliseconds: 160),
                                 padding: const EdgeInsets.symmetric(vertical: 10),
@@ -351,22 +490,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                           prefixIcon: const Icon(Icons.person_outline,
                               color: GarabuTheme.primaryBrown),
                         ),
-                        validator: (v) {
-                          final clean = (v ?? '').trim();
-                          if (clean.isEmpty) {
-                            return s.tr('Ingresa tu nombre', 'Enter your name');
-                          }
-                          if (clean.length < 2) {
-                            return s.tr('Mínimo 2 caracteres', 'At least 2 characters');
-                          }
-                          if (!_nameAllowedRegex.hasMatch(clean)) {
-                            return s.tr(
-                              'Usa solo letras, números o espacios',
-                              'Use only letters, numbers, or spaces',
-                            );
-                          }
-                          return null;
-                        },
+                        validator: (v) => AuthValidators.validateName(v, s),
                       ),
                       const SizedBox(height: 14),
                       TextFormField(
@@ -384,17 +508,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                           prefixIcon:
                               const Icon(Icons.cake_outlined, color: GarabuTheme.primaryBrown),
                         ),
-                        validator: (v) {
-                          final clean = (v ?? '').trim();
-                          if (clean.isEmpty) {
-                            return s.tr('Ingresa tu edad', 'Enter your age');
-                          }
-                          final num = int.tryParse(clean);
-                          if (num == null || num < 8 || num > 110) {
-                            return s.tr('Edad entre 8 y 110 años', 'Age must be between 8 and 110');
-                          }
-                          return null;
-                        },
+                        validator: (v) => AuthValidators.validateAge(v, s),
                       ),
                       const SizedBox(height: 14),
                     ],
@@ -410,21 +524,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                       ],
                       decoration: InputDecoration(
                         labelText: s.emailLabel,
-                        hintText: 'tu@correo.com',
+                        hintText: s.tr('tu@correo.com', 'you@email.com'),
                         counterText: '',
                         prefixIcon:
                             const Icon(Icons.mail_outline, color: GarabuTheme.primaryBrown),
                       ),
-                      validator: (v) {
-                        final clean = (v ?? '').trim();
-                        if (clean.isEmpty) {
-                          return s.tr('Ingresa tu correo', 'Enter your email');
-                        }
-                        if (!_emailRegex.hasMatch(clean)) {
-                          return s.tr('Formato de correo no válido', 'Invalid email format');
-                        }
-                        return null;
-                      },
+                      validator: (v) => AuthValidators.validateEmail(v, s),
                     ),
                     const SizedBox(height: 14),
 
@@ -453,24 +558,34 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                               setState(() => _obscurePassword = !_obscurePassword),
                         ),
                       ),
-                      validator: (v) {
-                        final raw = v ?? '';
-                        if (raw.isEmpty) {
-                          return s.tr('Ingresa tu contraseña', 'Enter your password');
-                        }
-                        if (raw.length < 6) {
-                          return s.tr('Mínimo 6 caracteres', 'At least 6 characters');
-                        }
-                        if (_isRegister &&
-                            (!_hasLetterRegex.hasMatch(raw) || !_hasDigitRegex.hasMatch(raw))) {
-                          return s.tr(
-                            'Incluye al menos una letra y un número',
-                            'Include at least one letter and one number',
-                          );
-                        }
-                        return null;
-                      },
+                      validator: (v) =>
+                          AuthValidators.validatePassword(v, s, isRegister: _isRegister),
                     ),
+                    if (_isRegister) ...[
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        controller: _confirmPasswordController,
+                        obscureText: _obscurePassword,
+                        maxLength: 40,
+                        inputFormatters: [
+                          LengthLimitingTextInputFormatter(40),
+                        ],
+                        decoration: InputDecoration(
+                          labelText: s.tr('Confirmar contraseña', 'Confirm password'),
+                          hintText: '••••••••',
+                          counterText: '',
+                          prefixIcon: const Icon(
+                            Icons.lock_reset_outlined,
+                            color: GarabuTheme.primaryBrown,
+                          ),
+                        ),
+                        validator: (v) => AuthValidators.validateConfirmPassword(
+                          v,
+                          _passwordController.text,
+                          s,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 24),
 
                     ElevatedButton(

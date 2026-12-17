@@ -107,29 +107,14 @@ class FeedBottomSheet extends ConsumerWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      s.tr('Alacena de ${pet.name}', "${pet.name}'s Pantry"),
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: GarabuTheme.deepEspresso,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      s.tr(
-                        'Desliza o toca un alimento para llevarlo a su boca',
-                        'Slide or tap food to feed your Garabu',
-                      ),
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: GarabuTheme.textSecondary,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  s.tr('Alacena de ${pet.name}', "${pet.name}'s Pantry"),
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    color: GarabuTheme.deepEspresso,
+                  ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               IconButton(
@@ -138,7 +123,7 @@ class FeedBottomSheet extends ConsumerWidget {
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
 
           // Cuadrícula compacta estilo Alacena con cajoncitos (4 columnas)
           if (availableItems.isEmpty) ...[
@@ -238,21 +223,21 @@ class FeedBottomSheet extends ConsumerWidget {
               ),
             ),
           ],
-          const SizedBox(height: 14),
-
-          // Acceso a la Tienda
-          TextButton.icon(
-            onPressed: () => _openShop(context),
-            icon: const Icon(Icons.storefront_rounded, size: 18, color: GarabuTheme.primaryBrown),
-            label: Text(
-              s.tr('Ir a la Tienda', 'Go to Shop'),
-              style: const TextStyle(
-                color: GarabuTheme.primaryBrown,
-                fontWeight: FontWeight.bold,
-                fontSize: 13.5,
+          if (availableItems.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            TextButton.icon(
+              onPressed: () => _openShop(context),
+              icon: const Icon(Icons.storefront_rounded, size: 18, color: GarabuTheme.primaryBrown),
+              label: Text(
+                s.tr('Ir a la Tienda', 'Go to Shop'),
+                style: const TextStyle(
+                  color: GarabuTheme.primaryBrown,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13.5,
+                ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );

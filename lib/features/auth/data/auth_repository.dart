@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
+import 'package:google_sign_in/google_sign_in.dart';
 import '../domain/user_model.dart';
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
@@ -95,31 +96,35 @@ class AuthRepository {
     required String name,
     required int age,
   }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    final cleanName = name.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final safeAge = age.clamp(13, 110);
     if (_auth != null && _firestore != null) {
       final credential = await _auth!.createUserWithEmailAndPassword(
-        email: email.trim(),
+        email: cleanEmail,
         password: password,
       );
-      await credential.user?.updateDisplayName(name.trim());
+      await credential.user?.updateDisplayName(cleanName);
 
       final newUser = UserModel(
         id: credential.user!.uid,
-        name: name.trim(),
-        email: email.trim(),
-        age: age,
+        name: cleanName,
+        email: cleanEmail,
+        age: safeAge,
         createdAt: DateTime.now(),
       );
 
       await _firestore!.collection('users').doc(newUser.id).set(newUser.toMap());
+      _currentMockUser = newUser;
       _controller.add(newUser);
       return newUser;
     } else {
       // Modo local / Fallback para ejecución inmediata sin configuración de Firebase
       final newUser = UserModel(
         id: 'usr_${DateTime.now().millisecondsSinceEpoch}',
-        name: name.trim(),
-        email: email.trim(),
-        age: age,
+        name: cleanName,
+        email: cleanEmail,
+        age: safeAge,
         createdAt: DateTime.now(),
       );
       _currentMockUser = newUser;
@@ -132,14 +137,16 @@ class AuthRepository {
     required String email,
     required String password,
   }) async {
+    final cleanEmail = email.trim().toLowerCase();
     if (_auth != null && _firestore != null) {
       final credential = await _auth!.signInWithEmailAndPassword(
-        email: email.trim(),
+        email: cleanEmail,
         password: password,
       );
       final doc = await _firestore!.collection('users').doc(credential.user!.uid).get();
       if (doc.exists && doc.data() != null) {
         final user = UserModel.fromMap(doc.data()!, doc.id);
+        _currentMockUser = user;
         _controller.add(user);
         return user;
       } else {
@@ -148,7 +155,7 @@ class AuthRepository {
           name: (credential.user!.displayName != null && credential.user!.displayName!.isNotEmpty)
               ? credential.user!.displayName!
               : (credential.user!.email?.split('@').first ?? 'Usuario'),
-          email: credential.user!.email ?? email.trim(),
+          email: credential.user!.email ?? cleanEmail,
           age: 18,
           createdAt: DateTime.now(),
         );
@@ -156,14 +163,15 @@ class AuthRepository {
           fallback.toMap(),
           SetOptions(merge: true),
         );
+        _currentMockUser = fallback;
         _controller.add(fallback);
         return fallback;
       }
     } else {
       final mock = UserModel(
         id: 'usr_demo_1',
-        name: email.split('@').first,
-        email: email.trim(),
+        name: cleanEmail.split('@').first,
+        email: cleanEmail,
         age: 20,
         createdAt: DateTime.now(),
       );
@@ -175,12 +183,41 @@ class AuthRepository {
 
   Future<UserModel?> signInWithGoogle() async {
     if (_auth != null && _firestore != null) {
-      final GoogleAuthProvider googleProvider = GoogleAuthProvider();
       UserCredential credential;
       if (kIsWeb) {
-        credential = await _auth!.signInWithPopup(googleProvider);
+        final googleProvider = GoogleAuthProvider()
+          ..addScope('email')
+          ..addScope('profile')
+          ..setCustomParameters({'prompt': 'select_account'});
+        try {
+          credential = await _auth!.signInWithPopup(googleProvider);
+        } on FirebaseAuthException catch (e) {
+          if (e.code == 'popup-blocked' ||
+              e.code == 'operation-not-supported-in-this-environment') {
+            await _auth!.signInWithRedirect(googleProvider);
+            return null;
+          }
+          rethrow;
+        }
       } else {
-        credential = await _auth!.signInWithProvider(googleProvider);
+        // Android / iOS: selector nativo oficial de cuentas Google (sin pestañas externas rotas)
+        final googleSignIn = GoogleSignIn(scopes: const ['email', 'profile']);
+        final googleUser = await googleSignIn.signIn();
+        if (googleUser == null) {
+          return null; // El usuario cerró el selector
+        }
+        final googleAuth = await googleUser.authentication;
+        if (googleAuth.idToken == null && googleAuth.accessToken == null) {
+          throw FirebaseAuthException(
+            code: 'google-missing-token',
+            message: 'No se recibió token de Google.',
+          );
+        }
+        final oauthCred = GoogleAuthProvider.credential(
+          accessToken: googleAuth.accessToken,
+          idToken: googleAuth.idToken,
+        );
+        credential = await _auth!.signInWithCredential(oauthCred);
       }
 
       final user = credential.user;
@@ -189,15 +226,16 @@ class AuthRepository {
       final doc = await _firestore!.collection('users').doc(user.uid).get();
       if (doc.exists && doc.data() != null) {
         final userModel = UserModel.fromMap(doc.data()!, user.uid);
+        _currentMockUser = userModel;
         _controller.add(userModel);
         return userModel;
       } else {
         final newUser = UserModel(
           id: user.uid,
           name: (user.displayName != null && user.displayName!.isNotEmpty)
-              ? user.displayName!
+              ? user.displayName!.trim()
               : (user.email?.split('@').first ?? 'Usuario'),
-          email: user.email ?? '',
+          email: (user.email ?? '').trim().toLowerCase(),
           age: 18,
           createdAt: DateTime.now(),
         );
@@ -205,6 +243,7 @@ class AuthRepository {
           newUser.toMap(),
           SetOptions(merge: true),
         );
+        _currentMockUser = newUser;
         _controller.add(newUser);
         return newUser;
       }
@@ -245,6 +284,11 @@ class AuthRepository {
   Future<void> clearUserCoupleId(String userId) => updateUserCoupleId(userId, null);
 
   Future<void> signOut() async {
+    if (!kIsWeb) {
+      try {
+        await GoogleSignIn().signOut();
+      } catch (_) {}
+    }
     if (_auth != null) {
       await _auth!.signOut();
     }

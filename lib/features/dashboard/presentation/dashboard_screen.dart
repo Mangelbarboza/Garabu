@@ -798,7 +798,70 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     });
   }
 
+  void _showSleepingLockDialog(PetModel pet) {
+    final s = ref.read(appStringsProvider);
+    ref.read(audioServiceProvider).playTap();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: GarabuTheme.paperWhite,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Row(
+          children: [
+            const Icon(Icons.nightlight_round, color: Color(0xFF5C6BC0)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                s.tr('${pet.name} está durmiendo', '${pet.name} is sleeping'),
+                style: const TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.bold,
+                  color: GarabuTheme.deepEspresso,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          s.tr(
+            'Despiértalo encendiendo la luz para poder interactuar o jugar.',
+            'Turn on the light to wake it up before playing or interacting.',
+          ),
+          style: const TextStyle(
+            fontSize: 13.5,
+            color: GarabuTheme.textSecondary,
+            height: 1.38,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.close, style: const TextStyle(color: GarabuTheme.textSecondary)),
+          ),
+          ElevatedButton.icon(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _toggleLight(pet);
+            },
+            icon: const Icon(Icons.lightbulb_rounded, size: 17),
+            label: Text(s.tr('Despertar', 'Wake up')),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: GarabuTheme.primaryBrown,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _onFruitFed(PetModel pet, FruitInfo fruit) {
+    if (pet.isSleeping && !fruit.isEnergyPotion) {
+      _showSleepingLockDialog(pet);
+      return;
+    }
     // Al seleccionar una fruta de la mochila, se queda pegada al cursor/toque para dársela en la boca
     final renderBox = _petContainerKey.currentContext?.findRenderObject() as RenderBox?;
     Offset center = const Offset(200, 300);
@@ -871,15 +934,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         content: Text(
           forPark
               ? s.tr(
-                  'Tiene menos del 5% de energía y solo quiere dormir. Apaga la luz para que descanse o dale una Bebida Energética de la tienda (sección Pociones).',
-                  'Energy is at 5% or below and it only wants to sleep. Turn off the light to let it rest or buy an Energy Drink from the shop (Potions tab).',
+                  'Energía baja (≤ 5%). Déjalo dormir o usa una Poción de Energía.',
+                  'Low energy (≤ 5%). Let it sleep or use an Energy Potion.',
                 )
               : s.tr(
-                  'Está muy cansado para jugar (energía ≤ 5%). Apaga la luz para que duerma o dale una Bebida Energética de la tienda (sección Pociones).',
-                  'Too tired to play (energy ≤ 5%). Turn off the light to let it sleep or give it an Energy Drink from the shop (Potions tab).',
+                  'Energía baja (≤ 5%). Déjalo dormir o usa una Poción de Energía.',
+                  'Low energy (≤ 5%). Let it sleep or use an Energy Potion.',
                 ),
           style: const TextStyle(
-            fontSize: 13.2,
+            fontSize: 13.5,
             color: GarabuTheme.textSecondary,
             height: 1.4,
           ),
@@ -920,6 +983,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   void _onFruitDragStart(PetModel pet, FruitInfo fruit, Offset globalPosition, int pointerId) {
+    if (pet.isSleeping && !fruit.isEnergyPotion) {
+      setState(() => _showPantryOverlay = false);
+      _showSleepingLockDialog(pet);
+      return;
+    }
     _dragTargetPet = pet;
     _activeFoodDragPointerId = pointerId;
     _foodDragStartedAt = DateTime.now();
@@ -1004,6 +1072,28 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   void _feedPetDirectly(PetModel pet, FruitInfo fruit) async {
+    if (pet.isSleeping && !fruit.isEnergyPotion) {
+      if (mounted) {
+        setState(() {
+          _heldFruit = null;
+          _isFeedingMouthHovered = false;
+          _speechBubbleText = null;
+        });
+        _showSleepingLockDialog(pet);
+      }
+      return;
+    }
+    final petRepo = ref.read(petRepositoryProvider);
+    final fedOk = await petRepo.feedPet(petId: pet.id, fruitKey: fruit.key);
+    if (!mounted) return;
+    if (!fedOk) {
+      setState(() {
+        _heldFruit = null;
+        _isFeedingMouthHovered = false;
+        _speechBubbleText = null;
+      });
+      return;
+    }
     ref.read(audioServiceProvider).playEat();
     if (_heldFruit != null || _isFeedingMouthHovered) {
       setState(() {
@@ -1012,13 +1102,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       });
     }
 
+    final s = ref.read(appStringsProvider);
     String fedPhrase;
     if (pet.customPhrases.isNotEmpty && _random.nextDouble() < 0.5) {
       fedPhrase = pet.customPhrases[_random.nextInt(pet.customPhrases.length)];
     } else if (fruit.isDrink) {
-      fedPhrase = '¡Glup glup! ¡Qué frescura!';
+      fedPhrase = s.tr('¡Glup glup! ¡Qué frescura!', 'Gulp gulp! So refreshing!');
     } else {
-      fedPhrase = '¡Ñam! ¡Crunch crunch!';
+      fedPhrase = s.tr('¡Ñam! ¡Crunch crunch!', 'Yum! Crunch crunch!');
     }
 
     setState(() {
@@ -1033,16 +1124,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       await _squashController.forward(from: 0.0);
     }
 
-    if (mounted) {
-      setState(() {
-        _isChewing = false;
-      });
-    }
+    if (!mounted) return;
+    setState(() {
+      _isChewing = false;
+    });
 
-    final petRepo = ref.read(petRepositoryProvider);
-    await petRepo.feedPet(petId: pet.id, fruitKey: fruit.key);
     _triggerInteraction();
-
     _spawnSketchParticle(const Offset(160, 160));
     _happyResetTimer?.cancel();
     _happyResetTimer = Timer(const Duration(milliseconds: 2200), () {
@@ -1056,14 +1143,20 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   void _onWaterGiven(PetModel pet) async {
+    if (pet.isSleeping) {
+      _showSleepingLockDialog(pet);
+      return;
+    }
     ref.read(audioServiceProvider).playEat();
     final petRepo = ref.read(petRepositoryProvider);
     await petRepo.waterPet(petId: pet.id);
+    if (!mounted) return;
     _triggerInteraction();
 
+    final s = ref.read(appStringsProvider);
     setState(() {
       _isPetHappy = true;
-      _speechBubbleText = '¡Glup glup! Bien hidratado';
+      _speechBubbleText = s.tr('¡Glup glup! Bien hidratado', 'Gulp gulp! Hydrated!');
     });
 
     _spawnSketchParticle(const Offset(160, 160));
@@ -1085,10 +1178,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     audio.playTap();
     audio.setSleepingDuck(willSleep);
     await petRepo.toggleSleep(petId: pet.id, isSleeping: willSleep);
+    if (!mounted) return;
     _triggerInteraction();
 
+    final s = ref.read(appStringsProvider);
     setState(() {
-      _speechBubbleText = willSleep ? 'Zzz... Buenas noches' : '¡Buenos días!';
+      _speechBubbleText = willSleep
+          ? s.tr('Zzz... Buenas noches', 'Zzz... Good night')
+          : s.tr('¡Buenos días!', 'Good morning!');
     });
 
     _happyResetTimer?.cancel();
@@ -1309,6 +1406,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: () {
+        if (pet.isSleeping) {
+          _showSleepingLockDialog(pet);
+          return;
+        }
         if (_isPetTooTired(pet)) {
           _showTooTiredDialog(pet, forPark: true);
           return;
@@ -3012,21 +3113,33 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                       icon: Icons.restaurant_rounded,
                                       label: ref.watch(appStringsProvider).food,
                                       badgeText: '${pet.foodInventory.values.fold(0, (a, b) => a + b)}',
-                                      onTap: () => setState(() => _showPantryOverlay = true),
+                                      onTap: () {
+                                        if (pet.isSleeping) {
+                                          _showSleepingLockDialog(pet);
+                                          return;
+                                        }
+                                        setState(() => _showPantryOverlay = true);
+                                      },
                                     ),
 
                                     // 2. Tienda de Alimentos
                                     _buildDockButton(
                                       icon: Icons.storefront_rounded,
                                       label: ref.watch(appStringsProvider).shop,
-                                      onTap: () => ShopBottomSheet.show(context: context, pet: pet),
+                                      onTap: () => ShopBottomSheet.show(
+                                        context: context,
+                                        pet: pet,
+                                        maxClosetSlots: kMaxClosetSlots +
+                                            (currentCouple.claimedStreakMilestones.contains(14) ? 2 : 0),
+                                      ),
                                     ),
 
                                     // 3. Clóset
                                     _buildDockButton(
                                       icon: Icons.checkroom_rounded,
                                       label: ref.watch(appStringsProvider).closet,
-                                      badgeText: '${pet.closet.length}/$kMaxClosetSlots',
+                                      badgeText:
+                                          '${pet.closet.length}/${kMaxClosetSlots + (currentCouple.claimedStreakMilestones.contains(14) ? 2 : 0)}',
                                       onTap: () => ClosetBottomSheet.show(
                                         context,
                                         currentCouple,
@@ -3064,6 +3177,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                       icon: Icons.sports_esports_rounded,
                                       label: ref.watch(appStringsProvider).games,
                                       onTap: () {
+                                        if (pet.isSleeping) {
+                                          _showSleepingLockDialog(pet);
+                                          return;
+                                        }
                                         if (_isPetTooTired(pet)) {
                                           _showTooTiredDialog(pet, forPark: false);
                                           return;

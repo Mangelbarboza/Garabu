@@ -89,6 +89,7 @@ class _TriviaParejaScreenState extends ConsumerState<TriviaParejaScreen>
 
     _localFallbackRound = {
       'roundId': 'trivia_${DateTime.now().millisecondsSinceEpoch}',
+      'initiatorId': _getCurrentUserId(),
       'questionIndices': selectedIndices,
       'answers': <String, dynamic>{},
       'status': 'active',
@@ -103,47 +104,37 @@ class _TriviaParejaScreenState extends ConsumerState<TriviaParejaScreen>
   ) async {
     final currentUserId = _getCurrentUserId();
     final partnerUserId = _getPartnerUserId();
+    final lobbyRepo = ref.read(lobbyRepositoryProvider);
 
-    final answersMap = Map<String, dynamic>.from(activeTrivia['answers'] ?? {});
-    answersMap[currentUserId] = List<int>.from(_myAnswers);
-    activeTrivia['answers'] = answersMap;
+    final completedMatches = await lobbyRepo.submitTriviaRoundAnswers(
+      coupleId: currentCouple.id,
+      fallbackRound: activeTrivia,
+      userId: currentUserId,
+      partnerUserId: partnerUserId,
+      answers: List<int>.from(_myAnswers),
+    );
 
-    final partnerAnswers = answersMap[partnerUserId] as List<dynamic>?;
-    final bothCompleted = partnerAnswers != null && partnerAnswers.length == 5;
-
-    if (bothCompleted) {
-      activeTrivia['status'] = 'completed';
-      int matches = 0;
-      for (int i = 0; i < 5; i++) {
-        if (_myAnswers[i] == partnerAnswers[i]) {
-          matches++;
-        }
-      }
-      activeTrivia['matches'] = matches;
-
-      final earnedCoins = 15 + (matches * 5);
+    if (completedMatches != null) {
+      final earnedCoins = 15 + (completedMatches * 5);
       final petRepo = ref.read(petRepositoryProvider);
-      await petRepo.addCoins(petId: widget.pet.id, amount: earnedCoins);
+      await petRepo.awardPrizeCoins(
+        petId: widget.pet.id,
+        coinsDelta: earnedCoins,
+        expDelta: 50,
+      );
       await petRepo.petAnimal(petId: widget.pet.id);
-      await petRepo.addExperience(petId: widget.pet.id, expDelta: 50);
 
-      await ref.read(lobbyRepositoryProvider).recordGameScore(
-            coupleId: currentCouple.id,
-            gameKey: 'trivia_pareja',
-            userId: currentUserId,
-            score: matches * 20,
-          );
+      await lobbyRepo.recordGameScore(
+        coupleId: currentCouple.id,
+        gameKey: 'trivia_pareja',
+        userId: currentUserId,
+        score: completedMatches * 20,
+      );
     }
 
     final usedNow = (activeTrivia['questionIndices'] as List<dynamic>)
         .map((e) => (e as num).toInt())
         .toList();
-
-    final lobbyRepo = ref.read(lobbyRepositoryProvider);
-    await lobbyRepo.updateActiveTrivia(
-      coupleId: currentCouple.id,
-      triviaData: activeTrivia,
-    );
     await lobbyRepo.recordUsedTriviaIds(
       coupleId: currentCouple.id,
       newIds: usedNow,
@@ -160,6 +151,7 @@ class _TriviaParejaScreenState extends ConsumerState<TriviaParejaScreen>
 
     final newTrivia = {
       'roundId': 'trivia_${DateTime.now().millisecondsSinceEpoch}',
+      'initiatorId': _getCurrentUserId(),
       'questionIndices': selectedIndices,
       'answers': <String, dynamic>{},
       'status': 'active',

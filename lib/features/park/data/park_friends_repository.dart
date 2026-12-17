@@ -112,29 +112,49 @@ class ParkFriendsRepository {
     final petAName = pair.firstIsA ? myPetName : targetPetName;
     final petBName = pair.firstIsA ? targetPetName : myPetName;
 
-    final existing = await getRelation(myPetId, targetPetId);
-    final nextStatus =
-        (existing != null && existing.isPending && existing.requestedByPetId != myPetId)
-            ? 'accepted'
-            : (existing?.status ?? 'pending');
-
-    final data = {
-      'petAId': pair.petAId,
-      'petAName': petAName,
-      'petBId': pair.petBId,
-      'petBName': petBName,
-      'participantPetIds': [pair.petAId, pair.petBId],
-      'status': nextStatus,
-      'requestedByPetId': existing?.requestedByPetId ?? myPetId,
-      'updatedAt': DateTime.now().toUtc().toIso8601String(),
-    };
-
     if (_firestore != null) {
-      await _firestore!.collection('park_friendships').doc(pair.pairKey).set(data);
+      final docRef = _firestore!.collection('park_friendships').doc(pair.pairKey);
+      return _firestore!.runTransaction<ParkFriendship>((tx) async {
+        final snap = await tx.get(docRef);
+        final existing = (snap.exists && snap.data() != null)
+            ? ParkFriendship.fromMap(snap.data()!, snap.id)
+            : null;
+        final nextStatus =
+            (existing != null && existing.isPending && existing.requestedByPetId != myPetId)
+                ? 'accepted'
+                : (existing?.status ?? 'pending');
+        final data = {
+          'petAId': pair.petAId,
+          'petAName': petAName,
+          'petBId': pair.petBId,
+          'petBName': petBName,
+          'participantPetIds': [pair.petAId, pair.petBId],
+          'status': nextStatus,
+          'requestedByPetId': existing?.requestedByPetId ?? myPetId,
+          'updatedAt': DateTime.now().toUtc().toIso8601String(),
+        };
+        tx.set(docRef, data);
+        return ParkFriendship.fromMap(data, pair.pairKey);
+      });
     } else {
+      final existing = _mockStore[pair.pairKey];
+      final nextStatus =
+          (existing != null && existing.isPending && existing.requestedByPetId != myPetId)
+              ? 'accepted'
+              : (existing?.status ?? 'pending');
+      final data = {
+        'petAId': pair.petAId,
+        'petAName': petAName,
+        'petBId': pair.petBId,
+        'petBName': petBName,
+        'participantPetIds': [pair.petAId, pair.petBId],
+        'status': nextStatus,
+        'requestedByPetId': existing?.requestedByPetId ?? myPetId,
+        'updatedAt': DateTime.now().toUtc().toIso8601String(),
+      };
       _mockStore[pair.pairKey] = ParkFriendship.fromMap(data, pair.pairKey);
+      return ParkFriendship.fromMap(data, pair.pairKey);
     }
-    return ParkFriendship.fromMap(data, pair.pairKey);
   }
 
   Future<void> acceptRequest(String pairKey) async {

@@ -29,6 +29,13 @@
             {
               "client_id": "759265755482-950lqjskc6q9s3rk1hta8fqufumrm6gd.apps.googleusercontent.com",
               "client_type": 3
+            },
+            {
+              "client_id": "759265755482-3pojn06fsj3nsk7dfsgvhiv3988a9qnm.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.garabu"
+              }
             }
           ]
         }
@@ -42,6 +49,14 @@
         }
       },
       "oauth_client": [
+        {
+          "client_id": "759265755482-bsv4vdhqrukfui6trdgii6fi0e74glmg.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.garabu.app",
+            "certificate_hash": "fa9207278e5ace3685e9f30e1f3711082ac8fe4a"
+          }
+        },
         {
           "client_id": "759265755482-950lqjskc6q9s3rk1hta8fqufumrm6gd.apps.googleusercontent.com",
           "client_type": 3
@@ -58,6 +73,13 @@
             {
               "client_id": "759265755482-950lqjskc6q9s3rk1hta8fqufumrm6gd.apps.googleusercontent.com",
               "client_type": 3
+            },
+            {
+              "client_id": "759265755482-3pojn06fsj3nsk7dfsgvhiv3988a9qnm.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.garabu"
+              }
             }
           ]
         }

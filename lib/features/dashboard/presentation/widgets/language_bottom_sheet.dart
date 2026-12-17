@@ -43,6 +43,7 @@ class _LanguageBottomSheetState extends ConsumerState<LanguageBottomSheet> {
 
     final petRepo = ref.read(petRepositoryProvider);
     await petRepo.addCustomPhrase(petId: widget.pet.id, phrase: text);
+    if (!mounted) return;
     _textController.clear();
     _focusNode.unfocus();
     setState(() {});
@@ -51,6 +52,7 @@ class _LanguageBottomSheetState extends ConsumerState<LanguageBottomSheet> {
   Future<void> _removePhrase(String phrase) async {
     final petRepo = ref.read(petRepositoryProvider);
     await petRepo.removeCustomPhrase(petId: widget.pet.id, phrase: phrase);
+    if (!mounted) return;
     setState(() {});
   }
 
@@ -94,47 +96,30 @@ class _LanguageBottomSheetState extends ConsumerState<LanguageBottomSheet> {
 
           // Encabezado
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: GarabuTheme.primaryBrown.withValues(alpha: 0.1),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.record_voice_over_rounded,
-                      color: GarabuTheme.primaryBrown,
-                      size: 22,
-                    ),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: GarabuTheme.primaryBrown.withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.record_voice_over_rounded,
+                  color: GarabuTheme.primaryBrown,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  s.tr('Frases de ${pet.name}', "${pet.name}'s Phrases"),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: GarabuTheme.deepEspresso,
                   ),
-                  const SizedBox(width: 10),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        s.tr('Enseñar lenguaje a ${pet.name}', 'Teach ${pet.name} phrases'),
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                          color: GarabuTheme.deepEspresso,
-                        ),
-                      ),
-                      Text(
-                        s.tr(
-                          'Frases que dirá al comer o ser acariciado',
-                          'Phrases it says when eating or being petted',
-                        ),
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: GarabuTheme.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
               IconButton(
                 icon: const Icon(Icons.close_rounded, color: GarabuTheme.textSecondary),

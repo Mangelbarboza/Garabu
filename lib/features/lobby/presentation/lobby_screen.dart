@@ -45,22 +45,28 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
         user1Id: user.id,
         user1Name: user.name,
       );
-      setState(() {
-        _createdCouple = couple;
-      });
+      if (mounted) {
+        setState(() {
+          _createdCouple = couple;
+        });
+      }
       try {
         await ref.read(authRepositoryProvider).updateUserCoupleId(user.id, couple.id);
       } catch (e) {
         debugPrint('Error silencioso en updateUserCoupleId: $e');
       }
     } catch (e) {
-      setState(() {
-        _errorMessage = e.toString().replaceAll('Exception:', '').trim();
-      });
+      if (mounted) {
+        setState(() {
+          _errorMessage = e.toString().replaceAll('Exception:', '').trim();
+        });
+      }
     } finally {
-      setState(() {
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -152,9 +158,11 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
         }
       }
     } catch (e) {
-      setState(() {
-        _errorMessage = e.toString().replaceAll('Exception:', '').trim();
-      });
+      if (mounted) {
+        setState(() {
+          _errorMessage = e.toString().replaceAll('Exception:', '').trim();
+        });
+      }
     } finally {
       if (mounted) {
         setState(() {

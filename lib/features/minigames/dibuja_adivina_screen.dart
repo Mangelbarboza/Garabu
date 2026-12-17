@@ -173,6 +173,7 @@ class _DibujaAdivinaScreenState extends ConsumerState<DibujaAdivinaScreen> {
       };
     }).toList();
 
+    final nowIso = DateTime.now().toIso8601String();
     final pinturilloData = {
       'drawingId': 'pinturillo_${DateTime.now().millisecondsSinceEpoch}',
       'artistId': currentUserId,
@@ -180,7 +181,8 @@ class _DibujaAdivinaScreenState extends ConsumerState<DibujaAdivinaScreen> {
       'word': _currentWord,
       'strokes': strokesData,
       'status': 'waiting_guess',
-      'createdAt': DateTime.now().toIso8601String(),
+      'createdAt': nowIso,
+      'timestamp': nowIso,
     };
 
     await ref.read(lobbyRepositoryProvider).updateActivePinturillo(
@@ -201,6 +203,7 @@ class _DibujaAdivinaScreenState extends ConsumerState<DibujaAdivinaScreen> {
   }
 
   void _onCheckGuess(String targetWord) async {
+    if (_hasGuessedCorrectly) return;
     final text = _guessController.text.trim().toUpperCase();
     if (text.isEmpty) return;
 
@@ -212,25 +215,28 @@ class _DibujaAdivinaScreenState extends ConsumerState<DibujaAdivinaScreen> {
     if (text == targetWord.toUpperCase()) {
       setState(() => _hasGuessedCorrectly = true);
 
-      // Recompensas al adivinar
+      // Recompensas atómicas al adivinar (sin posibilidad de doble cobro)
       final petRepo = ref.read(petRepositoryProvider);
-      await petRepo.addCoins(petId: widget.pet.id, amount: 25);
+      await petRepo.awardPrizeCoins(petId: widget.pet.id, coinsDelta: 25, expDelta: 50);
       await petRepo.petAnimal(petId: widget.pet.id);
-      await petRepo.addExperience(petId: widget.pet.id, expDelta: 50);
 
       if (widget.couple != null) {
         final currentUserId = ref.read(currentUserProvider)?.id ?? widget.couple!.user1Id;
-        await ref.read(lobbyRepositoryProvider).recordGameScore(
+        final lobbyRepo = ref.read(lobbyRepositoryProvider);
+        await lobbyRepo.recordGameScore(
               coupleId: widget.couple!.id,
               gameKey: 'dibuja_adivina',
               userId: currentUserId,
               score: 50,
+              incrementBy: 1,
             );
 
-        // Actualizar estado de pinturillo
-        final updatedData = Map<String, dynamic>.from(widget.couple?.activePinturillo ?? {});
+        // Actualizar estado de pinturillo usando el snapshot más reciente
+        final latestCouple =
+            ref.read(currentCoupleProvider(widget.couple!.id)).value ?? widget.couple;
+        final updatedData = Map<String, dynamic>.from(latestCouple?.activePinturillo ?? {});
         updatedData['status'] = 'guessed';
-        await ref.read(lobbyRepositoryProvider).updateActivePinturillo(
+        await lobbyRepo.updateActivePinturillo(
               coupleId: widget.couple!.id,
               pinturilloData: updatedData,
             );

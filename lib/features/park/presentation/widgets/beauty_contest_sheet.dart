@@ -192,7 +192,7 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
         .read(beautyContestRepositoryProvider)
         .markPrizeClaimed(_prevWeekId, widget.pet.id);
     if (claimed) {
-      await ref.read(petRepositoryProvider).applyMinigameOutcome(
+      await ref.read(petRepositoryProvider).awardPrizeCoins(
             petId: widget.pet.id,
             coinsDelta: prize,
             expDelta: 120,

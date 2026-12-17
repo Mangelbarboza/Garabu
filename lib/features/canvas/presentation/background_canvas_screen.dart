@@ -81,13 +81,31 @@ class _BackgroundCanvasScreenState extends ConsumerState<BackgroundCanvasScreen>
   }
 
   Future<void> _showTemplatePicker() async {
+    final ownedAssets = widget.pet.backgroundSlots
+        .whereType<String>()
+        .where((url) => url.startsWith('asset:'))
+        .map((url) => url.substring(6))
+        .toSet();
+    final unlockedTemplates =
+        kCatalogBackgrounds.where((bg) => ownedAssets.contains(bg.assetPath)).toList();
+
+    if (unlockedTemplates.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Compra un fondo en la Tienda para poder usarlo como plantilla aquí.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
     final chosen = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: GarabuTheme.paperWhite,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: const Text(
-          'Cargar Boceto Base',
+          'Mis Fondos Comprados',
           style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.bold,
@@ -98,10 +116,10 @@ class _BackgroundCanvasScreenState extends ConsumerState<BackgroundCanvasScreen>
           width: double.maxFinite,
           child: ListView.separated(
             shrinkWrap: true,
-            itemCount: kCatalogBackgrounds.length,
+            itemCount: unlockedTemplates.length,
             separatorBuilder: (_, __) => const Divider(height: 1),
             itemBuilder: (ctx, i) {
-              final bg = kCatalogBackgrounds[i];
+              final bg = unlockedTemplates[i];
               return ListTile(
                 leading: ClipRRect(
                   borderRadius: BorderRadius.circular(8),

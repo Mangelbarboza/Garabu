@@ -63,43 +63,47 @@ class _ClothesCanvasScreenState extends ConsumerState<ClothesCanvasScreen> {
     final controller = TextEditingController(
       text: widget.initialGarmentName ?? 'Prenda #$defaultIndex',
     );
-    return showDialog<String>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: GarabuTheme.cardSurface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(
-          widget.editingGarmentId != null ? 'Editar Prenda 👗' : 'Nueva Prenda 👗',
-          style: const TextStyle(color: GarabuTheme.deepEspresso, fontWeight: FontWeight.bold),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Nombra tu creación:', style: TextStyle(color: GarabuTheme.textSecondary, fontSize: 13)),
-            const SizedBox(height: 10),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              decoration: const InputDecoration(
-                hintText: 'Ej. Sombrero, Bufanda...',
+    try {
+      return await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: GarabuTheme.cardSurface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text(
+            widget.editingGarmentId != null ? 'Editar Prenda' : 'Nueva Prenda',
+            style: const TextStyle(color: GarabuTheme.deepEspresso, fontWeight: FontWeight.bold),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: controller,
+                autofocus: true,
+                maxLength: 28,
+                decoration: const InputDecoration(
+                  hintText: 'Ej. Sombrero, Bufanda...',
+                  counterText: '',
+                ),
               ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(null),
+              child: const Text('Cancelar', style: TextStyle(color: GarabuTheme.textSecondary)),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+              child: const Text('Guardar'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(null),
-            child: const Text('Cancelar', style: TextStyle(color: GarabuTheme.textSecondary)),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: const Text('Guardar'),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      controller.dispose();
+    }
   }
 
   Future<void> _finishClothes(PetModel pet) async {
@@ -138,11 +142,14 @@ class _ClothesCanvasScreenState extends ConsumerState<ClothesCanvasScreen> {
             newName: name,
           );
         } else {
+          final maxSlots = kMaxClosetSlots +
+              (widget.couple.claimedStreakMilestones.contains(14) ? 2 : 0);
           await petRepo.addGarment(
             petId: pet.id,
             coupleId: widget.couple.id,
             clothesBytes: clothesBytes,
             name: name,
+            maxSlots: maxSlots,
           );
         }
 

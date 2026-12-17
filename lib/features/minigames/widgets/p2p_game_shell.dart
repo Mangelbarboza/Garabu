@@ -528,12 +528,12 @@ class P2PRoomController {
     if (_parkDuel != null) {
       await _parkDuel!.recordResult(iWon: iWon, isDraw: isDraw);
     } else if (isLiveP2P && iWon) {
-      final currentWins = couple.gameRecords['${gameKey}_$myUid'] ?? 0;
       await ref.read(lobbyRepositoryProvider).recordGameScore(
             coupleId: couple.id,
             gameKey: gameKey,
             userId: myUid,
-            score: currentWins + 1,
+            score: 1,
+            incrementBy: 1,
           );
     }
   }
@@ -1060,12 +1060,14 @@ class P2PWaitingOverlay extends StatelessWidget {
                     color: GarabuTheme.deepEspresso,
                   ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  room.errorMessage ?? 'P2P directo · 0 Firebase en partida',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary),
-                ),
+                if (room.errorMessage != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    room.errorMessage!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 12, color: GarabuTheme.textSecondary),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 Wrap(
                   spacing: 8,
@@ -1080,24 +1082,18 @@ class P2PWaitingOverlay extends StatelessWidget {
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         ),
-                        child: const Text('Volver al parquecito'),
+                        child: Text(
+                          room.ref.read(appStringsProvider).tr('Volver al parquecito', 'Back to park'),
+                        ),
                       )
                     else ...[
-                      ElevatedButton.icon(
-                        onPressed: room.startBotPractice,
-                        icon: const Icon(Icons.smart_toy_outlined, size: 16),
-                        label: const Text('Jugar con Bot'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFFF8F00),
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        ),
-                      ),
                       if (isErr || room.state == P2PConnectionState.waitingForPartner)
                         OutlinedButton.icon(
                           onPressed: room.connect,
                           icon: const Icon(Icons.refresh_rounded, size: 16),
-                          label: const Text('Reintentar'),
+                          label: Text(
+                            room.ref.read(appStringsProvider).tr('Reintentar', 'Retry'),
+                          ),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: GarabuTheme.primaryBrown,
                             side: const BorderSide(color: GarabuTheme.primaryBrown),
@@ -1111,7 +1107,9 @@ class P2PWaitingOverlay extends StatelessWidget {
                           side: const BorderSide(color: GarabuTheme.warmSand),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         ),
-                        child: const Text('Volver'),
+                        child: Text(
+                          room.ref.read(appStringsProvider).tr('Volver', 'Back'),
+                        ),
                       ),
                     ],
                   ],

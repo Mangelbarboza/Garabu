@@ -336,26 +336,28 @@ class BeautyContestRepository {
           .doc(weekId)
           .collection('entries')
           .doc(petId);
-      final existing = await ref.get();
-      if (existing.exists) {
-        await ref.update({
-          'petName': petName,
-          'owners': owners,
-          'spriteBase64': spriteBase64,
-          'updatedAt': DateTime.now().toUtc().toIso8601String(),
-        });
-      } else {
-        await ref.set({
-          'petId': petId,
-          'petName': petName,
-          'owners': owners,
-          'spriteBase64': spriteBase64,
-          'likes': 0,
-          'dislikes': 0,
-          'prizeClaimed': false,
-          'submittedAt': DateTime.now().toUtc().toIso8601String(),
-        });
-      }
+      await _firestore!.runTransaction((tx) async {
+        final existing = await tx.get(ref);
+        if (existing.exists) {
+          tx.update(ref, {
+            'petName': petName,
+            'owners': owners,
+            'spriteBase64': spriteBase64,
+            'updatedAt': DateTime.now().toUtc().toIso8601String(),
+          });
+        } else {
+          tx.set(ref, {
+            'petId': petId,
+            'petName': petName,
+            'owners': owners,
+            'spriteBase64': spriteBase64,
+            'likes': 0,
+            'dislikes': 0,
+            'prizeClaimed': false,
+            'submittedAt': DateTime.now().toUtc().toIso8601String(),
+          });
+        }
+      });
     } else {
       final weekMap = _mockEntries.putIfAbsent(weekId, () => {});
       final prev = weekMap[petId];
