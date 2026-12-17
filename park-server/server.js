@@ -20,8 +20,448 @@ const rooms = new Map();
 const pendingInvites = new Map(); // inviteId -> { inviteId, roomNumber, fromPetId, fromName, fromSocket, targetPetId, gameKey, timer }
 const activeDuels = new Map(); // duelId -> { duelId, gameKey, hostPetId, hostName, hostSocket, guestPetId, guestName, guestSocket }
 const lobbies2v2 = new Map(); // lobbyId -> { lobbyId, roomNumber, gameKey, hostSocket, slots: [slot0..3], pendingInvites: Map }
-const coupleRooms = new Map(); // roomKey (coupleId:gameKey) -> { host: { ws, userId, name }, guest: { ws, userId, name } | null }
+const coupleRooms = new Map(); // roomKey (coupleId:gameKey) -> { gameKey, host, guest, sim? }
 const CHAT_BUBBLE_TTL_MS = 5500;
+const SIM_FRUITS = ['manzana', 'naranja', 'pera', 'pina', 'banano', 'uva'];
+
+function randomSimFruit() {
+  return SIM_FRUITS[Math.floor(Math.random() * SIM_FRUITS.length)];
+}
+
+function stopGameSim(sim) {
+  if (sim && sim.timer) {
+    clearInterval(sim.timer);
+    sim.timer = null;
+  }
+}
+
+/**
+ * Física autoritativa en servidor para Garabu Hockey 1v1 (30 Hz, 2 subpasos = 60 FPS reales).
+ * Elimina el doble viaje Invitado -> Render -> Host -> Render -> Invitado.
+ */
+function createHockey1v1Sim(broadcastPayload) {
+  const PUCK_R = 0.052;
+  const MALLET_R = 0.088;
+  const WIN_SCORE = 7;
+
+  const st = {
+    puckX: 0.5,
+    puckY: 0.5,
+    puckVx: 0.0,
+    puckVy: 0.011,
+    puckAngle: 0.0,
+    hostX: 0.5,
+    hostY: 0.82,
+    hostVx: 0.0,
+    hostVy: 0.0,
+    hostTargetX: 0.5,
+    hostTargetY: 0.82,
+    guestX: 0.5,
+    guestY: 0.18,
+    guestVx: 0.0,
+    guestVy: 0.0,
+    guestTargetX: 0.5,
+    guestTargetY: 0.18,
+    hostScore: 0,
+    guestScore: 0,
+    fruitKey: randomSimFruit(),
+    finished: false,
+    timer: null,
+  };
+
+  function resetPuck(towardHost) {
+    st.puckX = 0.5;
+    st.puckY = towardHost ? 0.56 : 0.44;
+    st.puckVx = 0.0;
+    st.puckVy = towardHost ? 0.008 : -0.008;
+    st.puckAngle = 0.0;
+    st.fruitKey = randomSimFruit();
+  }
+
+  function resolveMallet(mx, my, mvx, mvy, speedScale) {
+    const dx = st.puckX - mx;
+    const dy = st.puckY - my;
+    const distSq = dx * dx + dy * dy;
+    const minDist = PUCK_R + MALLET_R;
+    if (distSq >= minDist * minDist) return false;
+    const dist = Math.max(Math.sqrt(distSq), 0.0001);
+    const nx = dx / dist;
+    const ny = dy / dist;
+    st.puckX = Math.max(PUCK_R, Math.min(1 - PUCK_R, mx + nx * (minDist + 0.002)));
+    st.puckY = Math.max(PUCK_R, Math.min(1 - PUCK_R, my + ny * (minDist + 0.002)));
+
+    const rvx = st.puckVx - mvx;
+    const rvy = st.puckVy - mvy;
+    const velAlongNormal = rvx * nx + rvy * ny;
+    if (velAlongNormal < 0) {
+      const impulse = -1.88 * velAlongNormal;
+      st.puckVx += impulse * nx + mvx * 0.55;
+      st.puckVy += impulse * ny + mvy * 0.55;
+    } else {
+      st.puckVx += nx * 0.012 + mvx * 0.45;
+      st.puckVy += ny * 0.012 + mvy * 0.45;
+    }
+    const postSp = Math.sqrt(st.puckVx * st.puckVx + st.puckVy * st.puckVy);
+    const minPush = 0.014 * speedScale;
+    if (postSp < 0.012 * speedScale) {
+      st.puckVx = nx * minPush;
+      st.puckVy = ny * minPush;
+    }
+    return true;
+  }
+
+  function stepOnce() {
+    const totalGoals = st.hostScore + st.guestScore;
+    const chaos = totalGoals >= 10 ? 3 : totalGoals >= 7 ? 2 : totalGoals >= 4 ? 1 : 0;
+    const speedScale = 1.0 + chaos * 0.09;
+
+    const prevHx = st.hostX;
+    const prevHy = st.hostY;
+    st.hostX += (st.hostTargetX - st.hostX) * 0.65;
+    st.hostY += (st.hostTargetY - st.hostY) * 0.65;
+    st.hostVx = Math.max(-0.048, Math.min(0.048, st.hostX - prevHx));
+    st.hostVy = Math.max(-0.048, Math.min(0.048, st.hostY - prevHy));
+
+    const prevGx = st.guestX;
+    const prevGy = st.guestY;
+    st.guestX += (st.guestTargetX - st.guestX) * 0.65;
+    st.guestY += (st.guestTargetY - st.guestY) * 0.65;
+    st.guestVx = Math.max(-0.048, Math.min(0.048, st.guestX - prevGx));
+    st.guestVy = Math.max(-0.048, Math.min(0.048, st.guestY - prevGy));
+
+    st.puckX += st.puckVx;
+    st.puckY += st.puckVy;
+    st.puckVx *= 0.992;
+    st.puckVy *= 0.992;
+    st.puckAngle += st.puckVx * 10 + st.puckVy * 6;
+
+    const sp = Math.sqrt(st.puckVx * st.puckVx + st.puckVy * st.puckVy);
+    const maxSpeed = 0.036 * speedScale;
+    if (sp > maxSpeed) {
+      st.puckVx = (st.puckVx / sp) * maxSpeed;
+      st.puckVy = (st.puckVy / sp) * maxSpeed;
+    }
+
+    if (st.puckX < PUCK_R) {
+      st.puckX = PUCK_R;
+      st.puckVx = Math.abs(st.puckVx) * 0.94;
+    } else if (st.puckX > 1 - PUCK_R) {
+      st.puckX = 1 - PUCK_R;
+      st.puckVx = -Math.abs(st.puckVx) * 0.94;
+    }
+
+    const inGoalX = st.puckX >= 0.27 && st.puckX <= 0.73;
+    let goalScoredBy = 0;
+    if (st.puckY - PUCK_R < 0) {
+      if (inGoalX) {
+        if (st.puckY < -0.02) {
+          st.hostScore += 1;
+          goalScoredBy = 1;
+        }
+      } else {
+        st.puckY = PUCK_R;
+        st.puckVy = Math.abs(st.puckVy) * 0.94;
+      }
+    } else if (st.puckY + PUCK_R > 1) {
+      if (inGoalX) {
+        if (st.puckY > 1.02) {
+          st.guestScore += 1;
+          goalScoredBy = 2;
+        }
+      } else {
+        st.puckY = 1 - PUCK_R;
+        st.puckVy = -Math.abs(st.puckVy) * 0.94;
+      }
+    }
+
+    const nearLeft = st.puckX < PUCK_R + 0.055;
+    const nearRight = st.puckX > 1 - PUCK_R - 0.055;
+    const nearTop = st.puckY < PUCK_R + 0.055;
+    const nearBottom = st.puckY > 1 - PUCK_R - 0.055;
+    if ((nearLeft || nearRight) && (nearTop || nearBottom)) {
+      const cSp = Math.sqrt(st.puckVx * st.puckVx + st.puckVy * st.puckVy);
+      if (cSp < 0.0045) {
+        st.puckVx += nearLeft ? 0.0042 : -0.0042;
+        st.puckVy += nearTop ? 0.0042 : -0.0042;
+      }
+    }
+
+    const hitA = resolveMallet(st.hostX, st.hostY, st.hostVx, st.hostVy, speedScale);
+    const hitB = resolveMallet(st.guestX, st.guestY, st.guestVx, st.guestVy, speedScale);
+
+    if (goalScoredBy !== 0) {
+      if (st.hostScore >= WIN_SCORE || st.guestScore >= WIN_SCORE) {
+        st.finished = true;
+      } else {
+        resetPuck(goalScoredBy === 2);
+      }
+    }
+    return { hit: hitA || hitB, goalScoredBy };
+  }
+
+  function emitSnapshot(hit = false) {
+    broadcastPayload({
+      t: 'sv',
+      px: Number(st.puckX.toFixed(4)),
+      py: Number(st.puckY.toFixed(4)),
+      vx: Number(st.puckVx.toFixed(4)),
+      vy: Number(st.puckVy.toFixed(4)),
+      pa: Number(st.puckAngle.toFixed(2)),
+      hx: Number(st.hostX.toFixed(4)),
+      hy: Number(st.hostY.toFixed(4)),
+      gx: Number(st.guestX.toFixed(4)),
+      gy: Number(st.guestY.toFixed(4)),
+      s1: st.hostScore,
+      s2: st.guestScore,
+      f: st.fruitKey,
+      ...(hit ? { hit: 1 } : {}),
+    });
+  }
+
+  st.handleInput = (isHost, msg) => {
+    if (!msg || typeof msg !== 'object') return false;
+    if (msg.t === 'in' || msg.t === 'p') {
+      const nx = Math.max(0.09, Math.min(0.91, Number(msg.x) || 0.5));
+      if (isHost) {
+        st.hostTargetX = nx;
+        st.hostTargetY = Math.max(0.55, Math.min(0.93, Number(msg.y) || 0.82));
+      } else {
+        st.guestTargetX = nx;
+        st.guestTargetY = Math.max(0.07, Math.min(0.45, Number(msg.y) || 0.18));
+      }
+      return true;
+    }
+    if (msg.t === 'r') {
+      st.hostScore = 0;
+      st.guestScore = 0;
+      st.finished = false;
+      st.hostX = st.hostTargetX = 0.5;
+      st.hostY = st.hostTargetY = 0.82;
+      st.guestX = st.guestTargetX = 0.5;
+      st.guestY = st.guestTargetY = 0.18;
+      resetPuck(true);
+      emitSnapshot(false);
+      return true;
+    }
+    return false;
+  };
+
+  st.timer = setInterval(() => {
+    if (st.finished) return;
+    const e1 = stepOnce();
+    const e2 = st.finished ? { hit: false, goalScoredBy: 0 } : stepOnce();
+    emitSnapshot(e1.hit || e2.hit);
+  }, 33);
+  if (st.timer.unref) st.timer.unref();
+
+  return st;
+}
+
+/**
+ * Física autoritativa en servidor para Hockey Dobles 2v2 (4 mazos, 30 Hz).
+ */
+function createHockey2v2Sim(broadcastPayload) {
+  const st = {
+    mx: [0.30, 0.70, 0.30, 0.70],
+    my: [0.80, 0.80, 0.20, 0.20],
+    tx: [0.30, 0.70, 0.30, 0.70],
+    ty: [0.80, 0.80, 0.20, 0.20],
+    mvx: [0, 0, 0, 0],
+    mvy: [0, 0, 0, 0],
+    puckX: 0.5,
+    puckY: 0.5,
+    puckVx: 0.0,
+    puckVy: 0.009,
+    scoreA: 0,
+    scoreB: 0,
+    fruitKey: randomSimFruit(),
+    finished: false,
+    timer: null,
+  };
+
+  function resetPuck(toBottom) {
+    st.puckX = 0.5;
+    st.puckY = toBottom ? 0.60 : 0.40;
+    st.puckVx = 0;
+    st.puckVy = 0;
+    st.fruitKey = randomSimFruit();
+  }
+
+  function stepOnce() {
+    for (let i = 0; i < 4; i++) {
+      const px = st.mx[i];
+      const py = st.my[i];
+      st.mx[i] += (st.tx[i] - st.mx[i]) * 0.65;
+      st.my[i] += (st.ty[i] - st.my[i]) * 0.65;
+      st.mvx[i] = Math.max(-0.04, Math.min(0.04, st.mx[i] - px));
+      st.mvy[i] = Math.max(-0.04, Math.min(0.04, st.my[i] - py));
+    }
+
+    st.puckX += st.puckVx;
+    st.puckY += st.puckVy;
+    st.puckVx *= 0.992;
+    st.puckVy *= 0.992;
+
+    if (st.puckX < 0.06) {
+      st.puckX = 0.06;
+      st.puckVx = Math.abs(st.puckVx) * 0.92;
+    } else if (st.puckX > 0.94) {
+      st.puckX = 0.94;
+      st.puckVx = -Math.abs(st.puckVx) * 0.92;
+    }
+
+    const inGoal = st.puckX >= 0.28 && st.puckX <= 0.72;
+    if (st.puckY < 0.05) {
+      if (inGoal) {
+        st.scoreA += 1;
+        resetPuck(false);
+      } else {
+        st.puckY = 0.05;
+        st.puckVy = Math.abs(st.puckVy) * 0.92;
+      }
+    } else if (st.puckY > 0.95) {
+      if (inGoal) {
+        st.scoreB += 1;
+        resetPuck(true);
+      } else {
+        st.puckY = 0.95;
+        st.puckVy = -Math.abs(st.puckVy) * 0.92;
+      }
+    }
+
+    let hit = false;
+    const hitDist = 0.115;
+    for (let i = 0; i < 4; i++) {
+      const dx = st.puckX - st.mx[i];
+      const dy = st.puckY - st.my[i];
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist > 0.0001 && dist < hitDist) {
+        const nx = dx / dist;
+        const ny = dy / dist;
+        st.puckX = st.mx[i] + nx * (hitDist + 0.005);
+        st.puckY = st.my[i] + ny * (hitDist + 0.005);
+        st.puckVx = Math.max(-0.042, Math.min(0.042, nx * 0.018 + st.mvx[i] * 0.9));
+        st.puckVy = Math.max(-0.042, Math.min(0.042, ny * 0.018 + st.mvy[i] * 0.9));
+        hit = true;
+      }
+    }
+    if (st.scoreA >= 7 || st.scoreB >= 7) st.finished = true;
+    return hit;
+  }
+
+  st.handleSlotInput = (slot, msg) => {
+    if (!msg || msg.t !== 'p' || slot < 0 || slot > 3) return false;
+    st.tx[slot] = Math.max(0.09, Math.min(0.91, Number(msg.x) || st.tx[slot]));
+    st.ty[slot] = Math.max(
+      slot < 2 ? 0.54 : 0.08,
+      Math.min(slot < 2 ? 0.92 : 0.46, Number(msg.y) || st.ty[slot])
+    );
+    return true;
+  };
+
+  st.timer = setInterval(() => {
+    if (st.finished) return;
+    const h1 = stepOnce();
+    const h2 = st.finished ? false : stepOnce();
+    broadcastPayload({
+      t: 's',
+      srv: 1,
+      px: Number(st.puckX.toFixed(4)),
+      py: Number(st.puckY.toFixed(4)),
+      vx: Number(st.puckVx.toFixed(4)),
+      vy: Number(st.puckVy.toFixed(4)),
+      mx: st.mx.map((v) => Number(v.toFixed(3))),
+      my: st.my.map((v) => Number(v.toFixed(3))),
+      a: st.scoreA,
+      b: st.scoreB,
+      f: st.fruitKey,
+      ...(h1 || h2 ? { hit: 1 } : {}),
+    });
+  }, 33);
+  if (st.timer.unref) st.timer.unref();
+
+  return st;
+}
+
+/**
+ * Física autoritativa en servidor para Guerra Frutal 2v2 (30 Hz).
+ */
+function createGuerraFrutas2v2Sim(broadcastPayload) {
+  const st = {
+    px: [0.30, 0.70, 0.30, 0.70],
+    lastShotAt: [0, 0, 0, 0],
+    shots: [],
+    scoreA: 0,
+    scoreB: 0,
+    finished: false,
+    timer: null,
+  };
+
+  st.handleSlotInput = (slot, msg) => {
+    if (!msg || slot < 0 || slot > 3) return false;
+    if (msg.t === 'mv') {
+      st.px[slot] = Math.max(0.10, Math.min(0.90, Number(msg.x) || st.px[slot]));
+      return true;
+    }
+    if (msg.t === 'sh') {
+      const now = Date.now();
+      if (now - st.lastShotAt[slot] >= 280 && st.shots.length < 24) {
+        st.lastShotAt[slot] = now;
+        const fromA = slot < 2;
+        st.shots.push({
+          x: st.px[slot],
+          y: fromA ? 0.80 : 0.20,
+          vy: fromA ? -0.022 : 0.022,
+          fromTeamA: fromA,
+          fruitKey: randomSimFruit(),
+        });
+      }
+      return true;
+    }
+    return false;
+  };
+
+  st.timer = setInterval(() => {
+    if (st.finished) return;
+    let hitEvent = 0;
+    const nextShots = [];
+    for (const s of st.shots) {
+      s.y += s.vy * 1.65;
+      if (s.y < 0.04 || s.y > 0.96) continue;
+      if (s.fromTeamA && s.y <= 0.22 && s.y >= 0.10) {
+        if (Math.abs(s.x - st.px[2]) < 0.11 || Math.abs(s.x - st.px[3]) < 0.11) {
+          st.scoreA += 1;
+          hitEvent = 1;
+          continue;
+        }
+      } else if (!s.fromTeamA && s.y >= 0.78 && s.y <= 0.90) {
+        if (Math.abs(s.x - st.px[0]) < 0.11 || Math.abs(s.x - st.px[1]) < 0.11) {
+          st.scoreB += 1;
+          hitEvent = 2;
+          continue;
+        }
+      }
+      nextShots.push(s);
+    }
+    st.shots = nextShots;
+    if (st.scoreA >= 12 || st.scoreB >= 12) st.finished = true;
+
+    broadcastPayload({
+      t: 'st',
+      srv: 1,
+      px: st.px.map((v) => Number(v.toFixed(3))),
+      sh: st.shots
+        .slice(0, 18)
+        .map((s) => [Number(s.x.toFixed(3)), Number(s.y.toFixed(3)), s.fromTeamA ? 1 : 0, s.fruitKey]),
+      a: st.scoreA,
+      b: st.scoreB,
+      ...(hitEvent ? { hit: hitEvent } : {}),
+    });
+  }, 33);
+  if (st.timer.unref) st.timer.unref();
+
+  return st;
+}
 
 function clampCoord(value, fallback = 0.5) {
   const n = Number(value);
@@ -370,6 +810,7 @@ function cleanupLobbiesForSocket(ws) {
 function endDuelAndNotify(duelId, exceptWs = null) {
   const duel = activeDuels.get(duelId);
   if (!duel) return;
+  stopGameSim(duel.sim);
   activeDuels.delete(duelId);
   for (const sock of duel.playerSockets.keys()) {
     if (sock !== exceptWs) sendJson(sock, { t: 'duel_ended', duelId });
@@ -389,12 +830,14 @@ function cleanupCoupleRoomForSocket(ws) {
   if (!cRoom) return;
 
   if (cRoom.host && cRoom.host.ws === ws) {
+    stopGameSim(cRoom.sim);
     if (cRoom.guest && cRoom.guest.ws && cRoom.guest.ws.readyState === ws.OPEN) {
       cRoom.guest.ws._coupleRoomKey = null;
       sendJson(cRoom.guest.ws, { t: 'couple_peer_left', roomKey });
     }
     coupleRooms.delete(roomKey);
   } else if (cRoom.guest && cRoom.guest.ws === ws) {
+    stopGameSim(cRoom.sim);
     if (cRoom.host && cRoom.host.ws && cRoom.host.ws.readyState === ws.OPEN) {
       cRoom.host.ws._coupleRoomKey = null;
       sendJson(cRoom.host.ws, { t: 'couple_peer_left', roomKey });
@@ -551,6 +994,7 @@ wss.on('connection', (ws) => {
     if (msg.t === 'couple_join') {
       cleanupCoupleRoomForSocket(ws);
       const roomKey = sanitizeText(String(msg.roomKey || ''), 120);
+      const gameKey = sanitizeText(String(msg.gameKey || ''), 48);
       const userId = sanitizeText(String(msg.userId || ''), 64);
       const name = sanitizeText(msg.name, 28) || 'Jugador';
       if (!roomKey || !userId) {
@@ -558,11 +1002,29 @@ wss.on('connection', (ws) => {
         return;
       }
 
+      const startCoupleSimIfNeeded = (cRoom) => {
+        stopGameSim(cRoom.sim);
+        cRoom.sim = null;
+        if (cRoom.gameKey === 'garabu_hockey' || roomKey.endsWith('_garabu_hockey')) {
+          cRoom.sim = createHockey1v1Sim((payload) => {
+            if (cRoom.host?.ws?.readyState === ws.OPEN) {
+              sendJson(cRoom.host.ws, { t: 'couple_msg', payload });
+            }
+            if (cRoom.guest?.ws?.readyState === ws.OPEN) {
+              sendJson(cRoom.guest.ws, { t: 'couple_msg', payload });
+            }
+          });
+        }
+      };
+
       const existing = coupleRooms.get(roomKey);
       if (!existing || !existing.host || existing.host.ws.readyState !== ws.OPEN) {
+        if (existing) stopGameSim(existing.sim);
         coupleRooms.set(roomKey, {
+          gameKey,
           host: { ws, userId, name },
           guest: null,
+          sim: null,
         });
         ws._coupleRoomKey = roomKey;
         sendJson(ws, { t: 'couple_waiting', roomKey, isHost: true });
@@ -578,6 +1040,7 @@ wss.on('connection', (ws) => {
           } catch (_) {}
         }
         existing.host = { ws, userId, name };
+        if (gameKey) existing.gameKey = gameKey;
         ws._coupleRoomKey = roomKey;
         if (existing.guest && existing.guest.ws.readyState === ws.OPEN) {
           sendJson(ws, {
@@ -592,6 +1055,7 @@ wss.on('connection', (ws) => {
             isHost: false,
             partnerName: existing.host.name,
           });
+          if (!existing.sim) startCoupleSimIfNeeded(existing);
         } else {
           sendJson(ws, { t: 'couple_waiting', roomKey, isHost: true });
         }
@@ -615,6 +1079,7 @@ wss.on('connection', (ws) => {
       }
 
       existing.guest = { ws, userId, name };
+      if (gameKey) existing.gameKey = gameKey;
       ws._coupleRoomKey = roomKey;
       sendJson(existing.host.ws, {
         t: 'couple_matched',
@@ -628,6 +1093,7 @@ wss.on('connection', (ws) => {
         isHost: false,
         partnerName: existing.host.name,
       });
+      startCoupleSimIfNeeded(existing);
       return;
     }
 
@@ -636,12 +1102,15 @@ wss.on('connection', (ws) => {
       if (!roomKey) return;
       const cRoom = coupleRooms.get(roomKey);
       if (!cRoom) return;
-      const target =
-        cRoom.host && cRoom.host.ws === ws
-          ? cRoom.guest?.ws
-          : cRoom.guest && cRoom.guest.ws === ws
-            ? cRoom.host?.ws
-            : null;
+      const isHostSocket = Boolean(cRoom.host && cRoom.host.ws === ws);
+      if (cRoom.sim && cRoom.sim.handleInput && cRoom.sim.handleInput(isHostSocket, msg.payload)) {
+        return;
+      }
+      const target = isHostSocket
+        ? cRoom.guest?.ws
+        : cRoom.guest && cRoom.guest.ws === ws
+          ? cRoom.host?.ws
+          : null;
       if (target && target.readyState === ws.OPEN) {
         sendJson(target, { t: 'couple_msg', payload: msg.payload });
       }
@@ -1001,6 +1470,20 @@ wss.on('connection', (ws) => {
         }
 
         const duelPetIds = new Set([inv.fromPetId, peer.id]);
+        const duelBroadcast = (payload) => {
+          for (const sock of playerSockets.keys()) {
+            sendJson(sock, { t: 'duel_msg', duelId, fromSlot: -1, payload });
+          }
+          for (const spec of spectatorSockets) {
+            sendJson(spec, { t: 'duel_msg', duelId, fromSlot: -1, payload });
+          }
+        };
+        const sim =
+          inv.gameKey === 'p2p_2v2_hockey'
+            ? createHockey2v2Sim(duelBroadcast)
+            : inv.gameKey === 'p2p_2v2_guerra_frutas'
+              ? createGuerraFrutas2v2Sim(duelBroadcast)
+              : null;
         activeDuels.set(duelId, {
           duelId,
           roomNumber: inv.roomNumber,
@@ -1013,6 +1496,7 @@ wss.on('connection', (ws) => {
           guestName: peer.name,
           playerSockets,
           spectatorSockets,
+          sim,
         });
         broadcastDuelStatusForPets(inv.roomNumber, duelPetIds);
 
@@ -1058,6 +1542,16 @@ wss.on('connection', (ws) => {
         }
 
         const duelPetIds = new Set([inv.fromPetId, peer.id]);
+        const duelBroadcast1v1 = (payload) => {
+          for (const sock of playerSockets.keys()) {
+            sendJson(sock, { t: 'duel_msg', duelId, fromSlot: -1, payload });
+          }
+          for (const spec of spectatorSockets) {
+            sendJson(spec, { t: 'duel_msg', duelId, fromSlot: -1, payload });
+          }
+        };
+        const sim1v1 =
+          inv.gameKey === 'garabu_hockey' ? createHockey1v1Sim(duelBroadcast1v1) : null;
         activeDuels.set(duelId, {
           duelId,
           roomNumber: inv.roomNumber,
@@ -1070,6 +1564,7 @@ wss.on('connection', (ws) => {
           guestName: peer.name,
           playerSockets,
           spectatorSockets,
+          sim: sim1v1,
         });
         broadcastDuelStatusForPets(inv.roomNumber, duelPetIds);
 
@@ -1130,6 +1625,15 @@ wss.on('connection', (ws) => {
       // Los espectadores son solo lectura: nunca pueden inyectar jugadas
       if (!duel.playerSockets.has(ws)) return;
       const fromSlot = duel.playerSockets.get(ws);
+
+      if (duel.sim) {
+        if (duel.sim.handleInput && duel.sim.handleInput(fromSlot === 0, msg.payload)) {
+          return;
+        }
+        if (duel.sim.handleSlotInput && duel.sim.handleSlotInput(fromSlot, msg.payload)) {
+          return;
+        }
+      }
 
       const relayedPayload =
         msg.payload && typeof msg.payload === 'object'
@@ -1346,6 +1850,17 @@ wss.on('connection', (ws) => {
       lobbies2v2.delete(lobbyId);
 
       const duelPetIds = new Set(lobby.slots.filter(Boolean).map((s) => s.petId));
+      const lobbyDuelBroadcast = (payload) => {
+        for (const sock of playerSockets.keys()) {
+          sendJson(sock, { t: 'duel_msg', duelId, fromSlot: -1, payload });
+        }
+      };
+      const lobbySim =
+        lobby.gameKey === 'p2p_2v2_hockey'
+          ? createHockey2v2Sim(lobbyDuelBroadcast)
+          : lobby.gameKey === 'p2p_2v2_guerra_frutas'
+            ? createGuerraFrutas2v2Sim(lobbyDuelBroadcast)
+            : null;
       activeDuels.set(duelId, {
         duelId,
         roomNumber: lobby.roomNumber,
@@ -1358,6 +1873,7 @@ wss.on('connection', (ws) => {
         guestName: teamBLabel,
         playerSockets,
         spectatorSockets: new Set(),
+        sim: lobbySim,
       });
       broadcastDuelStatusForPets(lobby.roomNumber, duelPetIds);
 

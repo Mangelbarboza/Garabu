@@ -701,6 +701,8 @@ class _P2P2v2GuerraFrutasScreenState extends ConsumerState<P2P2v2GuerraFrutasScr
   bool _finished = false;
   bool _disconnected = false;
   bool _rewardClaimed = false;
+  bool _serverAuth = false;
+  int _lastMoveSendMs = 0;
 
   bool _pickerOpen = false;
   P2PReactionType? _myReaction;
@@ -754,36 +756,58 @@ class _P2P2v2GuerraFrutasScreenState extends ConsumerState<P2P2v2GuerraFrutasScr
       }
       return;
     }
-    if (_isHost && !_finished) {
-      final fromSlot = (msg['_slot'] as num?)?.toInt() ?? 2;
-      if (t == 'mv' && fromSlot >= 0 && fromSlot < 4) {
-        _px[fromSlot] = ((msg['x'] as num?)?.toDouble() ?? _px[fromSlot]).clamp(0.10, 0.90);
-      } else if (t == 'sh' && fromSlot >= 0 && fromSlot < 4) {
-        _spawnShot(fromSlot);
-      }
-    } else if (!_isHost && t == 'st') {
+    if (t == 'st' && (msg['srv'] == 1 || !_isHost)) {
+      if (msg['srv'] == 1) _serverAuth = true;
       final rawPx = msg['px'] as List<dynamic>?;
       if (rawPx != null && rawPx.length == 4) {
         for (int i = 0; i < 4; i++) {
-          _px[i] = (rawPx[i] as num).toDouble();
+          if (i != _slot) {
+            _px[i] = (rawPx[i] as num).toDouble();
+          }
         }
       }
       final rawShots = msg['sh'] as List<dynamic>? ?? const [];
       _shots
         ..clear()
         ..addAll(rawShots.whereType<List<dynamic>>().where((e) => e.length >= 4).map((e) {
+          final fromA = e[2] == 1;
           return _FruitShot(
             x: (e[0] as num).toDouble(),
             y: (e[1] as num).toDouble(),
-            vy: 0,
-            fromTeamA: e[2] == 1,
+            vy: fromA ? -0.022 : 0.022,
+            fromTeamA: fromA,
             fruitKey: e[3].toString(),
           );
         }));
-      _scoreA = (msg['a'] as num?)?.toInt() ?? _scoreA;
-      _scoreB = (msg['b'] as num?)?.toInt() ?? _scoreB;
+      final nextA = (msg['a'] as num?)?.toInt() ?? _scoreA;
+      final nextB = (msg['b'] as num?)?.toInt() ?? _scoreB;
+      final hitEvent = (msg['hit'] as num?)?.toInt() ?? 0;
+      if (hitEvent == 1) {
+        if (_isTeamA) {
+          ref.read(audioServiceProvider).playCoin();
+        } else {
+          ref.read(audioServiceProvider).playBomb();
+        }
+      } else if (hitEvent == 2) {
+        if (!_isTeamA) {
+          ref.read(audioServiceProvider).playCoin();
+        } else {
+          ref.read(audioServiceProvider).playBomb();
+        }
+      }
+      _scoreA = nextA;
+      _scoreB = nextB;
       if (_scoreA >= 12 || _scoreB >= 12) _finishMatch();
       setState(() {});
+      return;
+    }
+    if (_isHost && !_serverAuth && !_finished) {
+      final fromSlot = (msg['_slot'] as num?)?.toInt() ?? 2;
+      if (t == 'mv' && fromSlot >= 0 && fromSlot < 4) {
+        _px[fromSlot] = ((msg['x'] as num?)?.toDouble() ?? _px[fromSlot]).clamp(0.10, 0.90);
+      } else if (t == 'sh' && fromSlot >= 0 && fromSlot < 4) {
+        _spawnShot(fromSlot);
+      }
     }
   }
 
@@ -800,7 +824,15 @@ class _P2P2v2GuerraFrutasScreenState extends ConsumerState<P2P2v2GuerraFrutasScr
   }
 
   void _onTick() {
-    if (!mounted || !_isHost || _finished || _disconnected) return;
+    if (!mounted || _finished || _disconnected) return;
+    if (_serverAuth) {
+      for (final s in _shots) {
+        s.y = (s.y + s.vy * 0.9).clamp(0.02, 0.98);
+      }
+      setState(() {});
+      return;
+    }
+    if (!_isHost) return;
     _frame++;
 
     for (final s in _shots) {
@@ -876,7 +908,9 @@ class _P2P2v2GuerraFrutasScreenState extends ConsumerState<P2P2v2GuerraFrutasScr
     final nx = (localX / width).clamp(0.10, 0.90);
     final worldX = _isTeamA ? nx : (1.0 - nx);
     _px[_slot] = worldX;
-    if (!_isHost) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (nowMs - _lastMoveSendMs >= 24) {
+      _lastMoveSendMs = nowMs;
       _session?.send({'t': 'mv', 'x': double.parse(worldX.toStringAsFixed(3))});
     }
   }
@@ -887,10 +921,10 @@ class _P2P2v2GuerraFrutasScreenState extends ConsumerState<P2P2v2GuerraFrutasScr
     if (now.difference(_lastShotAt).inMilliseconds < 320) return;
     _lastShotAt = now;
     ref.read(audioServiceProvider).playTap();
-    if (_isHost) {
-      _spawnShot(_slot);
-    } else {
+    if (_serverAuth || !_isHost) {
       _session?.send({'t': 'sh'});
+    } else {
+      _spawnShot(_slot);
     }
   }
 
@@ -1091,6 +1125,10 @@ class _P2P2v2HockeyDoblesScreenState extends ConsumerState<P2P2v2HockeyDoblesScr
   double _puckY = 0.5;
   double _puckVx = 0.0;
   double _puckVy = 0.0;
+  double _netPuckX = 0.5;
+  double _netPuckY = 0.5;
+  bool _serverAuth = false;
+  int _lastPtrSendMs = 0;
   String _fruitKey = 'manzana';
   int _scoreA = 0;
   int _scoreB = 0;
@@ -1152,25 +1190,35 @@ class _P2P2v2HockeyDoblesScreenState extends ConsumerState<P2P2v2HockeyDoblesScr
       }
       return;
     }
-    if (_isHost && t == 'p' && !_finished) {
-      final fromSlot = (msg['_slot'] as num?)?.toInt() ?? 2;
-      if (fromSlot >= 0 && fromSlot < 4) {
-        final nx = ((msg['x'] as num?)?.toDouble() ?? _mx[fromSlot]).clamp(0.09, 0.91);
-        final ny = ((msg['y'] as num?)?.toDouble() ?? _my[fromSlot]).clamp(
-          fromSlot < 2 ? 0.54 : 0.08,
-          fromSlot < 2 ? 0.92 : 0.46,
-        );
-        _mvx[fromSlot] = (nx - _mx[fromSlot]).clamp(-0.04, 0.04);
-        _mvy[fromSlot] = (ny - _my[fromSlot]).clamp(-0.04, 0.04);
-        _mx[fromSlot] = nx;
-        _my[fromSlot] = ny;
-      }
-    } else if (!_isHost && t == 's') {
-      _puckX = (msg['px'] as num?)?.toDouble() ?? _puckX;
-      _puckY = (msg['py'] as num?)?.toDouble() ?? _puckY;
+    if (t == 's' && (msg['srv'] == 1 || !_isHost)) {
+      if (msg['srv'] == 1) _serverAuth = true;
+      final prevA = _scoreA;
+      final prevB = _scoreB;
+      final nx = (msg['px'] as num?)?.toDouble() ?? _puckX;
+      final ny = (msg['py'] as num?)?.toDouble() ?? _puckY;
+      _puckVx = (msg['vx'] as num?)?.toDouble() ?? _puckVx;
+      _puckVy = (msg['vy'] as num?)?.toDouble() ?? _puckVy;
+      _netPuckX = nx;
+      _netPuckY = ny;
       _scoreA = (msg['a'] as num?)?.toInt() ?? _scoreA;
       _scoreB = (msg['b'] as num?)?.toInt() ?? _scoreB;
       _fruitKey = (msg['f'] as String?) ?? _fruitKey;
+      final scoreChanged = _scoreA != prevA || _scoreB != prevB;
+      if (scoreChanged || (nx - _puckX).abs() > 0.25 || (ny - _puckY).abs() > 0.25) {
+        _puckX = nx;
+        _puckY = ny;
+      }
+      if (msg['hit'] == 1) {
+        ref.read(audioServiceProvider).playTap();
+      }
+      if (scoreChanged) {
+        final myTeamScored = (_isTeamA && _scoreA > prevA) || (!_isTeamA && _scoreB > prevB);
+        if (myTeamScored) {
+          ref.read(audioServiceProvider).playCoin();
+        } else {
+          ref.read(audioServiceProvider).playBomb();
+        }
+      }
       final rx = msg['mx'] as List<dynamic>?;
       final ry = msg['my'] as List<dynamic>?;
       if (rx != null && ry != null && rx.length == 4 && ry.length == 4) {
@@ -1183,11 +1231,37 @@ class _P2P2v2HockeyDoblesScreenState extends ConsumerState<P2P2v2HockeyDoblesScr
       }
       if (_scoreA >= 7 || _scoreB >= 7) _finishMatch();
       setState(() {});
+      return;
+    }
+    if (_isHost && !_serverAuth && t == 'p' && !_finished) {
+      final fromSlot = (msg['_slot'] as num?)?.toInt() ?? 2;
+      if (fromSlot >= 0 && fromSlot < 4) {
+        final nx = ((msg['x'] as num?)?.toDouble() ?? _mx[fromSlot]).clamp(0.09, 0.91);
+        final ny = ((msg['y'] as num?)?.toDouble() ?? _my[fromSlot]).clamp(
+          fromSlot < 2 ? 0.54 : 0.08,
+          fromSlot < 2 ? 0.92 : 0.46,
+        );
+        _mvx[fromSlot] = (nx - _mx[fromSlot]).clamp(-0.04, 0.04);
+        _mvy[fromSlot] = (ny - _my[fromSlot]).clamp(-0.04, 0.04);
+        _mx[fromSlot] = nx;
+        _my[fromSlot] = ny;
+      }
     }
   }
 
   void _onTick() {
-    if (!mounted || !_isHost || _finished || _disconnected) return;
+    if (!mounted || _finished || _disconnected) return;
+    if (_serverAuth) {
+      _puckX = (_puckX + _puckVx).clamp(0.06, 0.94);
+      _puckY = (_puckY + _puckVy).clamp(0.04, 0.96);
+      _netPuckX = (_netPuckX + _puckVx).clamp(0.06, 0.94);
+      _netPuckY = (_netPuckY + _puckVy).clamp(0.04, 0.96);
+      _puckX += (_netPuckX - _puckX) * 0.38;
+      _puckY += (_netPuckY - _puckY) * 0.38;
+      setState(() {});
+      return;
+    }
+    if (!_isHost) return;
     _frame++;
 
     _puckX += _puckVx;
@@ -1278,7 +1352,9 @@ class _P2P2v2HockeyDoblesScreenState extends ConsumerState<P2P2v2HockeyDoblesScr
     _mvy[_slot] = (wy - _my[_slot]).clamp(-0.04, 0.04);
     _mx[_slot] = wx;
     _my[_slot] = wy;
-    if (!_isHost) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (nowMs - _lastPtrSendMs >= 24) {
+      _lastPtrSendMs = nowMs;
       _session?.send({
         't': 'p',
         'x': double.parse(wx.toStringAsFixed(3)),

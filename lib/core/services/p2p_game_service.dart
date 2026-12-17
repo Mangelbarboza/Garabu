@@ -190,6 +190,7 @@ class P2PGameSession {
       _sendRaw({
         't': 'couple_join',
         'roomKey': _roomKey,
+        'gameKey': gameKey,
         'userId': myUserId,
         'name': myName,
       });

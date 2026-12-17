@@ -267,7 +267,10 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   double _netPuckY = 0.5;
   double _netHostX = 0.5;
   double _netHostY = 0.82;
+  double _netGuestX = 0.5;
+  double _netGuestY = 0.18;
   bool _hasNetSnapshot = false;
+  bool _serverAuthActive = false;
   P2PConnectionState _p2pState = P2PConnectionState.idle;
   String? _p2pError;
   int? _pingMs;
@@ -400,6 +403,9 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
       setState(() {
         _pingMs = _parkDuel!.lastPingMs;
         _isBotPractice = false;
+        _isLocalMode = false;
+        _serverAuthActive = false;
+        _hasNetSnapshot = false;
         _matchFinished = false;
         _rewardClaimedForMatch = false;
         _p2pState = P2PConnectionState.connected;
@@ -466,6 +472,9 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
           if (nextState == P2PConnectionState.connected) {
             // Si estaba practicando con el Bot y llegó la pareja, pasa en vivo a P2P al instante
             _isBotPractice = false;
+            _isLocalMode = false;
+            _serverAuthActive = false;
+            _hasNetSnapshot = false;
             _matchFinished = false;
             _rewardClaimedForMatch = false;
             _myLocalX = 0.5;
@@ -492,6 +501,62 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
     if (type == 'react') {
       final parsed = parseP2PReaction(msg['r']);
       if (parsed != null) _showRivalReaction(parsed);
+      return;
+    }
+
+    if (type == 'sv') {
+      // Estado autoritativo del servidor de Render (sin doble viaje: igual de fluido para ambos!)
+      _serverAuthActive = true;
+      final prevS1 = _state.hostScore;
+      final prevS2 = _state.guestScore;
+      final newPx = (msg['px'] as num?)?.toDouble() ?? _state.puckX;
+      final newPy = (msg['py'] as num?)?.toDouble() ?? _state.puckY;
+      _state.puckVx = (msg['vx'] as num?)?.toDouble() ?? _state.puckVx;
+      _state.puckVy = (msg['vy'] as num?)?.toDouble() ?? _state.puckVy;
+      _state.puckAngle = (msg['pa'] as num?)?.toDouble() ?? _state.puckAngle;
+      _netHostX = (msg['hx'] as num?)?.toDouble() ?? _netHostX;
+      _netHostY = (msg['hy'] as num?)?.toDouble() ?? _netHostY;
+      _netGuestX = (msg['gx'] as num?)?.toDouble() ?? _netGuestX;
+      _netGuestY = (msg['gy'] as num?)?.toDouble() ?? _netGuestY;
+      _state.hostScore = (msg['s1'] as num?)?.toInt() ?? _state.hostScore;
+      _state.guestScore = (msg['s2'] as num?)?.toInt() ?? _state.guestScore;
+      _state.fruitKey = (msg['f'] as String?) ?? _state.fruitKey;
+
+      final halfRttFrames = ((_pingMs ?? 45) * 0.5 / 16.0).clamp(0.0, 3.0);
+      _netPuckX = (newPx + _state.puckVx * halfRttFrames)
+          .clamp(AirHockeyState.puckRadius, 1.0 - AirHockeyState.puckRadius);
+      _netPuckY = (newPy + _state.puckVy * halfRttFrames).clamp(0.0, 1.0);
+
+      final scoreChanged = _state.hostScore != prevS1 || _state.guestScore != prevS2;
+      if (!_hasNetSnapshot ||
+          scoreChanged ||
+          (newPx - _state.puckX).abs() > 0.25 ||
+          (newPy - _state.puckY).abs() > 0.25) {
+        _state.puckX = _netPuckX;
+        _state.puckY = _netPuckY;
+        if (_isHostRole) {
+          _state.guestX = _netGuestX;
+          _state.guestY = _netGuestY;
+        } else {
+          _state.hostX = _netHostX;
+          _state.hostY = _netHostY;
+        }
+        _hasNetSnapshot = true;
+      }
+
+      if (msg['hit'] == 1) {
+        ref.read(audioServiceProvider).playBounce();
+      }
+      if (scoreChanged) {
+        final iScored =
+            (_isHostRole && _state.hostScore > prevS1) || (!_isHostRole && _state.guestScore > prevS2);
+        if (iScored) {
+          ref.read(audioServiceProvider).playWhistle();
+        } else {
+          ref.read(audioServiceProvider).playBomb();
+        }
+        _checkMatchEnd();
+      }
       return;
     }
 
@@ -574,6 +639,50 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
     }
     if (_matchFinished) {
       if (_sparks.isNotEmpty) setState(() {});
+      return;
+    }
+
+    if (_isLiveP2P && _serverAuthActive) {
+      // Ambos jugadores (Host e Invitado) extrapolan a 60 FPS y envían solo su dedo al servidor
+      _state.puckX += _state.puckVx;
+      _state.puckY += _state.puckVy;
+      _state.puckVx *= 0.992;
+      _state.puckVy *= 0.992;
+      if (_state.puckX < AirHockeyState.puckRadius) {
+        _state.puckX = AirHockeyState.puckRadius;
+        _state.puckVx = _state.puckVx.abs() * 0.94;
+      } else if (_state.puckX > 1.0 - AirHockeyState.puckRadius) {
+        _state.puckX = 1.0 - AirHockeyState.puckRadius;
+        _state.puckVx = -_state.puckVx.abs() * 0.94;
+      }
+      _state.puckY = _state.puckY.clamp(0.0, 1.0);
+      if (_hasNetSnapshot) {
+        _netPuckX = (_netPuckX + _state.puckVx)
+            .clamp(AirHockeyState.puckRadius, 1.0 - AirHockeyState.puckRadius);
+        _netPuckY = (_netPuckY + _state.puckVy).clamp(0.0, 1.0);
+        _state.puckX += (_netPuckX - _state.puckX) * 0.36;
+        _state.puckY += (_netPuckY - _state.puckY) * 0.36;
+        if (_isHostRole) {
+          _state.guestX += (_netGuestX - _state.guestX) * 0.45;
+          _state.guestY += (_netGuestY - _state.guestY) * 0.45;
+        } else {
+          _state.hostX += (_netHostX - _state.hostX) * 0.45;
+          _state.hostY += (_netHostY - _state.hostY) * 0.45;
+        }
+      }
+      _state.puckAngle += (_state.puckVx * 10 + _state.puckVy * 6);
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (nowMs - _lastGuestSendMs >= 24) {
+        _lastGuestSendMs = nowMs;
+        final worldX = _isHostRole ? _myLocalX : (1.0 - _myLocalX);
+        final worldY = _isHostRole ? _myLocalY : (1.0 - _myLocalY);
+        _sendLivePayload({
+          't': 'in',
+          'x': double.parse(worldX.toStringAsFixed(4)),
+          'y': double.parse(worldY.toStringAsFixed(4)),
+        });
+      }
+      setState(() {});
       return;
     }
 
@@ -820,6 +929,50 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
 
     _myLocalX = nx;
     _myLocalY = ny;
+
+    if (_isLiveP2P && _serverAuthActive) {
+      // Ambos jugadores (Host e Invitado) extrapolan a 60 FPS y envían solo su dedo al servidor
+      _state.puckX += _state.puckVx;
+      _state.puckY += _state.puckVy;
+      _state.puckVx *= 0.992;
+      _state.puckVy *= 0.992;
+      if (_state.puckX < AirHockeyState.puckRadius) {
+        _state.puckX = AirHockeyState.puckRadius;
+        _state.puckVx = _state.puckVx.abs() * 0.94;
+      } else if (_state.puckX > 1.0 - AirHockeyState.puckRadius) {
+        _state.puckX = 1.0 - AirHockeyState.puckRadius;
+        _state.puckVx = -_state.puckVx.abs() * 0.94;
+      }
+      _state.puckY = _state.puckY.clamp(0.0, 1.0);
+      if (_hasNetSnapshot) {
+        _netPuckX = (_netPuckX + _state.puckVx)
+            .clamp(AirHockeyState.puckRadius, 1.0 - AirHockeyState.puckRadius);
+        _netPuckY = (_netPuckY + _state.puckVy).clamp(0.0, 1.0);
+        _state.puckX += (_netPuckX - _state.puckX) * 0.36;
+        _state.puckY += (_netPuckY - _state.puckY) * 0.36;
+        if (_isHostRole) {
+          _state.guestX += (_netGuestX - _state.guestX) * 0.45;
+          _state.guestY += (_netGuestY - _state.guestY) * 0.45;
+        } else {
+          _state.hostX += (_netHostX - _state.hostX) * 0.45;
+          _state.hostY += (_netHostY - _state.hostY) * 0.45;
+        }
+      }
+      _state.puckAngle += (_state.puckVx * 10 + _state.puckVy * 6);
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (nowMs - _lastGuestSendMs >= 24) {
+        _lastGuestSendMs = nowMs;
+        final worldX = _isHostRole ? _myLocalX : (1.0 - _myLocalX);
+        final worldY = _isHostRole ? _myLocalY : (1.0 - _myLocalY);
+        _sendLivePayload({
+          't': 'in',
+          'x': double.parse(worldX.toStringAsFixed(4)),
+          'y': double.parse(worldY.toStringAsFixed(4)),
+        });
+      }
+      setState(() {});
+      return;
+    }
 
     if (_isHostRole) {
       _state.hostVx = (nx - _state.hostX).clamp(-0.048, 0.048);
