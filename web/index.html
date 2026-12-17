@@ -41,6 +41,31 @@
   </style>
 </head>
 <body>
-  <script src="flutter_bootstrap.js" async></script>
+  <script>
+    // Purga automática de Service Workers y cachés PWA viejos para evitar ver versiones desactualizadas en Vercel.
+    (function () {
+      var BUILD_KEY = 'garabu_web_build';
+      var TARGET_BUILD = '2026-12-16-chaos-v2';
+      try {
+        if (localStorage.getItem(BUILD_KEY) !== TARGET_BUILD) {
+          localStorage.setItem(BUILD_KEY, TARGET_BUILD);
+          if ('caches' in window) {
+            caches.keys().then(function (names) {
+              names.forEach(function (name) { caches.delete(name); });
+            });
+          }
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              var hadSw = regs.length > 0;
+              Promise.all(regs.map(function (r) { return r.unregister(); })).then(function () {
+                if (hadSw) window.location.reload();
+              });
+            });
+          }
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <script src="flutter_bootstrap.js?v=20261216" async></script>
 </body>
 </html>
