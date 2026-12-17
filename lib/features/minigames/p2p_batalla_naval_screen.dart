@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/theme/garabu_theme.dart';
 import '../lobby/domain/couple_model.dart';
@@ -112,6 +113,43 @@ class _P2PBatallaNavalScreenState extends ConsumerState<P2PBatallaNavalScreen>
   int _winner = 0; // 0 = jugando, 1 = Host, 2 = Guest
   int _myHits = 0;
   int _rivalHits = 0;
+  int _enemyShipsRemaining = 4;
+
+  int _countMyRemainingShips() {
+    int alive = 0;
+    for (final ship in _myShips) {
+      final hasIntactCell = ship.cells(_grid).any((c) => _enemyShotsOnMe[c] != 2);
+      if (hasIntactCell) alive++;
+    }
+    return alive;
+  }
+
+  int _countBotRemainingShips() {
+    int alive = 0;
+    for (int id = 1; id <= 4; id++) {
+      bool intact = false;
+      for (int i = 0; i < _botFleet.length; i++) {
+        if (_botFleet[i] == id && _myShotsOnEnemy[i] != 2) {
+          intact = true;
+          break;
+        }
+      }
+      if (intact) alive++;
+    }
+    return alive;
+  }
+
+  void _updateBattleshipTensionMusic() {
+    final myAlive = _countMyRemainingShips();
+    final enemyAlive = _room.isBotMode ? _countBotRemainingShips() : _enemyShipsRemaining;
+    final minAlive = min(myAlive, enemyAlive);
+    final s = ref.read(appStringsProvider);
+    if (minAlive <= 1) {
+      _room.setChaosLevel(2, label: s.tr('¡Último Barco!', 'Last Ship!'));
+    } else if (minAlive <= 2) {
+      _room.setChaosLevel(1, label: s.tr('¡2 Barcos!', '2 Ships Left!'));
+    }
+  }
   Timer? _botTimer;
 
   int get _myId => _room.isHost ? 1 : 2;
@@ -296,7 +334,9 @@ class _P2PBatallaNavalScreenState extends ConsumerState<P2PBatallaNavalScreen>
       _winner = 0;
       _myHits = 0;
       _rivalHits = 0;
+      _enemyShipsRemaining = 4;
     });
+    _room.resetMusic();
   }
 
   void _onP2PMessage(Map<String, dynamic> msg) {
@@ -323,15 +363,18 @@ class _P2PBatallaNavalScreenState extends ConsumerState<P2PBatallaNavalScreen>
           _turn = _myId;
         }
       });
-      _room.send({'t': 'res', 'i': idx, 'hit': isHit ? 1 : 0});
+      _updateBattleshipTensionMusic();
+      _room.send({'t': 'res', 'i': idx, 'hit': isHit ? 1 : 0, 'rem': _countMyRemainingShips()});
     } else if (t == 'res') {
       final idx = (msg['i'] as num?)?.toInt() ?? -1;
       final isHit = msg['hit'] == 1;
+      final rem = (msg['rem'] as num?)?.toInt();
       if (idx < 0 || idx >= _grid * _grid) return;
       _pendingRemoteShot = false;
       _triggerShotAnim(cellIndex: idx, onEnemyGrid: true, isHit: isHit);
       setState(() {
         _myShotsOnEnemy[idx] = isHit ? 2 : 1;
+        if (rem != null) _enemyShipsRemaining = rem;
         if (isHit) {
           _myHits++;
           ref.read(audioServiceProvider).playCoin();
@@ -346,6 +389,7 @@ class _P2PBatallaNavalScreenState extends ConsumerState<P2PBatallaNavalScreen>
           _turn = _myId == 1 ? 2 : 1;
         }
       });
+      _updateBattleshipTensionMusic();
     } else if (t == 'rematch') {
       _resetMatch();
     }
@@ -383,6 +427,7 @@ class _P2PBatallaNavalScreenState extends ConsumerState<P2PBatallaNavalScreen>
           _turn = 2;
         }
       });
+      _updateBattleshipTensionMusic();
       if (_winner == 0 && _turn == 2) _scheduleBotShot();
     } else {
       _pendingRemoteShot = true;
@@ -435,6 +480,7 @@ class _P2PBatallaNavalScreenState extends ConsumerState<P2PBatallaNavalScreen>
           _turn = 1;
         }
       });
+      _updateBattleshipTensionMusic();
       if (_winner == 0 && _turn == 2) _scheduleBotShot();
     });
   }

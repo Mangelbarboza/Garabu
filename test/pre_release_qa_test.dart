@@ -1,9 +1,13 @@
+import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:garabu/core/l10n/app_strings.dart';
 import 'package:garabu/core/services/p2p_game_service.dart';
 import 'package:garabu/features/auth/presentation/auth_screen.dart';
 import 'package:garabu/features/lobby/data/lobby_repository.dart';
+import 'package:garabu/features/minigames/p2p_bingo_screen.dart';
+import 'package:garabu/features/minigames/p2p_domino_screen.dart';
+import 'package:garabu/features/minigames/p2p_mini_golf_screen.dart';
 import 'package:garabu/features/minigames/widgets/p2p_game_shell.dart';
 import 'package:garabu/features/park/data/beauty_contest_repository.dart';
 import 'package:garabu/features/park/data/park_friends_repository.dart';
@@ -332,6 +336,63 @@ void main() {
         P2PGameSession.findPartnerWaitingGameKey(activeP2P: waiting, myUserId: 'u1', now: now),
         isNull,
       );
+    });
+  });
+
+  group('RC5 — 6 Juegos Nuevos (Mini Golf, Billar, Puntos y Cajas, Damas, Dominó, Bingo)', () {
+    test('generateMiniGolfHole es determinista y genera hoyos resolubles en 10 hoyos', () {
+      for (int h = 0; h < 10; h++) {
+        final a = generateMiniGolfHole(12345, h);
+        final b = generateMiniGolfHole(12345, h);
+        expect(a.tee, b.tee);
+        expect(a.cup, b.cup);
+        expect(a.walls.length, b.walls.length);
+        // Tee y hoyo suficientemente separados dentro de límites jugables
+        expect((a.cup - a.tee).distance, greaterThan(0.28));
+        expect(a.cup.dx, inInclusiveRange(0.12, 0.88));
+        expect(a.cup.dy, inInclusiveRange(0.08, 0.92));
+      }
+    });
+
+    test('generateBingoCard crea cartón 5x5 válido y detecta línea ganadora y falta-1', () {
+      final card = generateBingoCard(Random(777));
+      expect(card.length, 25);
+      expect(card[12], 0); // Centro FREE
+      final nums = card.where((n) => n != 0).toSet();
+      expect(nums.length, 24); // Todos distintos
+
+      // Marcar fila 0 excepto el último -> falta 1
+      final almost = List<bool>.filled(25, false);
+      almost[12] = true;
+      almost[0] = true;
+      almost[1] = true;
+      almost[2] = true;
+      almost[3] = true;
+      expect(hasCompletedBingoLine(almost), isFalse);
+      expect(minMissingForBingo(almost), 1);
+
+      // Completar fila 0 -> ¡BINGO!
+      almost[4] = true;
+      expect(hasCompletedBingoLine(almost), isTrue);
+      expect(minMissingForBingo(almost), 0);
+      expect(bingoBallLabel(1), 'B-1');
+      expect(bingoBallLabel(75), 'O-75');
+    });
+
+    test('DominoTile verifica emparejamiento y soporte local de los 6 nuevos juegos', () {
+      const tile = DominoTile(3, 5);
+      expect(tile.matches(3), isTrue);
+      expect(tile.matches(5), isTrue);
+      expect(tile.matches(2), isFalse);
+      expect(tile.sum, 8);
+      expect(tile.isDouble, isFalse);
+
+      expect(p2pSupportsLocalTwoPlayer('p2p_mini_golf'), isTrue);
+      expect(p2pSupportsLocalTwoPlayer('p2p_billar'), isTrue);
+      expect(p2pSupportsLocalTwoPlayer('p2p_puntos_cajas'), isTrue);
+      expect(p2pSupportsLocalTwoPlayer('p2p_damas'), isTrue);
+      expect(p2pSupportsLocalTwoPlayer('p2p_bingo'), isTrue);
+      expect(p2pSupportsLocalTwoPlayer('p2p_domino'), isFalse);
     });
   });
 }

@@ -89,6 +89,18 @@ class GameCustomIcon extends StatelessWidget {
         return const Color(0xFFFF8F00);
       case 'p2p_futbol_chapas':
         return const Color(0xFF388E3C);
+      case 'p2p_mini_golf':
+        return const Color(0xFF2E7D32);
+      case 'p2p_billar':
+        return const Color(0xFF1B5E20);
+      case 'p2p_puntos_cajas':
+        return const Color(0xFF5E35B1);
+      case 'p2p_damas':
+        return const Color(0xFF8D4E2A);
+      case 'p2p_domino':
+        return const Color(0xFF4E342E);
+      case 'p2p_bingo':
+        return const Color(0xFFC62828);
       case 'p2p_2v2_hockey':
         return const Color(0xFF00897B);
       case 'p2p_2v2_guerra_frutas':
@@ -469,6 +481,85 @@ class _GameIconPainter extends CustomPainter {
         canvas.drawCircle(Offset(w * 0.70, h * 0.68), w * 0.12, softFill);
         canvas.drawCircle(Offset(w * 0.70, h * 0.68), w * 0.12, stroke);
         canvas.drawCircle(Offset(w * 0.50, h * 0.34), w * 0.11, fill);
+        break;
+
+      case 'p2p_mini_golf':
+        // Banderín en hoyo de golf + pelotita
+        canvas.drawOval(
+          Rect.fromCenter(center: Offset(w * 0.62, h * 0.74), width: w * 0.28, height: h * 0.12),
+          softFill,
+        );
+        canvas.drawLine(Offset(w * 0.62, h * 0.74), Offset(w * 0.62, h * 0.20), stroke);
+        final golfFlag = Path()
+          ..moveTo(w * 0.62, h * 0.20)
+          ..lineTo(w * 0.84, h * 0.30)
+          ..lineTo(w * 0.62, h * 0.40)
+          ..close();
+        canvas.drawPath(golfFlag, fill);
+        canvas.drawCircle(Offset(w * 0.28, h * 0.72), w * 0.11, fill);
+        break;
+
+      case 'p2p_billar':
+        // Bola 8 con círculo interior y taco diagonal
+        canvas.drawCircle(Offset(w * 0.54, h * 0.54), w * 0.28, fill);
+        canvas.drawCircle(Offset(w * 0.54, h * 0.54), w * 0.12, Paint()..color = Colors.white);
+        canvas.drawCircle(Offset(w * 0.54, h * 0.50), w * 0.04, fill);
+        canvas.drawCircle(Offset(w * 0.54, h * 0.58), w * 0.04, fill);
+        canvas.drawLine(Offset(w * 0.14, h * 0.16), Offset(w * 0.34, h * 0.36), stroke..strokeWidth = 3.0);
+        break;
+
+      case 'p2p_puntos_cajas':
+        // 4 puntos formando una cajita sombreada
+        canvas.drawRect(Rect.fromLTWH(w * 0.28, h * 0.28, w * 0.44, h * 0.44), softFill);
+        canvas.drawRect(Rect.fromLTWH(w * 0.28, h * 0.28, w * 0.44, h * 0.44), stroke);
+        for (final pt in [
+          Offset(w * 0.28, h * 0.28),
+          Offset(w * 0.72, h * 0.28),
+          Offset(w * 0.28, h * 0.72),
+          Offset(w * 0.72, h * 0.72),
+        ]) {
+          canvas.drawCircle(pt, w * 0.075, fill);
+        }
+        break;
+
+      case 'p2p_damas':
+        // Tablero 2x2 con ficha coronada
+        canvas.drawRect(Rect.fromLTWH(w * 0.20, h * 0.20, w * 0.30, h * 0.30), softFill);
+        canvas.drawRect(Rect.fromLTWH(w * 0.50, h * 0.50, w * 0.30, h * 0.30), softFill);
+        canvas.drawRect(Rect.fromLTWH(w * 0.20, h * 0.20, w * 0.60, h * 0.60), stroke);
+        canvas.drawCircle(Offset(w * 0.35, h * 0.35), w * 0.11, fill);
+        canvas.drawCircle(Offset(w * 0.65, h * 0.65), w * 0.11, stroke);
+        break;
+
+      case 'p2p_domino':
+        // Ficha de dominó vertical con puntos
+        final domRect = RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.30, h * 0.14, w * 0.40, h * 0.72),
+          const Radius.circular(6),
+        );
+        canvas.drawRRect(domRect, softFill);
+        canvas.drawRRect(domRect, stroke);
+        canvas.drawLine(Offset(w * 0.32, h * 0.50), Offset(w * 0.68, h * 0.50), stroke);
+        canvas.drawCircle(Offset(w * 0.50, h * 0.32), w * 0.06, fill);
+        canvas.drawCircle(Offset(w * 0.41, h * 0.62), w * 0.055, fill);
+        canvas.drawCircle(Offset(w * 0.59, h * 0.74), w * 0.055, fill);
+        break;
+
+      case 'p2p_bingo':
+        // Cartón 3x3 de bingo con diagonal marcada
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.18, h * 0.18, w * 0.64, h * 0.64), const Radius.circular(6)),
+          softFill,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.18, h * 0.18, w * 0.64, h * 0.64), const Radius.circular(6)),
+          stroke,
+        );
+        for (int i = 0; i < 3; i++) {
+          final px = w * (0.31 + i * 0.19);
+          final py = h * (0.31 + i * 0.19);
+          canvas.drawCircle(Offset(px, py), w * 0.075, fill);
+        }
         break;
 
       case 'p2p_2v2_hockey':

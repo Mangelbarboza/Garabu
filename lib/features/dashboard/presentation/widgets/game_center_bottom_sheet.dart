@@ -23,13 +23,19 @@ import '../../../minigames/garabu_hockey_screen.dart';
 import '../../../minigames/garabu_run_screen.dart';
 import '../../../minigames/memoria_frutal_screen.dart';
 import '../../../minigames/p2p_batalla_naval_screen.dart';
+import '../../../minigames/p2p_billar_screen.dart';
+import '../../../minigames/p2p_bingo_screen.dart';
 import '../../../minigames/p2p_conecta4_screen.dart';
+import '../../../minigames/p2p_damas_screen.dart';
+import '../../../minigames/p2p_domino_screen.dart';
 import '../../../minigames/p2p_duelo_reflejos_screen.dart';
 import '../../../minigames/p2p_futbol_chapas_screen.dart';
 import '../../../minigames/p2p_memorama_duelo_screen.dart';
+import '../../../minigames/p2p_mini_golf_screen.dart';
 import '../../../minigames/p2p_othello_screen.dart';
 import '../../../minigames/p2p_penales_screen.dart';
 import '../../../minigames/p2p_pong_screen.dart';
+import '../../../minigames/p2p_puntos_cajas_screen.dart';
 import '../../../minigames/p2p_tiro_blanco_screen.dart';
 import '../../../minigames/p2p_uno_frutal_screen.dart';
 import '../../../minigames/salto_garabu_screen.dart';
@@ -69,6 +75,18 @@ Widget? buildCoupleGameScreenByKey(String gameKey, PetModel pet, CoupleModel cou
       return P2PDueloReflejosScreen(pet: pet, couple: couple);
     case 'p2p_memorama_duelo':
       return P2PMemoramaDueloScreen(pet: pet, couple: couple);
+    case 'p2p_mini_golf':
+      return P2PMiniGolfScreen(pet: pet, couple: couple);
+    case 'p2p_billar':
+      return P2PBillarScreen(pet: pet, couple: couple);
+    case 'p2p_puntos_cajas':
+      return P2PPuntosCajasScreen(pet: pet, couple: couple);
+    case 'p2p_damas':
+      return P2PDamasScreen(pet: pet, couple: couple);
+    case 'p2p_domino':
+      return P2PDominoScreen(pet: pet, couple: couple);
+    case 'p2p_bingo':
+      return P2PBingoScreen(pet: pet, couple: couple);
     case 'tic_tac_toe':
       return TicTacToeScreen(pet: pet, couple: couple);
     default:
@@ -929,6 +947,60 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
     }
 
     final p2pEntries = <({String id, String title, String howToPlay, Widget Function() builder})>[
+      (
+        id: 'p2p_mini_golf',
+        title: s.tr('Mini Golf Garabu', 'Mini Golf'),
+        howToPlay: s.tr(
+          'Elige tu fruta y 5 o 10 hoyos generados al azar. Arrastra para apuntar y emboca en menos tiros.',
+          'Pick your fruit and 5 or 10 procedural holes. Drag to aim and sink in fewer strokes.',
+        ),
+        builder: () => P2PMiniGolfScreen(pet: livePet, couple: liveCouple!),
+      ),
+      (
+        id: 'p2p_billar',
+        title: s.tr('Billar 8-Ball', '8-Ball Pool'),
+        howToPlay: s.tr(
+          'Apunta con el taco arrastrando. Mete tus lisas o rayadas y al final la bola 8 para ganar.',
+          'Drag the cue to aim. Sink your solids or stripes and then the 8-ball to win.',
+        ),
+        builder: () => P2PBillarScreen(pet: livePet, couple: liveCouple!),
+      ),
+      (
+        id: 'p2p_puntos_cajas',
+        title: s.tr('Puntos y Cajas', 'Dots & Boxes'),
+        howToPlay: s.tr(
+          'Elige tablero 4×4, 5×5 o 6×6. Toca líneas para cerrar cajitas con tu fruta y ganar turno extra.',
+          'Choose 4×4, 5×5, or 6×6 board. Tap lines to close boxes with your fruit for an extra turn.',
+        ),
+        builder: () => P2PPuntosCajasScreen(pet: livePet, couple: liveCouple!),
+      ),
+      (
+        id: 'p2p_damas',
+        title: s.tr('Damas Frutales', 'Fruit Checkers'),
+        howToPlay: s.tr(
+          'Damas 8×8 con tus frutas y 3 poderes: Escudo, Salto Fantasma y Congelar rival.',
+          '8×8 checkers with your fruits and 3 power-ups: Shield, Ghost Jump, and Freeze.',
+        ),
+        builder: () => P2PDamasScreen(pet: livePet, couple: liveCouple!),
+      ),
+      (
+        id: 'p2p_domino',
+        title: s.tr('Dominó Garabu', 'Garabu Dominoes'),
+        howToPlay: s.tr(
+          'Arrastra tus fichas a los extremos de la cadena o roba del pozo hasta quedarte sin fichas.',
+          'Drag your dominoes onto either glowing chain end or draw from the boneyard to empty your hand.',
+        ),
+        builder: () => P2PDominoScreen(pet: livePet, couple: liveCouple!),
+      ),
+      (
+        id: 'p2p_bingo',
+        title: s.tr('Bingo Frutal', 'Fruit Bingo'),
+        howToPlay: s.tr(
+          'Marca los números cantados con tu fruta y presiona ¡BINGO! al completar línea o diagonal.',
+          'Stamp called numbers with your fruit and hit BINGO! when you complete a row, column, or diagonal.',
+        ),
+        builder: () => P2PBingoScreen(pet: livePet, couple: liveCouple!),
+      ),
       (
         id: 'garabu_hockey',
         title: s.tr('Garabu Hockey', 'Garabu Hockey'),

@@ -246,6 +246,11 @@ bool p2pSupportsLocalTwoPlayer(String gameKey) {
     case 'p2p_memorama_duelo':
     case 'p2p_tiro_blanco':
     case 'p2p_penales':
+    case 'p2p_mini_golf':
+    case 'p2p_billar':
+    case 'p2p_puntos_cajas':
+    case 'p2p_damas':
+    case 'p2p_bingo':
     case 'tic_tac_toe':
       return true;
     default:
@@ -305,6 +310,18 @@ String p2pGameDisplayTitle(String gameKey, {bool isEn = false}) {
       return isEn ? 'Reflex Duel' : 'Duelo de Reflejos';
     case 'p2p_futbol_chapas':
       return isEn ? 'Flick Soccer' : 'Fútbol Chapas';
+    case 'p2p_mini_golf':
+      return isEn ? 'Mini Golf' : 'Mini Golf Garabu';
+    case 'p2p_billar':
+      return isEn ? '8-Ball Pool' : 'Billar 8-Ball';
+    case 'p2p_puntos_cajas':
+      return isEn ? 'Dots & Boxes' : 'Puntos y Cajas';
+    case 'p2p_damas':
+      return isEn ? 'Fruit Checkers' : 'Damas Frutales';
+    case 'p2p_domino':
+      return isEn ? 'Garabu Dominoes' : 'Dominó Garabu';
+    case 'p2p_bingo':
+      return isEn ? 'Fruit Bingo' : 'Bingo Frutal';
     case 'p2p_2v2_hockey':
       return isEn ? '2v2 Air Hockey' : 'Hockey Dobles 2v2';
     case 'p2p_2v2_guerra_frutas':

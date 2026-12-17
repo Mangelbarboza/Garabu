@@ -930,37 +930,19 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
     _myLocalX = nx;
     _myLocalY = ny;
 
+    if (_isHostRole) {
+      _state.hostVx = (nx - _state.hostX).clamp(-0.048, 0.048);
+      _state.hostVy = (ny - _state.hostY).clamp(-0.048, 0.048);
+      _state.hostX = nx;
+      _state.hostY = ny;
+    } else {
+      _state.guestX = 1.0 - nx;
+      _state.guestY = 1.0 - ny;
+    }
+
     if (_isLiveP2P && _serverAuthActive) {
-      // Ambos jugadores (Host e Invitado) extrapolan a 60 FPS y envían solo su dedo al servidor
-      _state.puckX += _state.puckVx;
-      _state.puckY += _state.puckVy;
-      _state.puckVx *= 0.992;
-      _state.puckVy *= 0.992;
-      if (_state.puckX < AirHockeyState.puckRadius) {
-        _state.puckX = AirHockeyState.puckRadius;
-        _state.puckVx = _state.puckVx.abs() * 0.94;
-      } else if (_state.puckX > 1.0 - AirHockeyState.puckRadius) {
-        _state.puckX = 1.0 - AirHockeyState.puckRadius;
-        _state.puckVx = -_state.puckVx.abs() * 0.94;
-      }
-      _state.puckY = _state.puckY.clamp(0.0, 1.0);
-      if (_hasNetSnapshot) {
-        _netPuckX = (_netPuckX + _state.puckVx)
-            .clamp(AirHockeyState.puckRadius, 1.0 - AirHockeyState.puckRadius);
-        _netPuckY = (_netPuckY + _state.puckVy).clamp(0.0, 1.0);
-        _state.puckX += (_netPuckX - _state.puckX) * 0.36;
-        _state.puckY += (_netPuckY - _state.puckY) * 0.36;
-        if (_isHostRole) {
-          _state.guestX += (_netGuestX - _state.guestX) * 0.45;
-          _state.guestY += (_netGuestY - _state.guestY) * 0.45;
-        } else {
-          _state.hostX += (_netHostX - _state.hostX) * 0.45;
-          _state.hostY += (_netHostY - _state.hostY) * 0.45;
-        }
-      }
-      _state.puckAngle += (_state.puckVx * 10 + _state.puckVy * 6);
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      if (nowMs - _lastGuestSendMs >= 24) {
+      if (nowMs - _lastGuestSendMs >= 20) {
         _lastGuestSendMs = nowMs;
         final worldX = _isHostRole ? _myLocalX : (1.0 - _myLocalX);
         final worldY = _isHostRole ? _myLocalY : (1.0 - _myLocalY);
@@ -970,18 +952,6 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
           'y': double.parse(worldY.toStringAsFixed(4)),
         });
       }
-      setState(() {});
-      return;
-    }
-
-    if (_isHostRole) {
-      _state.hostVx = (nx - _state.hostX).clamp(-0.048, 0.048);
-      _state.hostVy = (ny - _state.hostY).clamp(-0.048, 0.048);
-      _state.hostX = nx;
-      _state.hostY = ny;
-    } else {
-      _state.guestX = 1.0 - nx;
-      _state.guestY = 1.0 - ny;
     }
   }
 

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/services/audio_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/garabu_theme.dart';
@@ -49,9 +50,36 @@ class _P2PPenalesScreenState extends ConsumerState<P2PPenalesScreen>
   bool _finished = false;
   Timer? _nextRoundTimer;
 
-  int get _shooterId => _round.isOdd ? 1 : 2;
+  // Rondas 1..3: Host patea sus 3 tiros seguidos. Rondas 4..6: Guest patea sus 3 tiros seguidos.
+  // Si empatan tras 6 tiros, muerte súbita alternada en parejas (7=Host, 8=Guest, ...).
+  int get _shooterId {
+    if (_round <= 3) return 1;
+    if (_round <= 6) return 2;
+    return _round.isOdd ? 1 : 2;
+  }
+
+  int get _shotNumberInTurn {
+    if (_round <= 3) return _round;
+    if (_round <= 6) return _round - 3;
+    return ((_round - 7) ~/ 2) + 1;
+  }
+
   int get _myId => _room.isHost ? 1 : 2;
   bool get _amShooter => _shooterId == _myId;
+
+  void _updatePenalesTensionMusic() {
+    final s = ref.read(appStringsProvider);
+    if (_round >= 6 || (_round == 5 && (_hostGoals - _guestGoals).abs() <= 1)) {
+      _room.setChaosLevel(
+        2,
+        label: _round > 6
+            ? s.tr('¡Muerte Súbita!', 'Sudden Death!')
+            : s.tr('¡Tiro Decisivo!', 'Decisive Shot!'),
+      );
+    } else if (_round >= 4) {
+      _room.setChaosLevel(1, label: s.tr('¡Cambio de Turno!', 'Switch Sides!'));
+    }
+  }
 
   @override
   void initState() {
@@ -87,6 +115,7 @@ class _P2PPenalesScreenState extends ConsumerState<P2PPenalesScreen>
   void _resetMatch() {
     _nextRoundTimer?.cancel();
     _room.resetRewardFlag();
+    _room.resetMusic();
     setState(() {
       _round = 1;
       _hostGoals = 0;
@@ -165,7 +194,12 @@ class _P2PPenalesScreenState extends ConsumerState<P2PPenalesScreen>
     _nextRoundTimer?.cancel();
     _nextRoundTimer = Timer(const Duration(milliseconds: 1450), () {
       if (!mounted) return;
-      if (_round >= 6 && _round.isEven && _hostGoals != _guestGoals) {
+      final remainingForGuest = _round >= 4 && _round <= 6 ? (6 - _round) : 0;
+      final guestCannotCatchUp = _round >= 4 && _round <= 6 && (_guestGoals + remainingForGuest) < _hostGoals;
+      final guestAlreadyWon = _round >= 4 && _round <= 6 && _guestGoals > _hostGoals;
+      final finishedAfterSix = _round >= 6 && _round.isEven && _hostGoals != _guestGoals;
+
+      if (guestCannotCatchUp || guestAlreadyWon || finishedAfterSix) {
         setState(() => _finished = true);
         final myG = _room.isHost ? _hostGoals : _guestGoals;
         final rivalG = _room.isHost ? _guestGoals : _hostGoals;
@@ -181,6 +215,7 @@ class _P2PPenalesScreenState extends ConsumerState<P2PPenalesScreen>
           _lastWasGoal = null;
           _ballFruit = kRequiredFruitGameKeys[_rng.nextInt(kRequiredFruitGameKeys.length)];
         });
+        _updatePenalesTensionMusic();
       }
     });
   }
@@ -245,9 +280,13 @@ class _P2PPenalesScreenState extends ConsumerState<P2PPenalesScreen>
                                     : '${_room.rivalName}: ${_amShooter ? 'elige dónde atajar' : 'elige dónde patear'}')
                                 : (_myChoice != null
                                     ? 'Esperando a ${_room.rivalName}...'
-                                    : (_amShooter
-                                        ? 'Tira el penal (Ronda $_round)'
-                                        : 'Ataja con tu Garabu (Ronda $_round)'))),
+                                    : (_round > 6
+                                        ? (_amShooter
+                                            ? 'Muerte Súbita · ¡Patea!'
+                                            : 'Muerte Súbita · ¡Ataja!')
+                                        : (_amShooter
+                                            ? 'Tiro $_shotNumberInTurn/3 · ¡Patea!'
+                                            : 'Tiro $_shotNumberInTurn/3 · ¡Ataja!')))),
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w900,

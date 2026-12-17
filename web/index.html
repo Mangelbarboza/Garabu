@@ -45,7 +45,7 @@
     // Purga automática de Service Workers y cachés PWA viejos para evitar ver versiones desactualizadas en Vercel.
     (function () {
       var BUILD_KEY = 'garabu_web_build';
-      var TARGET_BUILD = '2026-12-17-playstore-rc4';
+      var TARGET_BUILD = '2026-12-17-playstore-rc5';
       try {
         if (localStorage.getItem(BUILD_KEY) !== TARGET_BUILD) {
           localStorage.setItem(BUILD_KEY, TARGET_BUILD);
@@ -66,6 +66,6 @@
       } catch (_) {}
     })();
   </script>
-  <script src="flutter_bootstrap.js?v=20261217rc4" async></script>
+  <script src="flutter_bootstrap.js?v=20261217rc5" async></script>
 </body>
 </html>

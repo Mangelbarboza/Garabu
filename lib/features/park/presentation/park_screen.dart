@@ -14,13 +14,19 @@ import '../../lobby/domain/couple_model.dart';
 import '../../minigames/garabu_hockey_screen.dart';
 import '../../minigames/p2p_2v2_games_screen.dart';
 import '../../minigames/p2p_batalla_naval_screen.dart';
+import '../../minigames/p2p_billar_screen.dart';
+import '../../minigames/p2p_bingo_screen.dart';
 import '../../minigames/p2p_conecta4_screen.dart';
+import '../../minigames/p2p_damas_screen.dart';
+import '../../minigames/p2p_domino_screen.dart';
 import '../../minigames/p2p_duelo_reflejos_screen.dart';
 import '../../minigames/p2p_futbol_chapas_screen.dart';
 import '../../minigames/p2p_memorama_duelo_screen.dart';
+import '../../minigames/p2p_mini_golf_screen.dart';
 import '../../minigames/p2p_othello_screen.dart';
 import '../../minigames/p2p_penales_screen.dart';
 import '../../minigames/p2p_pong_screen.dart';
+import '../../minigames/p2p_puntos_cajas_screen.dart';
 import '../../minigames/p2p_tiro_blanco_screen.dart';
 import '../../minigames/p2p_uno_frutal_screen.dart';
 import '../../minigames/widgets/game_custom_icon.dart';
@@ -106,6 +112,12 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
   ];
 
   static const List<String> _parkDuelGameKeys = [
+    'p2p_mini_golf',
+    'p2p_billar',
+    'p2p_puntos_cajas',
+    'p2p_damas',
+    'p2p_domino',
+    'p2p_bingo',
     'garabu_hockey',
     'p2p_uno_frutal',
     'p2p_conecta4',
@@ -856,6 +868,18 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
         return P2PDueloReflejosScreen(pet: widget.pet, couple: widget.couple);
       case 'p2p_memorama_duelo':
         return P2PMemoramaDueloScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_mini_golf':
+        return P2PMiniGolfScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_billar':
+        return P2PBillarScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_puntos_cajas':
+        return P2PPuntosCajasScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_damas':
+        return P2PDamasScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_domino':
+        return P2PDominoScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_bingo':
+        return P2PBingoScreen(pet: widget.pet, couple: widget.couple);
       case 'p2p_2v2_hockey':
         return P2P2v2HockeyDoblesScreen(pet: widget.pet, couple: widget.couple);
       case 'p2p_2v2_guerra_frutas':

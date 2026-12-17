@@ -73,6 +73,12 @@ void main() {
         'p2p_tiro_blanco',
         'p2p_duelo_reflejos',
         'p2p_futbol_chapas',
+        'p2p_mini_golf',
+        'p2p_billar',
+        'p2p_puntos_cajas',
+        'p2p_damas',
+        'p2p_domino',
+        'p2p_bingo',
         'tic_tac_toe',
         'trivia_pareja',
         'dibuja_adivina',
@@ -90,7 +96,7 @@ void main() {
         ),
       );
 
-      expect(find.byType(GameCustomIcon), findsNWidgets(28));
+      expect(find.byType(GameCustomIcon), findsNWidgets(34));
       expect(tester.takeException(), isNull);
     });
 
