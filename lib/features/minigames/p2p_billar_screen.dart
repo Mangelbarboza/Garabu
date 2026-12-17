@@ -17,6 +17,9 @@ class _PoolBall {
   double y;
   double vx = 0;
   double vy = 0;
+  double rollX = 0; // Rotación visual acumulada en X (radianes)
+  double rollY = 0; // Rotación visual acumulada en Y (radianes)
+  double spinAngle = 0; // Giro de franja para bolas rayadas
   bool pocketed = false;
 
   _PoolBall({
@@ -31,6 +34,23 @@ class _PoolBall {
   bool get isSolid => number >= 1 && number <= 7;
   bool get isStripe => number >= 9 && number <= 15;
   bool get isMoving => (vx * vx + vy * vy) > 0.0000014;
+}
+
+class _PocketSparkleEffect {
+  final Offset startPos;
+  final Offset pocketPos;
+  final Color color;
+  final int number;
+  final bool isStripe;
+  double progress = 0.0;
+
+  _PocketSparkleEffect({
+    required this.startPos,
+    required this.pocketPos,
+    required this.color,
+    required this.number,
+    required this.isStripe,
+  });
 }
 
 class P2PBillarScreen extends ConsumerStatefulWidget {
@@ -89,8 +109,10 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
   String? _statusBanner;
   Timer? _bannerTimer;
 
-  // Registro por tiro
+  // Registro por tiro y efectos visuales
   final List<int> _pocketedThisTurn = [];
+  final List<_PocketSparkleEffect> _pocketEffects = [];
+  double _turnGlowProgress = 1.0; // 0 -> 1 en ~1.1s al iniciar cada turno
 
   // Apuntado con taco
   double _aimAngle = -pi / 2;
@@ -196,6 +218,8 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
       _ballInHand = false;
       _winner = 0;
       _pocketedThisTurn.clear();
+      _pocketEffects.clear();
+      _turnGlowProgress = 0.0;
       _aimAngle = -pi / 2;
       _aimPower = 0.0;
       _isDraggingAim = false;
@@ -268,15 +292,52 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
     });
   }
 
+  void _triggerTurnGlow() {
+    _turnGlowProgress = 0.0;
+  }
+
   void _tickPhysics() {
-    if (!mounted || !_simulating || _winner != 0) return;
+    if (!mounted || _winner != 0) return;
+
+    bool needsRepaint = false;
+
+    // Animar destellos de bolas cayendo en tronera
+    if (_pocketEffects.isNotEmpty) {
+      for (final fx in _pocketEffects) {
+        fx.progress += 0.038;
+      }
+      _pocketEffects.removeWhere((fx) => fx.progress >= 1.0);
+      needsRepaint = true;
+    }
+
+    // Animar resplandor rápido de tus bolas al iniciar cada turno (~1.1s)
+    if (_turnGlowProgress < 1.0) {
+      _turnGlowProgress = min(1.0, _turnGlowProgress + 0.0145);
+      needsRepaint = true;
+    }
+
+    if (!_simulating) {
+      if (needsRepaint) setState(() {});
+      return;
+    }
 
     // 2 subpasos por frame para evitar atravesar bolas en tiros potentes
     for (int sub = 0; sub < 2; sub++) {
       for (final b in _balls) {
         if (b.pocketed) continue;
-        b.x += b.vx * 0.5;
-        b.y += b.vy * 0.5;
+        final stepX = b.vx * 0.5;
+        final stepY = b.vy * 0.5;
+        b.x += stepX;
+        b.y += stepY;
+
+        // Integración real de rodamiento 3D según distancia recorrida
+        b.rollX += stepX / _ballR;
+        b.rollY += stepY / _ballR;
+        final spd = sqrt(stepX * stepX + stepY * stepY);
+        if (spd > 0.0001) {
+          b.spinAngle += (stepX * 0.7 - stepY * 0.5) / _ballR;
+        }
+
         b.vx *= 0.991;
         b.vy *= 0.991;
 
@@ -286,14 +347,25 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
           final dx = b.x - pk.dx;
           final dy = b.y - pk.dy;
           if (dx * dx + dy * dy < _pocketR * _pocketR) {
+            _pocketEffects.add(
+              _PocketSparkleEffect(
+                startPos: Offset(b.x, b.y),
+                pocketPos: pk,
+                color: b.color,
+                number: b.number,
+                isStripe: b.isStripe,
+              ),
+            );
             b.pocketed = true;
             b.vx = 0;
             b.vy = 0;
             _pocketedThisTurn.add(b.number);
             if (b.isCue) {
               ref.read(audioServiceProvider).playBomb();
+              ref.read(audioServiceProvider).hapticMedium();
             } else {
               ref.read(audioServiceProvider).playCoin();
+              ref.read(audioServiceProvider).hapticLight();
             }
             sunk = true;
             break;
@@ -438,6 +510,7 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
     if (_room.isBotMode && _winner == 0 && _turn == 2) {
       _scheduleBotShot();
     }
+    _triggerTurnGlow();
   }
 
   void _scheduleBotShot() {
@@ -639,6 +712,7 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
                                           painter: _PoolTablePainter(
                                             balls: _balls,
                                             pockets: _pockets,
+                                            pocketEffects: _pocketEffects,
                                             rail: _rail,
                                             ballR: _ballR,
                                             pocketR: _pocketR,
@@ -646,6 +720,10 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
                                             aimAngle: _aimAngle,
                                             aimPower: _aimPower,
                                             ballInHand: _ballInHand && _isMyTurn,
+                                            activeGroup: activeGroup,
+                                            activeNeedsEight: activeGroup != null &&
+                                                _remainingForGroup(activeGroup) == 0,
+                                            turnGlowProgress: _turnGlowProgress,
                                           ),
                                         ),
                                       ),
@@ -705,6 +783,7 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
 class _PoolTablePainter extends CustomPainter {
   final List<_PoolBall> balls;
   final List<Offset> pockets;
+  final List<_PocketSparkleEffect> pocketEffects;
   final double rail;
   final double ballR;
   final double pocketR;
@@ -712,10 +791,14 @@ class _PoolTablePainter extends CustomPainter {
   final double aimAngle;
   final double aimPower;
   final bool ballInHand;
+  final int? activeGroup;
+  final bool activeNeedsEight;
+  final double turnGlowProgress;
 
   _PoolTablePainter({
     required this.balls,
     required this.pockets,
+    required this.pocketEffects,
     required this.rail,
     required this.ballR,
     required this.pocketR,
@@ -723,28 +806,42 @@ class _PoolTablePainter extends CustomPainter {
     required this.aimAngle,
     required this.aimPower,
     required this.ballInHand,
+    required this.activeGroup,
+    required this.activeNeedsEight,
+    required this.turnGlowProgress,
   });
+
+  bool _isHighlightedForTurn(_PoolBall b) {
+    if (b.pocketed || b.isCue) return false;
+    if (activeGroup == null) return false;
+    if (activeNeedsEight) return b.isEight;
+    return activeGroup == 1 ? b.isSolid : b.isStripe;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
 
-    // Paño verde clásico
+    // Paño verde clásico con sombreado radial suave
     final feltRect = Rect.fromLTRB(w * rail, h * rail, w * (1 - rail), h * (1 - rail));
     canvas.drawRRect(
       RRect.fromRectAndRadius(feltRect, const Radius.circular(14)),
-      Paint()..color = const Color(0xFF2E7D32),
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [Color(0xFF388E3C), Color(0xFF236628)],
+          radius: 0.9,
+        ).createShader(feltRect),
     );
     canvas.drawRRect(
       RRect.fromRectAndRadius(feltRect, const Radius.circular(14)),
       Paint()
-        ..color = const Color(0xFF1B5E20)
+        ..color = const Color(0xFF144218)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 4,
+        ..strokeWidth = 4.5,
     );
 
-    // Línea de saque sutil
+    // Línea de saque y punto central
     canvas.drawLine(
       Offset(w * (rail + 0.03), h * 0.77),
       Offset(w * (1 - rail - 0.03), h * 0.77),
@@ -752,36 +849,145 @@ class _PoolTablePainter extends CustomPainter {
         ..color = Colors.white.withValues(alpha: 0.16)
         ..strokeWidth = 1.4,
     );
+    canvas.drawCircle(
+      Offset(w * 0.50, h * 0.30),
+      3.0,
+      Paint()..color = Colors.white.withValues(alpha: 0.22),
+    );
 
-    // 6 troneras
+    // 6 troneras con aro metálico sutil y fondo profundo
     for (final p in pockets) {
+      final pc = Offset(p.dx * w, p.dy * h);
+      final pr = pocketR * w * 0.74;
       canvas.drawCircle(
-        Offset(p.dx * w, p.dy * h),
-        pocketR * w * 0.72,
-        Paint()..color = const Color(0xFF181818),
+        pc,
+        pr + 2.5,
+        Paint()..color = const Color(0xFFD7A86E).withValues(alpha: 0.55),
+      );
+      canvas.drawCircle(pc, pr, Paint()..color = const Color(0xFF101010));
+      canvas.drawCircle(
+        pc,
+        pr * 0.78,
+        Paint()
+          ..color = Colors.black.withValues(alpha: 0.65)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
       );
     }
 
-    // Guía de puntería + taco
+    // Animación de bolas entrando en tronera + lluvia de brillos
+    final rPx = ballR * w;
+    for (final fx in pocketEffects) {
+      final t = fx.progress.clamp(0.0, 1.0);
+      final pPos = Offset(fx.pocketPos.dx * w, fx.pocketPos.dy * h);
+      final sPos = Offset(fx.startPos.dx * w, fx.startPos.dy * h);
+
+      // Bola encogiéndose y girando al caer al hueco (primera mitad)
+      if (t < 0.55) {
+        final fallT = (t / 0.55).clamp(0.0, 1.0);
+        final cur = Offset.lerp(sPos, pPos, fallT)!;
+        final curR = rPx * (1.0 - fallT * 0.78);
+        canvas.drawCircle(
+          cur,
+          curR,
+          Paint()..color = (fx.isStripe ? Colors.white : fx.color).withValues(alpha: 1.0 - fallT * 0.7),
+        );
+      }
+
+      // Aro luminoso expansivo en la tronera
+      final glowColor = fx.number == 0 ? const Color(0xFFFF5252) : const Color(0xFFFFE082);
+      canvas.drawCircle(
+        pPos,
+        rPx * (0.8 + t * 2.1),
+        Paint()
+          ..color = glowColor.withValues(alpha: (1.0 - t) * 0.85)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.0 * (1.0 - t * 0.5),
+      );
+
+      // 8 destellos / estrellitas saliendo de la tronera
+      for (int i = 0; i < 8; i++) {
+        final ang = (i * pi / 4) + t * 0.5;
+        final dist = rPx * (0.4 + t * 2.6);
+        final sp = pPos + Offset(cos(ang) * dist, sin(ang) * dist);
+        final spSize = (4.2 * (1.0 - t)).clamp(0.8, 4.5);
+        final col = i.isEven ? const Color(0xFFFFF59D) : (fx.number == 0 ? const Color(0xFFFF8A80) : fx.color);
+        final pStar = Paint()
+          ..color = col.withValues(alpha: (1.0 - t).clamp(0.0, 1.0))
+          ..strokeWidth = 1.8
+          ..strokeCap = StrokeCap.round;
+        canvas.drawLine(sp + Offset(-spSize, 0), sp + Offset(spSize, 0), pStar);
+        canvas.drawLine(sp + Offset(0, -spSize), sp + Offset(0, spSize), pStar);
+      }
+    }
+
+    // Guía de puntería con círculo fantasma de impacto + taco de madera
     if (showAim && balls.isNotEmpty && !balls.first.pocketed) {
       final cue = Offset(balls.first.x * w, balls.first.y * h);
       final dir = Offset(cos(aimAngle), sin(aimAngle));
       final guideColor = Color.lerp(Colors.white, const Color(0xFFFFD54F), aimPower)!;
-      for (double d = 18; d < 220; d += 12) {
+
+      // Buscar primer contacto con otra bola o banda para dibujar el círculo fantasma
+      Offset? hitPt;
+      for (double d = 14; d < 280; d += 6) {
         final pt = cue + dir * d;
-        if (!feltRect.contains(pt)) break;
-        canvas.drawCircle(pt, 2.2, Paint()..color = guideColor.withValues(alpha: 0.85));
+        if (!feltRect.deflate(rPx * 0.8).contains(pt)) {
+          hitPt = pt;
+          break;
+        }
+        bool hitBall = false;
+        for (int i = 1; i < balls.length; i++) {
+          final ob = balls[i];
+          if (ob.pocketed) continue;
+          final oc = Offset(ob.x * w, ob.y * h);
+          if ((pt - oc).distance <= rPx * 2.0) {
+            hitPt = pt;
+            hitBall = true;
+            break;
+          }
+        }
+        if (hitBall) break;
+        if (d % 12 < 6) {
+          canvas.drawCircle(pt, 2.1, Paint()..color = guideColor.withValues(alpha: 0.85));
+        }
       }
-      // Taco de madera retirándose según potencia
+      if (hitPt != null) {
+        canvas.drawCircle(
+          hitPt,
+          rPx,
+          Paint()
+            ..color = guideColor.withValues(alpha: 0.62)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.7,
+        );
+      }
+
+      // Taco de madera sombreado retirándose según potencia
       final pullDist = 14 + aimPower * 44;
       final tip = cue - dir * pullDist;
-      final butt = cue - dir * (pullDist + 125);
+      final butt = cue - dir * (pullDist + 128);
+      canvas.drawLine(
+        tip + const Offset(2, 3),
+        butt + const Offset(2, 3),
+        Paint()
+          ..color = Colors.black.withValues(alpha: 0.28)
+          ..strokeWidth = 6.0
+          ..strokeCap = StrokeCap.round,
+      );
       canvas.drawLine(
         tip,
         butt,
         Paint()
           ..color = const Color(0xFFD7A86E)
-          ..strokeWidth = 5.5
+          ..strokeWidth = 5.6
+          ..strokeCap = StrokeCap.round,
+      );
+      canvas.drawLine(
+        cue - dir * (pullDist + 62),
+        butt,
+        Paint()
+          ..color = const Color(0xFF4E342E)
+          ..strokeWidth = 6.2
           ..strokeCap = StrokeCap.round,
       );
       canvas.drawLine(
@@ -789,27 +995,57 @@ class _PoolTablePainter extends CustomPainter {
         tip - dir * 8,
         Paint()
           ..color = const Color(0xFF42A5F5)
-          ..strokeWidth = 5.5
+          ..strokeWidth = 5.6
           ..strokeCap = StrokeCap.round,
       );
     }
 
-    // Bolas
-    final rPx = ballR * w;
+    // Resplandor sutil y rápido al inicio de cada tiro sobre las bolas del jugador activo
+    final glowPulse = turnGlowProgress < 1.0 ? sin(turnGlowProgress * pi) : 0.0;
+
+    // Bolas con rodamiento 3D, sombreado esférico y brillo especular
     for (final b in balls) {
       if (b.pocketed) continue;
       final c = Offset(b.x * w, b.y * h);
+
+      // Resplandor rápido indicando cuáles son tus bolas al comenzar el tiro
+      if (glowPulse > 0.02 && _isHighlightedForTurn(b)) {
+        final haloR = rPx + 2.5 + turnGlowProgress * 6.5;
+        canvas.drawCircle(
+          c,
+          haloR,
+          Paint()
+            ..color = const Color(0xFFFFF59D).withValues(alpha: glowPulse * 0.35),
+        );
+        canvas.drawCircle(
+          c,
+          haloR,
+          Paint()
+            ..color = Colors.white.withValues(alpha: glowPulse * 0.85)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.0,
+        );
+      }
+
+      // Sombra proyectada sobre el paño
       canvas.drawCircle(
-        c + const Offset(1.5, 2.5),
+        c + const Offset(1.8, 2.8),
         rPx,
-        Paint()..color = Colors.black.withValues(alpha: 0.28),
+        Paint()..color = Colors.black.withValues(alpha: 0.30),
       );
+
+      // Cuerpo de la bola con recorte circular para que la franja y el número rueden dentro
+      canvas.save();
+      canvas.clipPath(Path()..addOval(Rect.fromCircle(center: c, radius: rPx)));
+
       if (b.isStripe) {
-        canvas.drawCircle(c, rPx, Paint()..color = Colors.white);
+        canvas.drawCircle(c, rPx, Paint()..color = const Color(0xFFFAF8F3));
         canvas.save();
-        canvas.clipPath(Path()..addOval(Rect.fromCircle(center: c, radius: rPx)));
+        canvas.translate(c.dx, c.dy);
+        canvas.rotate(b.spinAngle);
+        final bandShift = sin(b.rollY) * rPx * 0.42;
         canvas.drawRect(
-          Rect.fromCenter(center: c, width: rPx * 2.2, height: rPx * 1.1),
+          Rect.fromCenter(center: Offset(0, bandShift), width: rPx * 2.4, height: rPx * 1.08),
           Paint()..color = b.color,
         );
         canvas.restore();
@@ -817,21 +1053,67 @@ class _PoolTablePainter extends CustomPainter {
         canvas.drawCircle(c, rPx, Paint()..color = b.color);
       }
 
+      // Proyección esférica del medallón numérico (o puntito de giro en la bola blanca)
+      final ux = sin(b.rollX);
+      final uy = sin(b.rollY);
+      final uz = cos(b.rollX) * cos(b.rollY);
+
       if (b.number > 0) {
-        canvas.drawCircle(c, rPx * 0.44, Paint()..color = Colors.white);
-        final tp = TextPainter(
-          text: TextSpan(
-            text: '${b.number}',
-            style: const TextStyle(
-              fontSize: 8.5,
-              fontWeight: FontWeight.w900,
-              color: Color(0xFF212121),
-            ),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        tp.paint(canvas, c - Offset(tp.width / 2, tp.height / 2));
-      } else if (ballInHand) {
+        if (uz > -0.25) {
+          final vis = ((uz + 0.25) / 1.25).clamp(0.18, 1.0);
+          final facePos = c + Offset(ux * rPx * 0.56, uy * rPx * 0.56);
+          final medR = rPx * 0.43 * (0.65 + 0.35 * vis);
+          canvas.drawCircle(facePos, medR, Paint()..color = Colors.white.withValues(alpha: 0.96));
+          if (vis > 0.35) {
+            final tp = TextPainter(
+              text: TextSpan(
+                text: '${b.number}',
+                style: TextStyle(
+                  fontSize: (8.5 * (0.72 + 0.28 * vis)).clamp(6.0, 9.0),
+                  fontWeight: FontWeight.w900,
+                  color: const Color(0xFF212121),
+                ),
+              ),
+              textDirection: TextDirection.ltr,
+            )..layout();
+            tp.paint(canvas, facePos - Offset(tp.width / 2, tp.height / 2));
+          }
+        }
+      } else {
+        // Puntito rojo sutil de entrenamiento en la bola blanca para apreciar su giro al rodar
+        if (uz > -0.15) {
+          final dotPos = c + Offset(ux * rPx * 0.58, uy * rPx * 0.58);
+          canvas.drawCircle(dotPos, rPx * 0.16, Paint()..color = const Color(0xFFE53935).withValues(alpha: 0.78));
+        }
+      }
+
+      // Sombreado esférico 3D + reflejo brillante de luz
+      canvas.drawCircle(
+        c,
+        rPx,
+        Paint()
+          ..shader = RadialGradient(
+            center: const Alignment(-0.38, -0.38),
+            radius: 0.95,
+            colors: [
+              Colors.white.withValues(alpha: 0.24),
+              Colors.transparent,
+              Colors.black.withValues(alpha: 0.36),
+            ],
+            stops: const [0.0, 0.52, 1.0],
+          ).createShader(Rect.fromCircle(center: c, radius: rPx)),
+      );
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: c + Offset(-rPx * 0.32, -rPx * 0.34),
+          width: rPx * 0.44,
+          height: rPx * 0.26,
+        ),
+        Paint()..color = Colors.white.withValues(alpha: 0.55),
+      );
+      canvas.restore();
+
+      if (b.isCue && ballInHand) {
         canvas.drawCircle(
           c,
           rPx + 5,
@@ -846,7 +1128,7 @@ class _PoolTablePainter extends CustomPainter {
         c,
         rPx,
         Paint()
-          ..color = Colors.black.withValues(alpha: 0.45)
+          ..color = Colors.black.withValues(alpha: 0.48)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.1,
       );

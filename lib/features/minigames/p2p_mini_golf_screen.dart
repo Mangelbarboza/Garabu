@@ -13,21 +13,33 @@ import '../pet/domain/pet_model.dart';
 import 'widgets/garabu_minigame_widgets.dart';
 import 'widgets/p2p_game_shell.dart';
 
+enum MiniGolfZoneKind {
+  lava, // Único obstáculo que reinicia al último punto seguro (+1 golpe)
+  sand, // Arena: frena fuerte, NUNCA reinicia
+  ice, // Hielo: resbala con fricción mínima
+  mud, // Barro: frena mucho y pega la bola, NUNCA reinicia
+  boost, // Rampa turbo: acelera en la dirección (fx, fy)
+  wind, // Viento: empuja suavemente en (fx, fy)
+  slope, // Pendiente inclinada: jala en dirección (fx, fy)
+}
+
 class MiniGolfRect {
   final double left;
   final double top;
   final double width;
   final double height;
-  final bool isWater;
-  final bool isSand;
+  final MiniGolfZoneKind? zoneKind;
+  final double fx;
+  final double fy;
 
   const MiniGolfRect({
     required this.left,
     required this.top,
     required this.width,
     required this.height,
-    this.isWater = false,
-    this.isSand = false,
+    this.zoneKind,
+    this.fx = 0,
+    this.fy = 0,
   });
 
   double get right => left + width;
@@ -43,6 +55,48 @@ class MiniGolfBumper {
   const MiniGolfBumper({required this.x, required this.y, required this.radius});
 }
 
+class MiniGolfPortalPair {
+  final Offset entry;
+  final Offset exit;
+  final double radius;
+
+  const MiniGolfPortalPair({
+    required this.entry,
+    required this.exit,
+    this.radius = 0.044,
+  });
+}
+
+class MiniGolfMovingWall {
+  final double centerX;
+  final double centerY;
+  final double width;
+  final double height;
+  final double rangeX;
+  final double speed;
+  final double phaseOffset;
+
+  const MiniGolfMovingWall({
+    required this.centerX,
+    required this.centerY,
+    required this.width,
+    required this.height,
+    required this.rangeX,
+    this.speed = 1.6,
+    this.phaseOffset = 0,
+  });
+
+  MiniGolfRect rectAt(double t) {
+    final cx = centerX + sin(t * speed + phaseOffset) * rangeX;
+    return MiniGolfRect(
+      left: cx - width / 2,
+      top: centerY - height / 2,
+      width: width,
+      height: height,
+    );
+  }
+}
+
 class MiniGolfHoleCourse {
   final int holeNumber;
   final Offset tee;
@@ -51,6 +105,8 @@ class MiniGolfHoleCourse {
   final List<MiniGolfRect> walls;
   final List<MiniGolfRect> hazards;
   final List<MiniGolfBumper> bumpers;
+  final List<MiniGolfPortalPair> portals;
+  final List<MiniGolfMovingWall> movingWalls;
   final int par;
 
   const MiniGolfHoleCourse({
@@ -61,143 +117,278 @@ class MiniGolfHoleCourse {
     required this.walls,
     required this.hazards,
     required this.bumpers,
+    this.portals = const [],
+    this.movingWalls = const [],
     required this.par,
   });
 }
 
-/// Generador procedural determinístico de hoyos de Mini Golf **siempre resolubles**.
-/// Todos los obstáculos dejan pasillos verificados >= 0.28 (más de 10× el radio de la bola).
+/// Generador procedural determinístico con 10 tipos de obstáculos variados (2 a 4 por hoyo)
+/// **siempre resolubles**. Todos los pasillos libres tienen ancho >= 0.28.
+/// La arena y el barro solo frenan (NO reinician); únicamente la LAVA reinicia la bola.
 MiniGolfHoleCourse generateMiniGolfHole(int seed, int holeIndex) {
   final rng = Random(seed * 31 + holeIndex * 997 + 17);
-  final archetype = (holeIndex + (seed % 5)) % 5;
+  // Orden barajado determinístico de 10 arquetipos distintos para que nunca se repitan seguidos
+  final order = [for (int i = 0; i < 10; i++) i]..shuffle(Random(seed * 13 + 7));
+  final archetype = order[holeIndex % order.length];
   final mirrorX = rng.nextBool();
   double mx(double x) => mirrorX ? (1.0 - x) : x;
-  MiniGolfRect mirrorRect(double l, double t, double w, double h,
-      {bool isWater = false, bool isSand = false}) {
+  double mfx(double fx) => mirrorX ? -fx : fx;
+  MiniGolfRect mirrorRect(
+    double l,
+    double t,
+    double w,
+    double h, {
+    MiniGolfZoneKind? zoneKind,
+    double fx = 0,
+    double fy = 0,
+  }) {
     final left = mirrorX ? (1.0 - l - w) : l;
     return MiniGolfRect(
       left: left,
       top: t,
       width: w,
       height: h,
-      isWater: isWater,
-      isSand: isSand,
+      zoneKind: zoneKind,
+      fx: mfx(fx),
+      fy: fy,
     );
   }
 
   switch (archetype) {
     case 0:
-      // Calle clásica con bumpers laterales y trampa de arena en un borde
-      final cupX = 0.34 + rng.nextDouble() * 0.32;
+      // 1) Dunas y Bumpers (arena que frena + bumpers + pendiente suave)
       return MiniGolfHoleCourse(
         holeNumber: holeIndex + 1,
         tee: const Offset(0.50, 0.87),
-        cup: Offset(cupX, 0.14),
+        cup: Offset(mx(0.42 + rng.nextDouble() * 0.22), 0.14),
         walls: const [],
         hazards: [
-          mirrorRect(0.08, 0.42, 0.22, 0.16, isSand: true),
+          mirrorRect(0.08, 0.42, 0.24, 0.18, zoneKind: MiniGolfZoneKind.sand),
+          mirrorRect(0.68, 0.56, 0.22, 0.16, zoneKind: MiniGolfZoneKind.slope, fx: -0.00045, fy: 0),
         ],
         bumpers: [
-          MiniGolfBumper(x: mx(0.32), y: 0.48, radius: 0.052),
-          MiniGolfBumper(x: mx(0.68), y: 0.34, radius: 0.052),
+          MiniGolfBumper(x: mx(0.36), y: 0.44, radius: 0.050),
+          MiniGolfBumper(x: mx(0.66), y: 0.32, radius: 0.048),
         ],
         par: 2,
       );
 
     case 1:
-      // Muro de rebote en L (pasillo libre >= 0.34 a un costado)
-      final wallY = 0.44 + rng.nextDouble() * 0.12;
+      // 2) Volcán Central (isla de LAVA que reinicia + pasillo turbo a un lado + arena al otro)
       return MiniGolfHoleCourse(
         holeNumber: holeIndex + 1,
-        tee: Offset(mx(0.34), 0.87),
-        cup: Offset(mx(0.28), 0.15),
-        botWaypoint: Offset(mx(0.80), wallY),
-        walls: [
-          mirrorRect(0.06, wallY - 0.03, 0.56, 0.06),
-        ],
+        tee: const Offset(0.50, 0.88),
+        cup: const Offset(0.50, 0.14),
+        botWaypoint: Offset(mx(0.20), 0.50),
+        walls: const [],
         hazards: [
-          mirrorRect(0.68, 0.18, 0.22, 0.14, isSand: true),
+          const MiniGolfRect(
+            left: 0.34,
+            top: 0.39,
+            width: 0.32,
+            height: 0.22,
+            zoneKind: MiniGolfZoneKind.lava,
+          ),
+          mirrorRect(0.10, 0.40, 0.16, 0.20, zoneKind: MiniGolfZoneKind.boost, fx: 0, fy: -0.0014),
+          mirrorRect(0.72, 0.42, 0.18, 0.18, zoneKind: MiniGolfZoneKind.sand),
         ],
-        bumpers: [
-          MiniGolfBumper(x: mx(0.80), y: 0.18, radius: 0.045),
-        ],
-        par: 3,
-      );
-
-    case 2:
-      // Slalom en S (dos muros alternados con pasillos garantizados de 0.36)
-      return MiniGolfHoleCourse(
-        holeNumber: holeIndex + 1,
-        tee: Offset(mx(0.26), 0.88),
-        cup: Offset(mx(0.74), 0.13),
-        botWaypoint: Offset(mx(0.78), 0.62),
-        walls: [
-          mirrorRect(0.06, 0.60, 0.54, 0.055),
-          mirrorRect(0.40, 0.33, 0.54, 0.055),
-        ],
-        hazards: const [],
         bumpers: [
           MiniGolfBumper(x: mx(0.22), y: 0.22, radius: 0.042),
         ],
         par: 3,
       );
 
+    case 2:
+      // 3) Pista de Hielo + Viento Cruzado + Muro guía
+      return MiniGolfHoleCourse(
+        holeNumber: holeIndex + 1,
+        tee: Offset(mx(0.30), 0.88),
+        cup: Offset(mx(0.70), 0.14),
+        botWaypoint: Offset(mx(0.74), 0.54),
+        walls: [
+          mirrorRect(0.06, 0.52, 0.50, 0.055),
+        ],
+        hazards: [
+          mirrorRect(0.14, 0.22, 0.44, 0.22, zoneKind: MiniGolfZoneKind.ice),
+          mirrorRect(0.58, 0.44, 0.32, 0.20, zoneKind: MiniGolfZoneKind.wind, fx: -0.00055, fy: 0),
+        ],
+        bumpers: const [],
+        par: 3,
+      );
+
     case 3:
-      // Isla central (lago o bloque) con pasillos anchos a izquierda y derecha
-      final isWaterIsland = rng.nextBool();
+      // 4) Portales Gemelos + Muro central con pasillo alterno
+      return MiniGolfHoleCourse(
+        holeNumber: holeIndex + 1,
+        tee: Offset(mx(0.28), 0.87),
+        cup: Offset(mx(0.72), 0.14),
+        botWaypoint: Offset(mx(0.76), 0.54),
+        walls: [
+          mirrorRect(0.06, 0.48, 0.54, 0.055),
+        ],
+        hazards: [
+          mirrorRect(0.64, 0.62, 0.24, 0.14, zoneKind: MiniGolfZoneKind.sand),
+        ],
+        bumpers: const [],
+        portals: [
+          MiniGolfPortalPair(
+            entry: Offset(mx(0.26), 0.64),
+            exit: Offset(mx(0.28), 0.28),
+          ),
+        ],
+        par: 2,
+      );
+
+    case 4:
+      // 5) Molino / Barrera Móvil + Barro lateral + Turbo
       return MiniGolfHoleCourse(
         holeNumber: holeIndex + 1,
         tee: const Offset(0.50, 0.88),
-        cup: const Offset(0.50, 0.14),
-        botWaypoint: Offset(mx(0.20), 0.50),
-        walls: isWaterIsland
-            ? const []
-            : const [
-                MiniGolfRect(left: 0.34, top: 0.38, width: 0.32, height: 0.24),
-              ],
-        hazards: isWaterIsland
-            ? const [
-                MiniGolfRect(
-                  left: 0.34,
-                  top: 0.38,
-                  width: 0.32,
-                  height: 0.24,
-                  isWater: true,
-                ),
-              ]
-            : const [
-                MiniGolfRect(
-                  left: 0.72,
-                  top: 0.44,
-                  width: 0.20,
-                  height: 0.16,
-                  isSand: true,
-                ),
-              ],
+        cup: const Offset(0.50, 0.13),
+        walls: [
+          mirrorRect(0.06, 0.32, 0.22, 0.05),
+          mirrorRect(0.72, 0.32, 0.22, 0.05),
+        ],
+        hazards: [
+          mirrorRect(0.10, 0.58, 0.22, 0.16, zoneKind: MiniGolfZoneKind.mud),
+          mirrorRect(0.42, 0.62, 0.16, 0.16, zoneKind: MiniGolfZoneKind.boost, fx: 0, fy: -0.0013),
+        ],
+        bumpers: const [],
+        movingWalls: const [
+          MiniGolfMovingWall(
+            centerX: 0.50,
+            centerY: 0.46,
+            width: 0.26,
+            height: 0.05,
+            rangeX: 0.22,
+            speed: 1.7,
+          ),
+        ],
+        par: 3,
+      );
+
+    case 5:
+      // 6) Slalom de Muros + Pendiente + Barro
+      return MiniGolfHoleCourse(
+        holeNumber: holeIndex + 1,
+        tee: Offset(mx(0.26), 0.88),
+        cup: Offset(mx(0.74), 0.13),
+        botWaypoint: Offset(mx(0.78), 0.62),
+        walls: [
+          mirrorRect(0.06, 0.60, 0.52, 0.055),
+          mirrorRect(0.42, 0.33, 0.52, 0.055),
+        ],
+        hazards: [
+          mirrorRect(0.12, 0.40, 0.24, 0.14, zoneKind: MiniGolfZoneKind.slope, fx: 0.0005, fy: -0.0002),
+          mirrorRect(0.68, 0.68, 0.22, 0.12, zoneKind: MiniGolfZoneKind.mud),
+        ],
         bumpers: [
-          MiniGolfBumper(x: mx(0.22), y: 0.26, radius: 0.044),
+          MiniGolfBumper(x: mx(0.22), y: 0.22, radius: 0.042),
+        ],
+        par: 3,
+      );
+
+    case 6:
+      // 7) Cañón de Lava Doble (dos bolsillos laterales de lava + pista de hielo al centro)
+      return MiniGolfHoleCourse(
+        holeNumber: holeIndex + 1,
+        tee: const Offset(0.50, 0.88),
+        cup: Offset(mx(0.50), 0.14),
+        walls: const [],
+        hazards: [
+          const MiniGolfRect(left: 0.07, top: 0.36, width: 0.24, height: 0.24, zoneKind: MiniGolfZoneKind.lava),
+          const MiniGolfRect(left: 0.69, top: 0.36, width: 0.24, height: 0.24, zoneKind: MiniGolfZoneKind.lava),
+          const MiniGolfRect(left: 0.37, top: 0.38, width: 0.26, height: 0.26, zoneKind: MiniGolfZoneKind.ice),
+        ],
+        bumpers: [
+          MiniGolfBumper(x: mx(0.36), y: 0.24, radius: 0.042),
+          MiniGolfBumper(x: mx(0.64), y: 0.24, radius: 0.042),
+        ],
+        par: 2,
+      );
+
+    case 7:
+      // 8) Pinball Frutal + Viento + Arena
+      return MiniGolfHoleCourse(
+        holeNumber: holeIndex + 1,
+        tee: const Offset(0.50, 0.88),
+        cup: Offset(mx(0.50), 0.14),
+        botWaypoint: Offset(mx(0.22), 0.48),
+        walls: [
+          mirrorRect(0.06, 0.26, 0.24, 0.05),
+          mirrorRect(0.70, 0.26, 0.24, 0.05),
+        ],
+        hazards: [
+          mirrorRect(0.10, 0.60, 0.22, 0.14, zoneKind: MiniGolfZoneKind.sand),
+          mirrorRect(0.56, 0.56, 0.32, 0.16, zoneKind: MiniGolfZoneKind.wind, fx: -0.0005, fy: -0.0002),
+        ],
+        bumpers: const [
+          MiniGolfBumper(x: 0.50, y: 0.50, radius: 0.052),
+          MiniGolfBumper(x: 0.30, y: 0.38, radius: 0.044),
+          MiniGolfBumper(x: 0.70, y: 0.38, radius: 0.044),
+        ],
+        par: 3,
+      );
+
+    case 8:
+      // 9) Doble Barrera Móvil + Hielo + Lava lateral
+      return MiniGolfHoleCourse(
+        holeNumber: holeIndex + 1,
+        tee: const Offset(0.50, 0.88),
+        cup: const Offset(0.50, 0.13),
+        walls: const [],
+        hazards: [
+          mirrorRect(0.07, 0.52, 0.20, 0.18, zoneKind: MiniGolfZoneKind.lava),
+          mirrorRect(0.34, 0.20, 0.32, 0.18, zoneKind: MiniGolfZoneKind.ice),
+        ],
+        bumpers: const [],
+        movingWalls: const [
+          MiniGolfMovingWall(
+            centerX: 0.50,
+            centerY: 0.64,
+            width: 0.24,
+            height: 0.046,
+            rangeX: 0.20,
+            speed: 1.5,
+            phaseOffset: 0.0,
+          ),
+          MiniGolfMovingWall(
+            centerX: 0.50,
+            centerY: 0.38,
+            width: 0.24,
+            height: 0.046,
+            rangeX: 0.20,
+            speed: 1.5,
+            phaseOffset: pi,
+          ),
         ],
         par: 3,
       );
 
     default:
-      // Pinball frutal: 3 bumpers elásticos + muro guía superior
+      // 10) Autopista Turbo + Portales + Pendiente + Lava en esquina
       return MiniGolfHoleCourse(
         holeNumber: holeIndex + 1,
-        tee: const Offset(0.50, 0.88),
-        cup: Offset(mx(0.50), 0.14),
-        botWaypoint: Offset(mx(0.24), 0.48),
+        tee: Offset(mx(0.26), 0.87),
+        cup: Offset(mx(0.74), 0.15),
+        botWaypoint: Offset(mx(0.24), 0.36),
         walls: [
-          mirrorRect(0.06, 0.26, 0.26, 0.05),
-          mirrorRect(0.68, 0.26, 0.26, 0.05),
+          mirrorRect(0.46, 0.34, 0.055, 0.34),
         ],
         hazards: [
-          mirrorRect(0.10, 0.60, 0.18, 0.14, isSand: true),
+          mirrorRect(0.14, 0.44, 0.16, 0.22, zoneKind: MiniGolfZoneKind.boost, fx: 0, fy: -0.0014),
+          mirrorRect(0.68, 0.58, 0.22, 0.18, zoneKind: MiniGolfZoneKind.lava),
+          mirrorRect(0.54, 0.24, 0.32, 0.16, zoneKind: MiniGolfZoneKind.slope, fx: 0.0004, fy: -0.00025),
         ],
-        bumpers: const [
-          MiniGolfBumper(x: 0.50, y: 0.54, radius: 0.054),
-          MiniGolfBumper(x: 0.30, y: 0.40, radius: 0.046),
-          MiniGolfBumper(x: 0.70, y: 0.40, radius: 0.046),
+        bumpers: [
+          MiniGolfBumper(x: mx(0.26), y: 0.20, radius: 0.044),
+        ],
+        portals: [
+          MiniGolfPortalPair(
+            entry: Offset(mx(0.74), 0.80),
+            exit: Offset(mx(0.68), 0.42),
+          ),
         ],
         par: 3,
       );
@@ -214,6 +405,7 @@ class _GolfBall {
   bool inHole = false;
   int holeStrokes = 0;
   int totalStrokes = 0;
+  int portalCooldown = 0;
 
   _GolfBall({required this.x, required this.y})
       : safeX = x,
@@ -258,6 +450,7 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
   bool _simulating = false;
   bool _finished = false;
   int _turnSecLeft = _turnTimeSec;
+  double _animTime = 0.0;
   String? _bannerText;
   Timer? _bannerTimer;
 
@@ -499,33 +692,83 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
   }
 
   void _stepSingleBall(_GolfBall b, int ownerId) {
-    if (b.inHole || !b.isMoving) return;
+    if (b.inHole) return;
+    if (b.portalCooldown > 0) b.portalCooldown--;
 
-    b.x += b.vx;
-    b.y += b.vy;
-
-    // Fricción en pasto o arena
+    // Verificar zonas que aplican fuerza incluso a baja velocidad (viento, pendiente, turbo)
+    bool hasExternalPush = false;
     double friction = 0.976;
     for (final hz in _course.hazards) {
       if (hz.contains(b.x, b.y)) {
-        if (hz.isWater) {
-          // Cayó al agua -> regresa al último punto seguro + 1 penalidad
-          ref.read(audioServiceProvider).playSplash();
-          b.x = b.safeX;
-          b.y = b.safeY;
-          b.vx = 0;
-          b.vy = 0;
-          b.holeStrokes++;
-          b.totalStrokes++;
-          _showBanner(ref.read(appStringsProvider).tr('¡Al agua! +1', 'Water hazard! +1'));
-          return;
-        } else if (hz.isSand) {
-          friction = 0.90;
+        switch (hz.zoneKind) {
+          case MiniGolfZoneKind.lava:
+            // ÚNICO obstáculo que reinicia al último punto seguro (+1 golpe)
+            ref.read(audioServiceProvider).playBomb();
+            ref.read(audioServiceProvider).hapticMedium();
+            b.x = b.safeX;
+            b.y = b.safeY;
+            b.vx = 0;
+            b.vy = 0;
+            b.holeStrokes++;
+            b.totalStrokes++;
+            _showBanner(ref.read(appStringsProvider).tr('¡Lava! +1', 'Lava hazard! +1'));
+            return;
+          case MiniGolfZoneKind.sand:
+            // Arena: solo frena con fuerza, NUNCA reinicia
+            friction = 0.865;
+            break;
+          case MiniGolfZoneKind.mud:
+            // Barro espeso: frena mucho, NUNCA reinicia
+            friction = 0.825;
+            break;
+          case MiniGolfZoneKind.ice:
+            // Hielo: fricción mínima, se desliza lejos
+            friction = 0.994;
+            break;
+          case MiniGolfZoneKind.boost:
+            b.vx = (b.vx + hz.fx).clamp(-0.042, 0.042);
+            b.vy = (b.vy + hz.fy).clamp(-0.042, 0.042);
+            hasExternalPush = true;
+            break;
+          case MiniGolfZoneKind.wind:
+          case MiniGolfZoneKind.slope:
+            b.vx = (b.vx + hz.fx).clamp(-0.038, 0.038);
+            b.vy = (b.vy + hz.fy).clamp(-0.038, 0.038);
+            hasExternalPush = true;
+            break;
+          case null:
+            break;
         }
       }
     }
+
+    if (!b.isMoving && !hasExternalPush) return;
+
+    b.x += b.vx;
+    b.y += b.vy;
     b.vx *= friction;
     b.vy *= friction;
+
+    // Portales gemelos (teletransporte conservando impulso)
+    if (b.portalCooldown == 0) {
+      for (final p in _course.portals) {
+        final dA = (Offset(b.x, b.y) - p.entry).distance;
+        final dB = (Offset(b.x, b.y) - p.exit).distance;
+        if (dA < p.radius) {
+          b.x = p.exit.dx;
+          b.y = p.exit.dy;
+          b.portalCooldown = 28;
+          ref.read(audioServiceProvider).playPowerUp();
+          break;
+        } else if (dB < p.radius) {
+          b.x = p.entry.dx;
+          b.y = p.entry.dy;
+          b.portalCooldown = 28;
+          ref.read(audioServiceProvider).playPowerUp();
+          break;
+        }
+      }
+    }
 
     // Bordes exteriores de la pista
     if (b.x < 0.06 + _ballR) {
@@ -547,8 +790,12 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
       ref.read(audioServiceProvider).playClack();
     }
 
-    // Colisión con muros rectangulares
-    for (final w in _course.walls) {
+    // Colisión con muros rectangulares fijos + barreras móviles
+    final allWalls = <MiniGolfRect>[
+      ..._course.walls,
+      for (final mw in _course.movingWalls) mw.rectAt(_animTime),
+    ];
+    for (final w in allWalls) {
       final closestX = b.x.clamp(w.left, w.right);
       final closestY = b.y.clamp(w.top, w.bottom);
       final dx = b.x - closestX;
@@ -647,7 +894,16 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
   }
 
   void _tickPhysics() {
-    if (!mounted || !_simulating || _finished || _inSetup) return;
+    if (!mounted || _finished || _inSetup) return;
+    _animTime += 0.016;
+
+    if (!_simulating) {
+      // Mantiene animadas las barreras móviles, lava, viento y portales mientras apuntas
+      if (_course.movingWalls.isNotEmpty || _course.portals.isNotEmpty || _course.hazards.isNotEmpty) {
+        setState(() {});
+      }
+      return;
+    }
 
     _stepSingleBall(_b1, 1);
     _stepSingleBall(_b2, 2);
@@ -1050,6 +1306,7 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
                             dragStart: _dragStart,
                             dragCurrent: _dragCurrent,
                             isMyTurn: _isMyTurn,
+                            animTime: _animTime,
                           ),
                         ),
                       ),
@@ -1135,6 +1392,7 @@ class _MiniGolfCoursePainter extends CustomPainter {
   final Offset? dragStart;
   final Offset? dragCurrent;
   final bool isMyTurn;
+  final double animTime;
 
   _MiniGolfCoursePainter({
     required this.course,
@@ -1142,6 +1400,7 @@ class _MiniGolfCoursePainter extends CustomPainter {
     required this.dragStart,
     required this.dragCurrent,
     required this.isMyTurn,
+    required this.animTime,
   });
 
   @override
@@ -1165,19 +1424,159 @@ class _MiniGolfCoursePainter extends CustomPainter {
         ..strokeWidth = 6,
     );
 
-    // Trampas de arena y agua
+    // Zonas de terreno (Lava, Arena, Barro, Hielo, Turbo, Viento, Pendiente)
     for (final hz in course.hazards) {
       final r = Rect.fromLTWH(hz.left * w, hz.top * h, hz.width * w, hz.height * h);
-      final fill = hz.isWater ? const Color(0xFF29B6F6) : const Color(0xFFFFE082);
-      final stroke = hz.isWater ? const Color(0xFF0277BD) : const Color(0xFFD7A85A);
-      canvas.drawRRect(RRect.fromRectAndRadius(r, const Radius.circular(12)), Paint()..color = fill);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(r, const Radius.circular(12)),
-        Paint()
-          ..color = stroke
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2,
-      );
+      final rr = RRect.fromRectAndRadius(r, const Radius.circular(12));
+      switch (hz.zoneKind) {
+        case MiniGolfZoneKind.lava:
+          canvas.drawRRect(rr, Paint()..color = const Color(0xFFE64A19));
+          canvas.drawRRect(
+            rr,
+            Paint()
+              ..color = const Color(0xFFFFCA28)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2.4,
+          );
+          // Burbujas animadas de magma
+          for (int b = 0; b < 4; b++) {
+            final pulse = (sin(animTime * 3.0 + b * 1.7) + 1) * 0.5;
+            final bx = r.left + r.width * (0.22 + (b % 2) * 0.52);
+            final by = r.top + r.height * (0.28 + (b ~/ 2) * 0.44);
+            canvas.drawCircle(
+              Offset(bx, by),
+              3.0 + pulse * 5.0,
+              Paint()..color = const Color(0xFFFFD54F).withValues(alpha: 0.55 + pulse * 0.35),
+            );
+          }
+          break;
+
+        case MiniGolfZoneKind.sand:
+          canvas.drawRRect(rr, Paint()..color = const Color(0xFFFFE082));
+          canvas.drawRRect(
+            rr,
+            Paint()
+              ..color = const Color(0xFFC89B45)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2,
+          );
+          // Granitos de arena
+          final dotP = Paint()..color = const Color(0xFFB78834).withValues(alpha: 0.55);
+          for (int i = 0; i < 9; i++) {
+            canvas.drawCircle(
+              Offset(r.left + r.width * ((i * 29 % 80 + 10) / 100),
+                  r.top + r.height * ((i * 47 % 76 + 12) / 100)),
+              1.6,
+              dotP,
+            );
+          }
+          break;
+
+        case MiniGolfZoneKind.mud:
+          canvas.drawRRect(rr, Paint()..color = const Color(0xFF6D4C41));
+          canvas.drawRRect(
+            rr,
+            Paint()
+              ..color = const Color(0xFF3E2723)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2,
+          );
+          for (int i = 0; i < 5; i++) {
+            canvas.drawCircle(
+              Offset(r.left + r.width * (0.2 + i * 0.15), r.top + r.height * (0.3 + (i % 2) * 0.35)),
+              3.5,
+              Paint()..color = const Color(0xFF4E342E),
+            );
+          }
+          break;
+
+        case MiniGolfZoneKind.ice:
+          canvas.drawRRect(rr, Paint()..color = const Color(0xFFB3E5FC));
+          canvas.drawRRect(
+            rr,
+            Paint()
+              ..color = const Color(0xFF29B6F6)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2,
+          );
+          final shine = Paint()
+            ..color = Colors.white.withValues(alpha: 0.72)
+            ..strokeWidth = 2.2
+            ..strokeCap = StrokeCap.round;
+          canvas.drawLine(
+            Offset(r.left + 10, r.bottom - 12),
+            Offset(r.left + r.width * 0.45, r.top + 10),
+            shine,
+          );
+          canvas.drawLine(
+            Offset(r.left + r.width * 0.48, r.bottom - 10),
+            Offset(r.right - 10, r.top + 12),
+            shine,
+          );
+          break;
+
+        case MiniGolfZoneKind.boost:
+          canvas.drawRRect(rr, Paint()..color = const Color(0xFF00C853).withValues(alpha: 0.38));
+          canvas.drawRRect(
+            rr,
+            Paint()
+              ..color = const Color(0xFF00E676)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2,
+          );
+          _drawDirectionalChevrons(canvas, r, hz.fx, hz.fy, const Color(0xFF00E676), animTime * 3.5);
+          break;
+
+        case MiniGolfZoneKind.wind:
+          canvas.drawRRect(rr, Paint()..color = Colors.white.withValues(alpha: 0.22));
+          canvas.drawRRect(
+            rr,
+            Paint()
+              ..color = const Color(0xFF81D4FA)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.5,
+          );
+          _drawDirectionalChevrons(canvas, r, hz.fx, hz.fy, const Color(0xFFE1F5FE), animTime * 4.5);
+          break;
+
+        case MiniGolfZoneKind.slope:
+          canvas.drawRRect(rr, Paint()..color = const Color(0xFF558B2F).withValues(alpha: 0.45));
+          canvas.drawRRect(
+            rr,
+            Paint()
+              ..color = const Color(0xFFDCEDC8)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.6,
+          );
+          _drawDirectionalChevrons(canvas, r, hz.fx, hz.fy, const Color(0xFFFFF59D), animTime * 1.4);
+          break;
+
+        case null:
+          break;
+      }
+    }
+
+    // Portales gemelos
+    for (final p in course.portals) {
+      for (final isEntry in [true, false]) {
+        final c = isEntry ? Offset(p.entry.dx * w, p.entry.dy * h) : Offset(p.exit.dx * w, p.exit.dy * h);
+        final r = p.radius * w;
+        final col = isEntry ? const Color(0xFF7C4DFF) : const Color(0xFF00BCD4);
+        canvas.drawCircle(c, r, Paint()..color = col.withValues(alpha: 0.28));
+        canvas.drawCircle(
+          c,
+          r * (0.62 + 0.12 * sin(animTime * 5 + (isEntry ? 0 : pi))),
+          Paint()..color = col.withValues(alpha: 0.65),
+        );
+        canvas.drawCircle(
+          c,
+          r,
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.2,
+        );
+      }
     }
 
     // Zona de salida (Tee)
@@ -1193,7 +1592,7 @@ class _MiniGolfCoursePainter extends CustomPainter {
       Paint()..color = Colors.white.withValues(alpha: 0.35),
     );
 
-    // Muros de madera
+    // Muros fijos de madera
     for (final wall in course.walls) {
       final r = Rect.fromLTWH(wall.left * w, wall.top * h, wall.width * w, wall.height * h);
       canvas.drawRRect(
@@ -1206,6 +1605,31 @@ class _MiniGolfCoursePainter extends CustomPainter {
           ..color = GarabuTheme.deepEspresso
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.2,
+      );
+    }
+
+    // Barreras móviles (con riel punteado)
+    for (final mw in course.movingWalls) {
+      final trackY = mw.centerY * h;
+      canvas.drawLine(
+        Offset((mw.centerX - mw.rangeX) * w, trackY),
+        Offset((mw.centerX + mw.rangeX) * w, trackY),
+        Paint()
+          ..color = GarabuTheme.deepEspresso.withValues(alpha: 0.35)
+          ..strokeWidth = 3,
+      );
+      final cur = mw.rectAt(animTime);
+      final r = Rect.fromLTWH(cur.left * w, cur.top * h, cur.width * w, cur.height * h);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(r, const Radius.circular(8)),
+        Paint()..color = const Color(0xFFFFB300),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(r, const Radius.circular(8)),
+        Paint()
+          ..color = GarabuTheme.deepEspresso
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.4,
       );
     }
 
@@ -1271,6 +1695,40 @@ class _MiniGolfCoursePainter extends CustomPainter {
           canvas.drawCircle(ballCenter + dir * d, 3.6 - (d / maxPreview) * 1.4, dotPaint);
         }
       }
+    }
+  }
+
+  void _drawDirectionalChevrons(
+    Canvas canvas,
+    Rect r,
+    double fx,
+    double fy,
+    Color color,
+    double phase,
+  ) {
+    final angle = atan2(fy, fx);
+    final dir = Offset(cos(angle), sin(angle));
+    final perp = Offset(-dir.dy, dir.dx);
+    final p = Paint()
+      ..color = color.withValues(alpha: 0.90)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final span = min(r.width, r.height) * 0.42;
+    for (int i = -1; i <= 1; i++) {
+      final offsetNorm = ((i * 0.34 + (phase % 1.0) * 0.34) % 1.0) - 0.5;
+      final c = r.center + dir * (offsetNorm * max(r.width, r.height) * 0.65);
+      if (!r.contains(c)) continue;
+      final tip = c + dir * 5.0;
+      final wing1 = c - dir * 4.5 + perp * (span * 0.34).clamp(4.0, 9.0);
+      final wing2 = c - dir * 4.5 - perp * (span * 0.34).clamp(4.0, 9.0);
+      final path = Path()
+        ..moveTo(wing1.dx, wing1.dy)
+        ..lineTo(tip.dx, tip.dy)
+        ..lineTo(wing2.dx, wing2.dy);
+      canvas.drawPath(path, p);
     }
   }
 

@@ -341,18 +341,35 @@ void main() {
   });
 
   group('RC5 — 6 Juegos Nuevos (Mini Golf, Billar, Puntos y Cajas, Damas, Dominó, Bingo)', () {
-    test('generateMiniGolfHole es determinista y genera hoyos resolubles en 10 hoyos', () {
+    test('generateMiniGolfHole es determinista y genera 10 hoyos con diversidad de 10 obstáculos', () {
+      final seenKinds = <MiniGolfZoneKind>{};
+      bool hasWalls = false;
+      bool hasBumpers = false;
+      bool hasPortals = false;
+      bool hasMoving = false;
       for (int h = 0; h < 10; h++) {
         final a = generateMiniGolfHole(12345, h);
         final b = generateMiniGolfHole(12345, h);
         expect(a.tee, b.tee);
         expect(a.cup, b.cup);
         expect(a.walls.length, b.walls.length);
-        // Tee y hoyo suficientemente separados dentro de límites jugables
         expect((a.cup - a.tee).distance, greaterThan(0.28));
         expect(a.cup.dx, inInclusiveRange(0.12, 0.88));
         expect(a.cup.dy, inInclusiveRange(0.08, 0.92));
+        for (final z in a.hazards) {
+          if (z.zoneKind != null) seenKinds.add(z.zoneKind!);
+        }
+        if (a.walls.isNotEmpty) hasWalls = true;
+        if (a.bumpers.isNotEmpty) hasBumpers = true;
+        if (a.portals.isNotEmpty) hasPortals = true;
+        if (a.movingWalls.isNotEmpty) hasMoving = true;
       }
+      // Debe cubrir las 7 zonas (lava, arena, barro, hielo, turbo, viento, pendiente) + muros + bumpers + portales + barreras móviles
+      expect(seenKinds, containsAll(MiniGolfZoneKind.values));
+      expect(hasWalls, isTrue);
+      expect(hasBumpers, isTrue);
+      expect(hasPortals, isTrue);
+      expect(hasMoving, isTrue);
     });
 
     test('generateBingoCard crea cartón 5x5 válido y detecta línea ganadora y falta-1', () {

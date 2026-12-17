@@ -114,14 +114,19 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
   int? _pendingWildIndex;
   bool _isDraggingPlayable = false;
   bool _directionClockwise = true;
+  bool _hostSaidUno = false;
+  bool _guestSaidUno = false;
+  int? _wrongCardIndex;
+  Timer? _wrongCardTimer;
   Timer? _botTimer;
   Timer? _bannerTimer;
 
   List<UnoFruitCard> get _myHand => _room.isHost ? _hostHand : _guestHand;
   int get _rivalCardCount => _room.isHost ? _guestHand.length : _hostHand.length;
   bool get _isMyTurn => _winner == 0 && ((_room.isHost && _turn == 1) || (!_room.isHost && _turn == 2));
-  bool get _hasAnyPlayable =>
-      _isMyTurn && _myHand.any((c) => c.canPlayOn(_topCard, _activeSuit));
+  bool get _myUnoPending => _myHand.length == 1 && !(_room.isHost ? _hostSaidUno : _guestSaidUno);
+  bool get _rivalUnoCatchable =>
+      _rivalCardCount == 1 && !(_room.isHost ? _guestSaidUno : _hostSaidUno);
 
   @override
   void initState() {
@@ -146,6 +151,7 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
   void dispose() {
     _botTimer?.cancel();
     _bannerTimer?.cancel();
+    _wrongCardTimer?.cancel();
     _room.dispose();
     super.dispose();
   }
@@ -187,10 +193,14 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
     _turn = 1;
     _winner = 0;
     _directionClockwise = true;
+    _hostSaidUno = false;
+    _guestSaidUno = false;
+    _wrongCardIndex = null;
     _showBanner(null);
     _pendingWildCard = null;
     _pendingWildIndex = null;
     _isDraggingPlayable = false;
+    _room.resetMusic();
 
     _broadcastState();
     if (mounted) setState(() {});
@@ -215,6 +225,8 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
       'win': _winner,
       'msg': _banner,
       'dir': _directionClockwise ? 1 : 0,
+      'u1': _hostSaidUno ? 1 : 0,
+      'u2': _guestSaidUno ? 1 : 0,
       'dk': _deck.length,
     });
   }
@@ -243,7 +255,10 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
       _turn = (msg['turn'] as num?)?.toInt() ?? _turn;
       _winner = (msg['win'] as num?)?.toInt() ?? 0;
       _directionClockwise = (msg['dir'] as num?)?.toInt() != 0;
+      _hostSaidUno = (msg['u1'] as num?)?.toInt() == 1;
+      _guestSaidUno = (msg['u2'] as num?)?.toInt() == 1;
       _showBanner(msg['msg'] as String?);
+      _updateUnoTension();
       if (_winner != 0 && prevWin == 0) {
         final iWon = _winner == 2;
         if (iWon) ref.read(audioServiceProvider).playWin();
@@ -258,6 +273,10 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
       _applyPlayAsHost(player: 2, cardIndex: idx, chosenSuit: chosenSuit);
     } else if (t == 'draw' && _room.isHost) {
       _applyDrawAsHost(player: 2);
+    } else if (t == 'uno' && _room.isHost) {
+      _applyUnoShoutAsHost(player: 2);
+    } else if (t == 'catch' && _room.isHost) {
+      _applyCatchUnoAsHost(catcher: 2);
     } else if (t == 'rematch') {
       if (_room.isHost) {
         _dealNewMatch();
@@ -269,7 +288,17 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
     if (!_isMyTurn || _pendingWildCard != null) return;
     if (index < 0 || index >= _myHand.length) return;
     final card = _myHand[index];
-    if (!card.canPlayOn(_topCard, _activeSuit)) return;
+    if (!card.canPlayOn(_topCard, _activeSuit)) {
+      ref.read(audioServiceProvider).playBounce();
+      ref.read(audioServiceProvider).hapticMedium();
+      _wrongCardTimer?.cancel();
+      setState(() => _wrongCardIndex = index);
+      _showBanner('No coincide con ${unoSuitName(_activeSuit)} ni ${_topCard.value}');
+      _wrongCardTimer = Timer(const Duration(milliseconds: 550), () {
+        if (mounted) setState(() => _wrongCardIndex = null);
+      });
+      return;
+    }
 
     if (card.isWild) {
       ref.read(audioServiceProvider).playTap();
@@ -281,6 +310,65 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
     }
 
     _submitPlay(index, card.suit);
+  }
+
+  void _shoutUno() {
+    if (!_myUnoPending || _winner != 0) return;
+    ref.read(audioServiceProvider).playCombo();
+    if (_room.isHost) {
+      _applyUnoShoutAsHost(player: 1);
+    } else {
+      _room.send({'t': 'uno'});
+    }
+  }
+
+  void _catchRivalUno() {
+    if (!_rivalUnoCatchable || _winner != 0) return;
+    ref.read(audioServiceProvider).playPowerUp();
+    if (_room.isHost) {
+      _applyCatchUnoAsHost(catcher: 1);
+    } else {
+      _room.send({'t': 'catch'});
+    }
+  }
+
+  void _applyUnoShoutAsHost({required int player}) {
+    if (player == 1 && _hostHand.length == 1) {
+      _hostSaidUno = true;
+      _showBanner('¡UNO!');
+    } else if (player == 2 && _guestHand.length == 1) {
+      _guestSaidUno = true;
+      _showBanner('${_room.rivalName}: ¡UNO!');
+    }
+    _broadcastState();
+    if (mounted) setState(() {});
+  }
+
+  void _applyCatchUnoAsHost({required int catcher}) {
+    final targetHand = catcher == 1 ? _guestHand : _hostHand;
+    final alreadySafe = catcher == 1 ? _guestSaidUno : _hostSaidUno;
+    if (targetHand.length != 1 || alreadySafe) return;
+    targetHand.add(_drawFromDeck());
+    targetHand.add(_drawFromDeck());
+    if (catcher == 1) {
+      _guestSaidUno = false;
+      _showBanner('¡Atrapado! ${_room.rivalName} +2');
+    } else {
+      _hostSaidUno = false;
+      _showBanner('¡Te atraparon sin decir UNO! +2');
+    }
+    ref.read(audioServiceProvider).playBomb();
+    _broadcastState();
+    if (mounted) setState(() {});
+  }
+
+  void _updateUnoTension() {
+    final minCards = min(_hostHand.length, _guestHand.length);
+    if (minCards <= 1) {
+      _room.setChaosLevel(2);
+    } else if (minCards <= 2) {
+      _room.setChaosLevel(1);
+    }
   }
 
   void _chooseWildSuit(String suit) {
@@ -340,8 +428,23 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
     }
 
     if (hand.length == 1) {
-      nextBanner = '¡UNO!';
+      if (player == 1) {
+        _hostSaidUno = false;
+      } else {
+        _guestSaidUno = false;
+        // El Bot grita UNO el 65% de las veces (el 35% se le olvida y puedes atraparlo con +2)
+        if (_room.isBotMode && _rng.nextDouble() < 0.65) {
+          Timer(const Duration(milliseconds: 950), () {
+            if (mounted && _guestHand.length == 1 && !_guestSaidUno && _winner == 0) {
+              _applyUnoShoutAsHost(player: 2);
+            }
+          });
+        }
+      }
       ref.read(audioServiceProvider).playCombo();
+    } else {
+      if (player == 1) _hostSaidUno = false;
+      if (player == 2) _guestSaidUno = false;
     }
 
     if (card.value == '+2') {
@@ -370,6 +473,7 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
     }
 
     _showBanner(nextBanner);
+    _updateUnoTension();
     _broadcastState();
     if (mounted) setState(() {});
     _maybeRunBotTurn();
@@ -437,7 +541,6 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
   Widget build(BuildContext context) {
     final iWon = (_room.isHost && _winner == 1) || (!_room.isHost && _winner == 2);
     final activeColor = unoSuitColor(_activeSuit);
-    final mustDraw = _isMyTurn && !_hasAnyPlayable && _pendingWildCard == null;
 
     return Scaffold(
       backgroundColor: const Color(0xFF2E5339),
@@ -536,15 +639,12 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
                   ),
                 ),
 
-                // Mesa central con DragTarget para soltar cartas arrastradas
+                // Mesa central con DragTarget para soltar cualquier carta arrastrada
                 Expanded(
                   child: DragTarget<int>(
                     onWillAcceptWithDetails: (details) {
                       final idx = details.data;
-                      return _isMyTurn &&
-                          idx >= 0 &&
-                          idx < _myHand.length &&
-                          _myHand[idx].canPlayOn(_topCard, _activeSuit);
+                      return _isMyTurn && idx >= 0 && idx < _myHand.length;
                     },
                     onAcceptWithDetails: (details) {
                       setState(() => _isDraggingPlayable = false);
@@ -590,35 +690,25 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                // Mazo para robar (resaltado si no tienes jugada)
+                                // Mazo para robar (sin brillar ni sugerir cuándo robar)
                                 GestureDetector(
                                   onTap: _onTapDraw,
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 200),
+                                  child: Container(
                                     width: 88,
                                     height: 128,
                                     decoration: BoxDecoration(
                                       color: GarabuTheme.deepEspresso,
                                       borderRadius: BorderRadius.circular(16),
                                       border: Border.all(
-                                        color: mustDraw
-                                            ? const Color(0xFFFFEE58)
-                                            : const Color(0xFFFFF8E1),
-                                        width: mustDraw ? 3.5 : 2.2,
+                                        color: const Color(0xFFFFF8E1),
+                                        width: 2.2,
                                       ),
                                       boxShadow: [
-                                        if (mustDraw)
-                                          BoxShadow(
-                                            color: const Color(0xFFFFEE58).withValues(alpha: 0.55),
-                                            blurRadius: 16,
-                                            spreadRadius: 2,
-                                          )
-                                        else
-                                          BoxShadow(
-                                            color: Colors.black.withValues(alpha: 0.30),
-                                            blurRadius: 10,
-                                            offset: const Offset(0, 5),
-                                          ),
+                                        BoxShadow(
+                                          color: Colors.black.withValues(alpha: 0.30),
+                                          blurRadius: 10,
+                                          offset: const Offset(0, 5),
+                                        ),
                                       ],
                                     ),
                                     child: Column(
@@ -633,19 +723,15 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
                                         Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                           decoration: BoxDecoration(
-                                            color: mustDraw
-                                                ? const Color(0xFFFFD54F)
-                                                : Colors.white.withValues(alpha: 0.16),
+                                            color: Colors.white.withValues(alpha: 0.16),
                                             borderRadius: BorderRadius.circular(10),
                                           ),
-                                          child: Text(
-                                            mustDraw ? 'ROBAR' : '+1',
+                                          child: const Text(
+                                            'ROBAR',
                                             style: TextStyle(
-                                              fontSize: 11,
+                                              fontSize: 10.5,
                                               fontWeight: FontWeight.w900,
-                                              color: mustDraw
-                                                  ? GarabuTheme.deepEspresso
-                                                  : Colors.white,
+                                              color: Colors.white,
                                             ),
                                           ),
                                         ),
@@ -825,49 +911,67 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
                     ),
                   ),
 
-                // Etiqueta de ayuda discreta
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 2),
-                  child: Text(
-                    mustDraw
-                        ? 'Sin jugada · Toca el mazo para robar'
-                        : (_isMyTurn
-                            ? 'Arrastra hacia arriba o toca una carta'
-                            : 'Esperando jugada de ${_room.rivalName}...'),
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFFFFF8E1).withValues(alpha: 0.90),
+                // Botones tácticos de ¡UNO! / ¡Atrapar +2!
+                if (_myUnoPending || _rivalUnoCatchable)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        if (_myUnoPending)
+                          ElevatedButton.icon(
+                            onPressed: _shoutUno,
+                            icon: const Icon(Icons.campaign_rounded, size: 18),
+                            label: const Text('¡UNO!', style: TextStyle(fontWeight: FontWeight.w900)),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFFE53935),
+                              foregroundColor: Colors.white,
+                              elevation: 4,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                            ),
+                          ),
+                        if (_rivalUnoCatchable) ...[
+                          if (_myUnoPending) const SizedBox(width: 10),
+                          ElevatedButton.icon(
+                            onPressed: _catchRivalUno,
+                            icon: const Icon(Icons.gavel_rounded, size: 18),
+                            label: const Text('¡Atrapar +2!',
+                                style: TextStyle(fontWeight: FontWeight.w900)),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFFFFA000),
+                              foregroundColor: GarabuTheme.deepEspresso,
+                              elevation: 4,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                ),
 
-                // Mano del jugador con arrastre vertical hacia la mesa + scroll horizontal fluido
+                // Mano del jugador: SIN ayudas ni cartas atenuadas; todas arrastrables para que tú leas tu mano
                 SizedBox(
-                  height: 154,
+                  height: 152,
                   child: ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                     scrollDirection: Axis.horizontal,
                     itemCount: _myHand.length,
                     separatorBuilder: (_, __) => const SizedBox(width: 8),
                     itemBuilder: (context, i) {
                       final card = _myHand[i];
-                      final canPlay = _isMyTurn && card.canPlayOn(_topCard, _activeSuit);
+                      final isWrong = _wrongCardIndex == i;
                       final cardWidget = AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
-                        transform: Matrix4.translationValues(0, canPlay ? -10 : 0, 0),
-                        child: Opacity(
-                          opacity: (!_isMyTurn || canPlay) ? 1.0 : 0.48,
-                          child: _buildUnoCardWidget(
-                            card,
-                            width: 82,
-                            height: 118,
-                            highlightPlayable: canPlay,
-                          ),
+                        duration: const Duration(milliseconds: 140),
+                        transform: Matrix4.translationValues(isWrong ? 6 : 0, isWrong ? -4 : 0, 0),
+                        child: _buildUnoCardWidget(
+                          card,
+                          width: 82,
+                          height: 118,
+                          highlightPlayable: false,
                         ),
                       );
 
-                      if (!canPlay) {
+                      if (!_isMyTurn) {
                         return cardWidget;
                       }
 
@@ -887,12 +991,12 @@ class _P2PUnoFrutalScreenState extends ConsumerState<P2PUnoFrutalScreen> {
                         feedback: Material(
                           color: Colors.transparent,
                           child: Transform.scale(
-                            scale: 1.12,
+                            scale: 1.10,
                             child: _buildUnoCardWidget(
                               card,
                               width: 86,
                               height: 124,
-                              highlightPlayable: true,
+                              highlightPlayable: false,
                             ),
                           ),
                         ),
