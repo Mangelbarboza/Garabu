@@ -6,6 +6,7 @@ import 'package:garabu/core/services/p2p_game_service.dart';
 import 'package:garabu/features/auth/presentation/auth_screen.dart';
 import 'package:garabu/features/lobby/data/lobby_repository.dart';
 import 'package:garabu/features/minigames/p2p_bingo_screen.dart';
+import 'package:garabu/features/minigames/p2p_disco_garabu_screen.dart';
 import 'package:garabu/features/minigames/p2p_domino_screen.dart';
 import 'package:garabu/features/minigames/p2p_mini_golf_screen.dart';
 import 'package:garabu/features/minigames/widgets/p2p_game_shell.dart';
@@ -392,7 +393,32 @@ void main() {
       expect(p2pSupportsLocalTwoPlayer('p2p_puntos_cajas'), isTrue);
       expect(p2pSupportsLocalTwoPlayer('p2p_damas'), isTrue);
       expect(p2pSupportsLocalTwoPlayer('p2p_bingo'), isTrue);
+      expect(p2pSupportsLocalTwoPlayer('p2p_disco_garabu'), isTrue);
       expect(p2pSupportsLocalTwoPlayer('p2p_domino'), isFalse);
+    });
+
+    test('Disco Garabu: peso real por tamaño (grande empuja fuerte al chico) y zonas +1 / 2X', () {
+      final q = generateDiscoQueue(42, 1);
+      expect(q.length, 8);
+      expect(q.where((s) => s == DiscoSize.large).length, 2);
+      expect(q.where((s) => s == DiscoSize.medium).length, 3);
+      expect(q.where((s) => s == DiscoSize.small).length, 3);
+
+      // Disco grande choca contra disco chico quieto -> el chico sale disparado mucho más rápido
+      final big = DiscoPiece(id: 1, owner: 1, size: DiscoSize.large, x: 0.50, y: 0.50, vx: 0, vy: -1.0);
+      final small = DiscoPiece(id: 2, owner: 2, size: DiscoSize.small, x: 0.50, y: 0.44, vx: 0, vy: 0.0);
+      final hit = resolveDiscoCollision(big, small);
+      expect(hit, isTrue);
+      expect(small.vy.abs(), greaterThan(big.vy.abs() * 1.5));
+
+      // Puntaje: J1 en mitad superior vale 1, en mitad inferior vale 0, en 2X vale 2
+      const bonus = Offset(0.35, 0.50);
+      final pTop = DiscoPiece(id: 3, owner: 1, size: DiscoSize.medium, x: 0.75, y: 0.30);
+      final pBot = DiscoPiece(id: 4, owner: 1, size: DiscoSize.medium, x: 0.75, y: 0.70);
+      final p2x = DiscoPiece(id: 5, owner: 1, size: DiscoSize.small, x: 0.35, y: 0.52);
+      expect(scoreForDiscoPiece(piece: pTop, bonusCenter: bonus, bonusRadius: 0.135, bonusMultiplier: 2), 1);
+      expect(scoreForDiscoPiece(piece: pBot, bonusCenter: bonus, bonusRadius: 0.135, bonusMultiplier: 2), 0);
+      expect(scoreForDiscoPiece(piece: p2x, bonusCenter: bonus, bonusRadius: 0.135, bonusMultiplier: 2), 2);
     });
   });
 }

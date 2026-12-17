@@ -27,6 +27,7 @@ import '../../../minigames/p2p_billar_screen.dart';
 import '../../../minigames/p2p_bingo_screen.dart';
 import '../../../minigames/p2p_conecta4_screen.dart';
 import '../../../minigames/p2p_damas_screen.dart';
+import '../../../minigames/p2p_disco_garabu_screen.dart';
 import '../../../minigames/p2p_domino_screen.dart';
 import '../../../minigames/p2p_duelo_reflejos_screen.dart';
 import '../../../minigames/p2p_futbol_chapas_screen.dart';
@@ -87,6 +88,8 @@ Widget? buildCoupleGameScreenByKey(String gameKey, PetModel pet, CoupleModel cou
       return P2PDominoScreen(pet: pet, couple: couple);
     case 'p2p_bingo':
       return P2PBingoScreen(pet: pet, couple: couple);
+    case 'p2p_disco_garabu':
+      return P2PDiscoGarabuScreen(pet: pet, couple: couple);
     case 'tic_tac_toe':
       return TicTacToeScreen(pet: pet, couple: couple);
     default:
@@ -947,6 +950,15 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
     }
 
     final p2pEntries = <({String id, String title, String howToPlay, Widget Function() builder})>[
+      (
+        id: 'p2p_disco_garabu',
+        title: s.tr('Disco Garabu', 'Garabu Disc-O'),
+        howToPlay: s.tr(
+          'Desliza 8 discos de 3 tamaños con peso real. Empuja al rival y puntúa en tu zona (+1) o en el círculo 2X.',
+          'Flick 8 weighted discs in 3 sizes. Knock rivals out and score in your far zone (+1) or the 2X ring.',
+        ),
+        builder: () => P2PDiscoGarabuScreen(pet: livePet, couple: liveCouple!),
+      ),
       (
         id: 'p2p_mini_golf',
         title: s.tr('Mini Golf Garabu', 'Mini Golf'),

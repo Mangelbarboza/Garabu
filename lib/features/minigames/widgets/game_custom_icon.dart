@@ -101,6 +101,8 @@ class GameCustomIcon extends StatelessWidget {
         return const Color(0xFF4E342E);
       case 'p2p_bingo':
         return const Color(0xFFC62828);
+      case 'p2p_disco_garabu':
+        return const Color(0xFFE91E63);
       case 'p2p_2v2_hockey':
         return const Color(0xFF00897B);
       case 'p2p_2v2_guerra_frutas':
@@ -560,6 +562,16 @@ class _GameIconPainter extends CustomPainter {
           final py = h * (0.31 + i * 0.19);
           canvas.drawCircle(Offset(px, py), w * 0.075, fill);
         }
+        break;
+
+      case 'p2p_disco_garabu':
+        // Tres discos de distinto tamaño chocando sobre la línea media
+        canvas.drawLine(Offset(w * 0.14, h * 0.50), Offset(w * 0.86, h * 0.50), stroke..strokeWidth = 1.8);
+        canvas.drawCircle(Offset(w * 0.36, h * 0.56), w * 0.21, softFill);
+        canvas.drawCircle(Offset(w * 0.36, h * 0.56), w * 0.21, stroke..strokeWidth = 2.4);
+        canvas.drawCircle(Offset(w * 0.36, h * 0.56), w * 0.10, fill);
+        canvas.drawCircle(Offset(w * 0.68, h * 0.34), w * 0.13, fill);
+        canvas.drawCircle(Offset(w * 0.72, h * 0.70), w * 0.08, stroke);
         break;
 
       case 'p2p_2v2_hockey':

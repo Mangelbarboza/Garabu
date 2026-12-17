@@ -251,6 +251,7 @@ bool p2pSupportsLocalTwoPlayer(String gameKey) {
     case 'p2p_puntos_cajas':
     case 'p2p_damas':
     case 'p2p_bingo':
+    case 'p2p_disco_garabu':
     case 'tic_tac_toe':
       return true;
     default:
@@ -322,6 +323,8 @@ String p2pGameDisplayTitle(String gameKey, {bool isEn = false}) {
       return isEn ? 'Garabu Dominoes' : 'Dominó Garabu';
     case 'p2p_bingo':
       return isEn ? 'Fruit Bingo' : 'Bingo Frutal';
+    case 'p2p_disco_garabu':
+      return isEn ? 'Garabu Disc-O' : 'Disco Garabu';
     case 'p2p_2v2_hockey':
       return isEn ? '2v2 Air Hockey' : 'Hockey Dobles 2v2';
     case 'p2p_2v2_guerra_frutas':

@@ -18,6 +18,7 @@ import '../../minigames/p2p_billar_screen.dart';
 import '../../minigames/p2p_bingo_screen.dart';
 import '../../minigames/p2p_conecta4_screen.dart';
 import '../../minigames/p2p_damas_screen.dart';
+import '../../minigames/p2p_disco_garabu_screen.dart';
 import '../../minigames/p2p_domino_screen.dart';
 import '../../minigames/p2p_duelo_reflejos_screen.dart';
 import '../../minigames/p2p_futbol_chapas_screen.dart';
@@ -112,6 +113,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
   ];
 
   static const List<String> _parkDuelGameKeys = [
+    'p2p_disco_garabu',
     'p2p_mini_golf',
     'p2p_billar',
     'p2p_puntos_cajas',
@@ -880,6 +882,8 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
         return P2PDominoScreen(pet: widget.pet, couple: widget.couple);
       case 'p2p_bingo':
         return P2PBingoScreen(pet: widget.pet, couple: widget.couple);
+      case 'p2p_disco_garabu':
+        return P2PDiscoGarabuScreen(pet: widget.pet, couple: widget.couple);
       case 'p2p_2v2_hockey':
         return P2P2v2HockeyDoblesScreen(pet: widget.pet, couple: widget.couple);
       case 'p2p_2v2_guerra_frutas':

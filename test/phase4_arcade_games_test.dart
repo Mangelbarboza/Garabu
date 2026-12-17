@@ -79,6 +79,7 @@ void main() {
         'p2p_damas',
         'p2p_domino',
         'p2p_bingo',
+        'p2p_disco_garabu',
         'tic_tac_toe',
         'trivia_pareja',
         'dibuja_adivina',
@@ -96,7 +97,7 @@ void main() {
         ),
       );
 
-      expect(find.byType(GameCustomIcon), findsNWidgets(34));
+      expect(find.byType(GameCustomIcon), findsNWidgets(35));
       expect(tester.takeException(), isNull);
     });
 
