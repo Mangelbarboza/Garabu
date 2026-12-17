@@ -28,6 +28,7 @@ import '../../minigames/widgets/garabu_minigame_widgets.dart';
 import '../../minigames/widgets/p2p_game_shell.dart';
 import '../../pet/domain/pet_model.dart';
 import '../../settings/data/park_chat_color_provider.dart';
+import '../../settings/presentation/settings_bottom_sheet.dart';
 import '../data/park_duel_repository.dart';
 import '../data/park_duel_session.dart';
 import '../data/park_friends_repository.dart';
@@ -58,10 +59,11 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
   final TextEditingController _chatController = TextEditingController();
   final FocusNode _chatFocusNode = FocusNode();
 
-  // Lista lateral de amigos del Parquecito
+  // Lista lateral de amigos del Parquecito (en vivo vía stream de Firestore)
   List<ParkFriendship> _friendships = const [];
   Map<String, ParkFriendOnlineInfo> _friendsOnline = const {};
   bool _loadingFriends = false;
+  StreamSubscription<List<ParkFriendship>>? _friendsSub;
 
   ParkSocketService? _socket;
   ParkConnectionState _connState = ParkConnectionState.connecting;
@@ -165,6 +167,25 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
 
     _lastTickAt = DateTime.now();
     _tickTimer = Timer.periodic(const Duration(milliseconds: 16), (_) => _onTick());
+
+    // Suscripción en tiempo real a amistades y solicitudes para evitar inconsistencias entre dispositivos
+    _friendsSub = ref
+        .read(parkFriendsRepositoryProvider)
+        .watchFriendships(widget.pet.id)
+        .listen((list) {
+      if (!mounted) return;
+      setState(() {
+        _friendships = list;
+        _loadingFriends = false;
+      });
+      final friendPetIds = list
+          .where((f) => f.isAccepted)
+          .map((f) => f.otherPetId(widget.pet.id))
+          .toList();
+      if (_connState == ParkConnectionState.connected && friendPetIds.isNotEmpty) {
+        _socket?.sendFriendsStatus(friendPetIds);
+      }
+    });
 
     // Capturar sprite aplanado (con timeout seguro para Flutter Web) y conectar enseguida
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -443,13 +464,18 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
 
       case 'chat':
         final id = msg['id'] as String?;
+        final senderId = msg['senderId'] as String?;
         final text = msg['text'] as String?;
         final bubbleColor = (msg['bubbleColor'] as num?)?.toInt();
         if (id != null && text != null && _pets.containsKey(id)) {
           setState(() {
-            _pets[id]!.showChat(text, bubbleColor: bubbleColor);
+            _pets[id]!.showChat(
+              text,
+              bubbleColor: bubbleColor,
+              senderId: senderId,
+            );
           });
-          if (id != widget.pet.id) {
+          if (id != widget.pet.id || (senderId != null && senderId != _myUserId)) {
             ref.read(audioServiceProvider).playPop();
           }
         }
@@ -892,7 +918,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
     final myColor = _resolvedMyBubbleColor();
     final me = _pets[widget.pet.id];
     if (me != null) {
-      setState(() => me.showChat(clipped, bubbleColor: myColor));
+      setState(() => me.showChat(clipped, bubbleColor: myColor, senderId: _myUserId));
     }
     ref.read(audioServiceProvider).playPop();
 
@@ -1112,148 +1138,192 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
 
   Widget _buildFriendActionButton(ParkPet target) {
     final s = ref.read(appStringsProvider);
-    return StatefulBuilder(
-      builder: (ctx, setLocal) {
-        return FutureBuilder<ParkFriendship?>(
-          future: ref
-              .read(parkFriendsRepositoryProvider)
-              .getRelation(widget.pet.id, target.id),
-          builder: (context, snap) {
-            final rel = snap.data;
-            final isFriend = rel?.isAccepted == true;
-            final isOutgoing = rel?.isOutgoingFor(widget.pet.id) == true;
-            final isIncoming = rel?.isIncomingFor(widget.pet.id) == true;
+    final pairKey = ParkFriendsRepository.canonicalPair(widget.pet.id, target.id).pairKey;
+    return StreamBuilder<List<ParkFriendship>>(
+      stream: ref.read(parkFriendsRepositoryProvider).watchFriendships(widget.pet.id),
+      initialData: _friendships,
+      builder: (context, snap) {
+        final list = snap.data ?? _friendships;
+        ParkFriendship? rel;
+        for (final f in list) {
+          if (f.pairKey == pairKey) {
+            rel = f;
+            break;
+          }
+        }
+        final isFriend = rel?.isAccepted == true;
+        final isOutgoing = rel?.isOutgoingFor(widget.pet.id) == true;
+        final isIncoming = rel?.isIncomingFor(widget.pet.id) == true;
 
-            if (isFriend && rel != null) {
-              return Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: null,
-                      icon: const Icon(Icons.check_rounded, size: 18),
-                      label: Text(
-                        s.alreadyFriends,
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: GarabuTheme.deepEspresso,
-                        side: const BorderSide(color: GarabuTheme.warmSand, width: 1.4),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                      ),
-                    ),
+        if (isFriend && rel != null) {
+          final activeRel = rel;
+          return Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: null,
+                  icon: const Icon(Icons.check_rounded, size: 18),
+                  label: Text(
+                    s.alreadyFriends,
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                   ),
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      ref.read(audioServiceProvider).playTap();
-                      showDialog(
-                        context: context,
-                        builder: (dCtx) => AlertDialog(
-                          backgroundColor: GarabuTheme.paperWhite,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-                          title: Text(
-                            s.removeFriend,
-                            style: const TextStyle(
-                              fontSize: 16.5,
-                              fontWeight: FontWeight.bold,
-                              color: GarabuTheme.deepEspresso,
-                            ),
-                          ),
-                          content: Text(
-                            s.tr(
-                              '¿Quieres eliminar a ${target.name} de tu lista de amigos?',
-                              'Do you want to remove ${target.name} from your friends list?',
-                            ),
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              color: GarabuTheme.textSecondary,
-                            ),
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.of(dCtx).pop(),
-                              child: Text(s.cancel,
-                                  style: const TextStyle(color: GarabuTheme.textSecondary)),
-                            ),
-                            ElevatedButton(
-                              onPressed: () async {
-                                Navigator.of(dCtx).pop();
-                                await ref
-                                    .read(parkFriendsRepositoryProvider)
-                                    .removeFriendship(rel.pairKey);
-                                setLocal(() {});
-                                _loadFriendsList();
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFD32F2F),
-                                foregroundColor: Colors.white,
-                                elevation: 0,
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12)),
-                              ),
-                              child: Text(s.remove),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                    icon: const Icon(Icons.person_remove_outlined,
-                        size: 18, color: Color(0xFFD32F2F)),
-                    label: Text(
-                      s.remove,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 13,
-                        color: Color(0xFFD32F2F),
-                      ),
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFD32F2F),
-                      side: const BorderSide(color: Color(0xFFEF9A9A), width: 1.4),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: GarabuTheme.deepEspresso,
+                    side: const BorderSide(color: GarabuTheme.warmSand, width: 1.4),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
                   ),
-                ],
-              );
-            }
-
-            return SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: isOutgoing
-                    ? null
-                    : () async {
-                        ref.read(audioServiceProvider).playTap();
-                        await ref
-                            .read(parkFriendsRepositoryProvider)
-                            .sendOrAcceptFriendRequest(
-                              myPetId: widget.pet.id,
-                              myPetName: widget.pet.name,
-                              targetPetId: target.id,
-                              targetPetName: target.name,
-                            );
-                        setLocal(() {});
-                        _loadFriendsList();
-                      },
-                icon: Icon(
-                  isOutgoing ? Icons.schedule_rounded : Icons.person_add_alt_1_rounded,
-                  size: 18,
-                ),
-                label: Text(
-                  isOutgoing ? s.friendRequestSent : (isIncoming ? s.accept : s.addFriend),
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: GarabuTheme.deepEspresso,
-                  side: const BorderSide(color: GarabuTheme.warmSand, width: 1.4),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  padding: const EdgeInsets.symmetric(vertical: 10),
                 ),
               ),
-            );
-          },
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () {
+                  ref.read(audioServiceProvider).playTap();
+                  showDialog(
+                    context: context,
+                    builder: (dCtx) => AlertDialog(
+                      backgroundColor: GarabuTheme.paperWhite,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+                      title: Text(
+                        s.removeFriend,
+                        style: const TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.bold,
+                          color: GarabuTheme.deepEspresso,
+                        ),
+                      ),
+                      content: Text(
+                        s.tr(
+                          '¿Quieres eliminar a ${target.name} de tu lista de amigos?',
+                          'Do you want to remove ${target.name} from your friends list?',
+                        ),
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          color: GarabuTheme.textSecondary,
+                        ),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(dCtx).pop(),
+                          child: Text(s.cancel,
+                              style: const TextStyle(color: GarabuTheme.textSecondary)),
+                        ),
+                        ElevatedButton(
+                          onPressed: () async {
+                            Navigator.of(dCtx).pop();
+                            await ref
+                                .read(parkFriendsRepositoryProvider)
+                                .removeFriendship(activeRel.pairKey);
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFD32F2F),
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                          ),
+                          child: Text(s.remove),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.person_remove_outlined,
+                    size: 18, color: Color(0xFFD32F2F)),
+                label: Text(
+                  s.remove,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: Color(0xFFD32F2F),
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFD32F2F),
+                  side: const BorderSide(color: Color(0xFFEF9A9A), width: 1.4),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+              ),
+            ],
+          );
+        }
+
+        if (isOutgoing && rel != null) {
+          final pendingRel = rel;
+          return Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: null,
+                  icon: const Icon(Icons.schedule_rounded, size: 17),
+                  label: Text(
+                    s.friendRequestSent,
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: GarabuTheme.textSecondary,
+                    side: const BorderSide(color: GarabuTheme.warmSand, width: 1.3),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: () async {
+                  ref.read(audioServiceProvider).playTap();
+                  await ref
+                      .read(parkFriendsRepositoryProvider)
+                      .removeFriendship(pendingRel.pairKey);
+                },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFD32F2F),
+                  side: const BorderSide(color: Color(0xFFEF9A9A), width: 1.3),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+                child: Text(
+                  s.cancel,
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                ),
+              ),
+            ],
+          );
+        }
+
+        return SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () async {
+              ref.read(audioServiceProvider).playTap();
+              await ref
+                  .read(parkFriendsRepositoryProvider)
+                  .sendOrAcceptFriendRequest(
+                    myPetId: widget.pet.id,
+                    myPetName: widget.pet.name,
+                    targetPetId: target.id,
+                    targetPetName: target.name,
+                  );
+            },
+            icon: Icon(
+              isIncoming ? Icons.check_circle_outline_rounded : Icons.person_add_alt_1_rounded,
+              size: 18,
+            ),
+            label: Text(
+              isIncoming ? s.accept : s.addFriend,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: isIncoming ? const Color(0xFF2E7D32) : GarabuTheme.deepEspresso,
+              side: BorderSide(
+                color: isIncoming ? const Color(0xFF66BB6A) : GarabuTheme.warmSand,
+                width: 1.4,
+              ),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              padding: const EdgeInsets.symmetric(vertical: 10),
+            ),
+          ),
         );
       },
     );
@@ -1688,6 +1758,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _friendsSub?.cancel();
     _afkCheckTimer?.cancel();
     _tickTimer?.cancel();
     _coopBannerTimer?.cancel();
@@ -1922,7 +1993,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
                           ],
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       // Ícono temático lateral derecho de Amigos
                       Stack(
                         clipBehavior: Clip.none,
@@ -1956,6 +2027,25 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
                               ),
                             ),
                         ],
+                      ),
+                      const SizedBox(width: 4),
+                      // Botón de Ajustes directo en el Parquecito
+                      IconButton(
+                        tooltip: s.settings,
+                        icon: const Icon(Icons.settings_rounded,
+                            size: 20, color: GarabuTheme.primaryBrown),
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          side: const BorderSide(color: GarabuTheme.warmSand),
+                        ),
+                        onPressed: () {
+                          ref.read(audioServiceProvider).playTap();
+                          SettingsBottomSheet.show(
+                            context: context,
+                            couple: widget.couple,
+                            pet: widget.pet,
+                          );
+                        },
                       ),
                     ],
                   ),
@@ -2394,53 +2484,125 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
               ),
             ),
           )
-        // Globo de chat estilo Club Penguin ("arriba de la jupa") con borde de color sutil
-        else if (pet.chatText != null && pet.chatText!.isNotEmpty)
+        // Hasta 2 globos de chat apilados (1 por cada miembro de la pareja con su propio color)
+        else if (pet.chatBubbles.isNotEmpty)
           Positioned(
             left: bubbleLeft,
-            top: max(6.0, cy - petSize * 0.85 - 48.0 + pet.hopOffsetY),
+            top: max(
+              4.0,
+              cy -
+                  petSize * 0.85 -
+                  (pet.chatBubbles.length > 1 ? 88.0 : 48.0) +
+                  pet.hopOffsetY,
+            ),
             width: bubbleMaxWidth,
             child: IgnorePointer(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.96),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: bubbleBorderColor,
-                        width: 1.9,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: bubbleBorderColor.withValues(alpha: 0.16),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
+                  for (int i = 0; i < pet.chatBubbles.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 4),
+                    Builder(
+                      builder: (_) {
+                        final bubble = pet.chatBubbles[i];
+                        final bColor = bubble.bubbleColor != null
+                            ? Color(bubble.bubbleColor!)
+                            : bubbleBorderColor;
+                        final isBottomBubble = i == pet.chatBubbles.length - 1;
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.96),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: bColor,
+                                  width: 1.9,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: bColor.withValues(alpha: 0.16),
+                                    blurRadius: 6,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: Text(
+                                bubble.text,
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: GarabuTheme.deepEspresso,
+                                  height: 1.2,
+                                ),
+                              ),
+                            ),
+                            if (isBottomBubble)
+                              CustomPaint(
+                                size: const Size(12, 6),
+                                painter: _SpeechPointerPainter(
+                                  borderColor: bColor,
+                                ),
+                              ),
+                          ],
+                        );
+                      },
                     ),
-                    child: Text(
-                      pet.chatText!,
-                      textAlign: TextAlign.center,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: GarabuTheme.deepEspresso,
-                        height: 1.2,
-                      ),
-                    ),
-                  ),
-                  CustomPaint(
-                    size: const Size(12, 6),
-                    painter: _SpeechPointerPainter(
-                      borderColor: bubbleBorderColor,
-                    ),
-                  ),
+                  ],
                 ],
+              ),
+            ),
+          )
+        // Etiqueta flotante "Jugando" con espaditas animadas arriba de la mascota en duelo
+        else if (pet.inGame)
+          Positioned(
+            left: challengeLeft,
+            top: max(6.0, cy - petSize * 0.85 - 30.0 + pet.hopOffsetY),
+            width: challengeWidth,
+            child: IgnorePointer(
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF3E0).withValues(alpha: 0.96),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: const Color(0xFFD84315),
+                      width: 1.4,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFFD84315).withValues(alpha: 0.2),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _CrossedSwordsIcon(
+                        size: 13,
+                        color: const Color(0xFFD84315),
+                        clashPhase: sin(_parkClock * 8.5),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        ref.read(appStringsProvider).tr('Jugando', 'Playing'),
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFFBF360C),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),

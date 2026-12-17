@@ -231,6 +231,55 @@ class _GarabuReactionFacePainter extends CustomPainter {
       oldDelegate.type != type;
 }
 
+/// Modos de juego disponibles para los minijuegos de 2 jugadores.
+enum P2PPlayMode { online, bot, local }
+
+/// Juegos que admiten 2 jugadores locales en el mismo dispositivo (sin información oculta).
+bool p2pSupportsLocalTwoPlayer(String gameKey) {
+  switch (gameKey) {
+    case 'garabu_hockey':
+    case 'p2p_pong':
+    case 'p2p_duelo_reflejos':
+    case 'p2p_conecta4':
+    case 'p2p_futbol_chapas':
+    case 'p2p_othello':
+    case 'p2p_memorama_duelo':
+    case 'p2p_tiro_blanco':
+    case 'p2p_penales':
+    case 'tic_tac_toe':
+      return true;
+    default:
+      return false;
+  }
+}
+
+/// Puente ligero para indicar el modo elegido (`online`, `local`, `bot`) antes de abrir
+/// una pantalla de minijuego sin alterar firmas de constructores existentes.
+class P2PLaunchBridge {
+  static String? _pendingGameKey;
+  static P2PPlayMode? _pendingMode;
+
+  static void setNextMode(String gameKey, P2PPlayMode mode) {
+    _pendingGameKey = gameKey;
+    _pendingMode = mode;
+  }
+
+  static P2PPlayMode? consumeMode(String gameKey) {
+    if (_pendingGameKey == gameKey && _pendingMode != null) {
+      final mode = _pendingMode;
+      _pendingGameKey = null;
+      _pendingMode = null;
+      return mode;
+    }
+    return null;
+  }
+
+  static void clear() {
+    _pendingGameKey = null;
+    _pendingMode = null;
+  }
+}
+
 /// Mapea gameKey -> título bonito (ES / EN) para invitaciones y cabecera P2P.
 String p2pGameDisplayTitle(String gameKey, {bool isEn = false}) {
   switch (gameKey) {
@@ -277,6 +326,7 @@ class P2PRoomController {
   final void Function(Map<String, dynamic> msg) onMessage;
   final VoidCallback onLiveConnected;
   final VoidCallback onStartBot;
+  final VoidCallback? onStartLocal;
 
   P2PGameSession? _session;
   final ParkDuelSession? _parkDuel;
@@ -287,6 +337,7 @@ class P2PRoomController {
   String? errorMessage;
   int? pingMs;
   bool isBotMode = false;
+  bool isLocalMode = false;
   bool _rewardClaimed = false;
   bool _disposed = false;
 
@@ -370,6 +421,7 @@ class P2PRoomController {
     required this.onMessage,
     required this.onLiveConnected,
     required this.onStartBot,
+    this.onStartLocal,
   }) : _parkDuel = ParkDuelBridge.consumeForGame(gameKey) {
     _music = GameMusicHandle.start(ref, _musicModeForGame(gameKey));
   }
@@ -386,13 +438,15 @@ class P2PRoomController {
       ref.read(authRepositoryProvider).currentUser?.id ??
       couple.user1Id;
   bool get amUser1 => myUid == couple.user1Id;
-  String get myName => isParkDuel
-      ? _parkDuel!.myPetName
-      : (amUser1
-          ? couple.user1Name
-          : (couple.isGuestVisitor(myUid)
-              ? (couple.guestVisitUserName ?? 'Visita')
-              : (couple.user2Name ?? 'Tú')));
+  String get myName => isLocalMode
+      ? ref.read(appStringsProvider).tr('J1', 'P1')
+      : (isParkDuel
+          ? _parkDuel!.myPetName
+          : (amUser1
+              ? couple.user1Name
+              : (couple.isGuestVisitor(myUid)
+                  ? (couple.guestVisitUserName ?? 'Visita')
+                  : (couple.user2Name ?? 'Tú'))));
   String get partnerName => isParkDuel
       ? _parkDuel!.opponentName
       : (amUser1
@@ -400,13 +454,15 @@ class P2PRoomController {
               ? (couple.hasActiveGuestVisit() ? (couple.guestVisitUserName ?? 'Visita') : 'Bot')
               : (couple.user2Name ?? 'Pareja'))
           : couple.user1Name);
-  String get rivalName => isBotMode ? 'Bot' : partnerName;
+  String get rivalName => isLocalMode
+      ? ref.read(appStringsProvider).tr('J2', 'P2')
+      : (isBotMode ? 'Bot' : partnerName);
 
   bool get isHost => isParkDuel
       ? _parkDuel!.isHost
-      : (isBotMode || (_session?.isHost ?? true));
-  bool get isLiveP2P => !isBotMode && state == P2PConnectionState.connected;
-  bool get isReadyToPlay => isLiveP2P || isBotMode;
+      : (isBotMode || isLocalMode || (_session?.isHost ?? true));
+  bool get isLiveP2P => !isBotMode && !isLocalMode && state == P2PConnectionState.connected;
+  bool get isReadyToPlay => isLiveP2P || isBotMode || isLocalMode;
 
   static bool _isFastRealtimeGame(String key) {
     return key == 'garabu_hockey' ||
@@ -443,6 +499,7 @@ class P2PRoomController {
       });
       pingMs = _parkDuel!.lastPingMs;
       isBotMode = false;
+      isLocalMode = false;
       _rewardClaimed = false;
       state = P2PConnectionState.connected;
       ref.read(audioServiceProvider).playWin();
@@ -451,14 +508,32 @@ class P2PRoomController {
       return;
     }
 
-    // Sin modo Bot: en solitario sin visita 24h activa no se puede iniciar juego de pareja
+    // Revisar si el usuario eligió Bot o Local 2P desde el selector de modo
+    final requestedMode = P2PLaunchBridge.consumeMode(gameKey);
+    if (requestedMode == P2PPlayMode.bot) {
+      startBotPractice();
+      return;
+    }
+    if (requestedMode == P2PPlayMode.local && p2pSupportsLocalTwoPlayer(gameKey)) {
+      startLocalTwoPlayer();
+      return;
+    }
+
+    // Si está en solitario sin visita 24h activa, no puede abrir sala online de pareja
+    // pero puede elegir jugar con Bot o en Local 2P directamente.
     if (couple.isSoloMode && !couple.hasActiveGuestVisit()) {
       isBotMode = false;
+      isLocalMode = false;
       state = P2PConnectionState.error;
-      errorMessage = 'No tienes con quién jugar todavía. Enlaza una pareja o entra al Parquecito.';
+      errorMessage = ref.read(appStringsProvider).tr(
+            'Aún no tienes pareja enlazada. Puedes jugar contra el Bot o en Local (2P).',
+            'No partner linked yet. You can play vs Bot or Local (2P).',
+          );
       onChanged();
       return;
     }
+    isBotMode = false;
+    isLocalMode = false;
     await _session?.dispose();
     _session = P2PGameSession(
       lobbyRepo: ref.read(lobbyRepositoryProvider),
@@ -473,6 +548,7 @@ class P2PRoomController {
         this.errorMessage = errorMessage;
         if (next == P2PConnectionState.connected) {
           isBotMode = false;
+          isLocalMode = false;
           _rewardClaimed = false;
           ref.read(audioServiceProvider).playWin();
           onLiveConnected();
@@ -493,9 +569,25 @@ class P2PRoomController {
 
   void startBotPractice() {
     ref.read(audioServiceProvider).playTap();
+    final oldSession = _session;
+    _session = null;
+    if (oldSession != null) unawaited(oldSession.dispose());
     isBotMode = true;
+    isLocalMode = false;
     _rewardClaimed = false;
     onStartBot();
+    onChanged();
+  }
+
+  void startLocalTwoPlayer() {
+    ref.read(audioServiceProvider).playTap();
+    final oldSession = _session;
+    _session = null;
+    if (oldSession != null) unawaited(oldSession.dispose());
+    isBotMode = false;
+    isLocalMode = true;
+    _rewardClaimed = false;
+    (onStartLocal ?? onStartBot)();
     onChanged();
   }
 
@@ -777,9 +869,9 @@ class _P2PTopBarState extends State<P2PTopBar> {
                             color: GarabuTheme.primaryBrown,
                           ),
                         ),
-                        const Text(
-                          ' Tú',
-                          style: TextStyle(
+                        Text(
+                          ' ${room.isLocalMode ? room.myName : room.ref.read(appStringsProvider).tr('Tú', 'You')}',
+                          style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                             color: GarabuTheme.primaryBrown,
@@ -789,13 +881,14 @@ class _P2PTopBarState extends State<P2PTopBar> {
                     ),
             ),
             const Spacer(),
-            if (room.isReadyToPlay) ...[
+            if (room.isReadyToPlay && !room.isLocalMode) ...[
               P2PReactionTriggerButton(onTap: _toggleReactionPicker),
               const SizedBox(width: 6),
             ],
             P2PPingBadge(
               isConnected: room.isLiveP2P,
               isBot: room.isBotMode,
+              isLocal: room.isLocalMode,
               pingMs: room.pingMs,
             ),
           ],
@@ -809,17 +902,22 @@ class _P2PTopBarState extends State<P2PTopBar> {
 class P2PPingBadge extends StatelessWidget {
   final bool isConnected;
   final bool isBot;
+  final bool isLocal;
   final int? pingMs;
 
   const P2PPingBadge({
     super.key,
     required this.isConnected,
     this.isBot = false,
+    this.isLocal = false,
     this.pingMs,
   });
 
-  static Color colorForPing(int? ms, {required bool connected, bool isBot = false}) {
-    if (!connected) return isBot ? const Color(0xFFFF8F00) : GarabuTheme.textSecondary;
+  static Color colorForPing(int? ms, {required bool connected, bool isBot = false, bool isLocal = false}) {
+    if (!connected) {
+      if (isLocal) return const Color(0xFF7B1FA2);
+      return isBot ? const Color(0xFFFF8F00) : GarabuTheme.textSecondary;
+    }
     if (ms == null) return const Color(0xFF2E7D32);
     if (ms < 90) return const Color(0xFF2E7D32);
     if (ms < 180) return const Color(0xFFEF6C00);
@@ -828,10 +926,10 @@ class P2PPingBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = colorForPing(pingMs, connected: isConnected, isBot: isBot);
+    final c = colorForPing(pingMs, connected: isConnected, isBot: isBot, isLocal: isLocal);
     final label = isConnected
         ? (pingMs != null ? '${pingMs}ms' : '...')
-        : (isBot ? 'Bot' : '...');
+        : (isLocal ? '2P' : (isBot ? 'Bot' : '...'));
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
@@ -1087,7 +1185,34 @@ class P2PWaitingOverlay extends StatelessWidget {
                         ),
                       )
                     else ...[
-                      if (isErr || room.state == P2PConnectionState.waitingForPartner)
+                      ElevatedButton.icon(
+                        onPressed: room.startBotPractice,
+                        icon: const Icon(Icons.smart_toy_rounded, size: 16),
+                        label: Text(
+                          room.ref.read(appStringsProvider).tr('Jugar con Bot', 'Play vs Bot'),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: GarabuTheme.primaryBrown,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                      ),
+                      if (p2pSupportsLocalTwoPlayer(room.gameKey))
+                        OutlinedButton.icon(
+                          onPressed: room.startLocalTwoPlayer,
+                          icon: const Icon(Icons.people_alt_rounded, size: 16),
+                          label: Text(
+                            room.ref.read(appStringsProvider).tr('En Local (2P)', 'Local (2P)'),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF7B1FA2),
+                            side: const BorderSide(color: Color(0xFF7B1FA2)),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                        ),
+                      if ((isErr || room.state == P2PConnectionState.waitingForPartner) &&
+                          (!room.couple.isSoloMode || room.couple.hasActiveGuestVisit()))
                         OutlinedButton.icon(
                           onPressed: room.connect,
                           icon: const Icon(Icons.refresh_rounded, size: 16),

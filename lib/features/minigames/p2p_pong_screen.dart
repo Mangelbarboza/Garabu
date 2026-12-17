@@ -103,7 +103,7 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
 
   /// En vivo, es dueño de la pelota el jugador hacia cuya paleta viaja actualmente.
   bool get _iOwnBallNow {
-    if (_room.isBotMode) return true;
+    if (_room.isBotMode || _room.isLocalMode) return true;
     return _room.isHost ? (_ballVy >= 0) : (_ballVy < 0);
   }
 
@@ -558,7 +558,7 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
 
       // ─── EXTREMO HOST (abajo y = 0.90) ─────────────────────────────────
       if (_ballVy > 0) {
-        if (_room.isHost || _room.isBotMode) {
+        if (_room.isHost || _room.isBotMode || _room.isLocalMode) {
           final hHalf = _hostHalfW;
           if (_ballY >= 0.862 &&
               _ballY <= 0.935 &&
@@ -596,7 +596,7 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
 
       // ─── EXTREMO GUEST (arriba y = 0.10) ───────────────────────────────
       if (_ballVy < 0) {
-        if (!_room.isHost || _room.isBotMode) {
+        if (!_room.isHost || _room.isBotMode || _room.isLocalMode) {
           final gHalf = _guestHalfW;
           if (_ballY <= 0.138 &&
               _ballY >= 0.065 &&
@@ -616,11 +616,11 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
             _lastHitter = 2;
             _rally++;
             ref.read(audioServiceProvider).playBounce();
-            if (!_room.isBotMode) {
+            if (!_room.isBotMode && !_room.isLocalMode) {
               _broadcastHit();
             }
           } else if (_ballY < -0.02) {
-            if (_room.isBotMode) {
+            if (_room.isBotMode || _room.isLocalMode) {
               _hostScore++;
               ref.read(audioServiceProvider).playCoin();
               _serve(towardHost: false);
@@ -741,8 +741,8 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
 
                             return Listener(
                               behavior: HitTestBehavior.opaque,
-                              onPointerDown: (e) => _movePaddle(e.localPosition.dx / w),
-                              onPointerMove: (e) => _movePaddle(e.localPosition.dx / w),
+                              onPointerDown: (e) => _movePaddleAt(e.localPosition, w, h),
+                              onPointerMove: (e) => _movePaddleAt(e.localPosition, w, h),
                               child: Container(
                                 decoration: BoxDecoration(
                                   color: const Color(0xFF1F2A38),
@@ -989,6 +989,16 @@ class _P2PPongScreenState extends ConsumerState<P2PPongScreen> {
         ),
       ),
     );
+  }
+
+  void _movePaddleAt(Offset pos, double w, double h) {
+    if (_finished || !_room.isReadyToPlay) return;
+    if (_room.isLocalMode && pos.dy < h * 0.5) {
+      final halfW = _guestHalfW;
+      _guestX = (pos.dx / w).clamp(halfW + 0.01, 0.99 - halfW);
+      return;
+    }
+    _movePaddle(pos.dx / w);
   }
 
   void _movePaddle(double nx) {

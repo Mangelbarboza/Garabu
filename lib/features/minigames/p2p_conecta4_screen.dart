@@ -76,8 +76,9 @@ class _P2PConecta4ScreenState extends ConsumerState<P2PConecta4Screen>
   int? _droppingPlayer;
 
   int get _myPlayerId => _room.isHost ? 1 : 2;
+  int get _activePlayerId => _room.isLocalMode ? _turn : _myPlayerId;
   bool get _isDropping => _droppingRow != null;
-  bool get _isMyTurn => _winner == 0 && _turn == _myPlayerId && !_isDropping;
+  bool get _isMyTurn => _winner == 0 && !_isDropping && (_room.isLocalMode || _turn == _myPlayerId);
 
   @override
   void initState() {
@@ -147,8 +148,9 @@ class _P2PConecta4ScreenState extends ConsumerState<P2PConecta4Screen>
   void _commitColumnDrop(int col) {
     if (!_room.isReadyToPlay || !_isMyTurn) return;
     if (_findDropRow(col) == -1) return;
-    _room.send({'t': 'drop', 'c': col, 'p': _myPlayerId});
-    _applyDrop(col: col, player: _myPlayerId);
+    final player = _activePlayerId;
+    _room.send({'t': 'drop', 'c': col, 'p': player});
+    _applyDrop(col: col, player: player);
   }
 
   int _findDropRow(int col) {
@@ -320,7 +322,11 @@ class _P2PConecta4ScreenState extends ConsumerState<P2PConecta4Screen>
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          _isMyTurn ? 'Arrastra o toca una columna' : 'Turno de ${_room.rivalName}',
+                          _room.isLocalMode
+                              ? 'Turno de ${_turn == 1 ? _room.myName : _room.rivalName}'
+                              : (_isMyTurn
+                                  ? 'Arrastra o toca una columna'
+                                  : 'Turno de ${_room.rivalName}'),
                           style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.bold,
@@ -403,7 +409,7 @@ class _P2PConecta4ScreenState extends ConsumerState<P2PConecta4Screen>
                                         top: _isDraggingChip ? 0 : 4,
                                         child: Column(
                                           children: [
-                                            _buildChipToken(_myPlayerId, chipSize),
+                                            _buildChipToken(_activePlayerId, chipSize),
                                             Icon(
                                               Icons.arrow_drop_down_rounded,
                                               size: 16,

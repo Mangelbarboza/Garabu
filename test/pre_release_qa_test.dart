@@ -1,8 +1,13 @@
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:garabu/core/l10n/app_strings.dart';
+import 'package:garabu/core/services/p2p_game_service.dart';
 import 'package:garabu/features/auth/presentation/auth_screen.dart';
 import 'package:garabu/features/lobby/data/lobby_repository.dart';
+import 'package:garabu/features/minigames/widgets/p2p_game_shell.dart';
+import 'package:garabu/features/park/data/beauty_contest_repository.dart';
+import 'package:garabu/features/park/data/park_friends_repository.dart';
+import 'package:garabu/features/park/domain/park_pet.dart';
 import 'package:garabu/features/pet/data/pet_repository.dart';
 import 'package:garabu/features/pet/domain/pet_model.dart';
 
@@ -209,6 +214,124 @@ void main() {
       );
       expect(t1, isNull);
       expect(t2, 3);
+    });
+  });
+
+  group('RC2 Fixes — 2 Globos, Empate Concurso, Amistad en vivo y 3 Modos P2P', () {
+    test('ParkPet mantiene 2 globos independientes por remitente y caduca por separado', () {
+      final t0 = DateTime(2026, 12, 17, 12, 0, 0);
+      final pet = ParkPet(
+        id: 'pet_1',
+        name: 'Mochi',
+        owners: 'Ana y Luis',
+        level: 3,
+        streak: 5,
+        isCouple: true,
+        onlineOwners: 2,
+        x: 0.5,
+        y: 0.5,
+      );
+
+      pet.showChat('¡Hola!', bubbleColor: 0xFF8D5B4C, senderId: 'u1', now: t0);
+      pet.showChat('¡Hey!', bubbleColor: 0xFF2E86AB, senderId: 'u2', now: t0.add(const Duration(seconds: 2)));
+      expect(pet.chatBubbles.length, 2);
+      expect(pet.chatBubbles[0].text, '¡Hola!');
+      expect(pet.chatBubbles[1].text, '¡Hey!');
+
+      // Al pasar 6s caduca el primero pero sigue el segundo
+      pet.step(0.016, t0.add(const Duration(seconds: 6)));
+      expect(pet.chatBubbles.length, 1);
+      expect(pet.chatBubbles.first.text, '¡Hey!');
+    });
+
+    test('BeautyContestRepository.computeWinners desempata por dislikes y corona co-ganadores en empate exacto', () {
+      const a = ContestEntry(
+        petId: 'pA',
+        petName: 'A',
+        owners: 'uA',
+        spriteBase64: '',
+        likes: 10,
+        dislikes: 1,
+        prizeClaimed: false,
+      );
+      const b = ContestEntry(
+        petId: 'pB',
+        petName: 'B',
+        owners: 'uB',
+        spriteBase64: '',
+        likes: 10,
+        dislikes: 3,
+        prizeClaimed: false,
+      );
+      const c = ContestEntry(
+        petId: 'pC',
+        petName: 'C',
+        owners: 'uC',
+        spriteBase64: '',
+        likes: 10,
+        dislikes: 1,
+        prizeClaimed: false,
+      );
+
+      // A y C empatan con 10 likes / 1 dislike (ganan a B que tiene 3 dislikes)
+      final winners = BeautyContestRepository.computeWinners([b, c, a]);
+      expect(winners.length, 2);
+      expect(winners.map((w) => w.petId), containsAll(['pA', 'pC']));
+    });
+
+    test('ParkFriendsRepository bloquea auto-solicitud y emite cambios por watchFriendships', () async {
+      final repo = ParkFriendsRepository();
+      expect(
+        () => repo.sendOrAcceptFriendRequest(
+          myPetId: 'pet_self',
+          myPetName: 'Yo',
+          targetPetId: 'pet_self',
+          targetPetName: 'Yo',
+        ),
+        throwsArgumentError,
+      );
+
+      final updates = <List<ParkFriendship>>[];
+      final sub = repo.watchFriendships('pet_alpha').listen(updates.add);
+      await repo.sendOrAcceptFriendRequest(
+        myPetId: 'pet_alpha',
+        myPetName: 'Alpha',
+        targetPetId: 'pet_beta',
+        targetPetName: 'Beta',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(updates.any((l) => l.any((f) => f.otherPetId('pet_alpha') == 'pet_beta')), isTrue);
+      await sub.cancel();
+    });
+
+    test('P2PLaunchBridge y findPartnerWaitingGameKey gestionan los 3 modos y la alerta en vivo', () {
+      P2PLaunchBridge.clear();
+      P2PLaunchBridge.setNextMode('garabu_hockey', P2PPlayMode.local);
+      expect(P2PLaunchBridge.consumeMode('p2p_pong'), isNull);
+      expect(P2PLaunchBridge.consumeMode('garabu_hockey'), P2PPlayMode.local);
+      expect(P2PLaunchBridge.consumeMode('garabu_hockey'), isNull);
+
+      expect(p2pSupportsLocalTwoPlayer('garabu_hockey'), isTrue);
+      expect(p2pSupportsLocalTwoPlayer('p2p_pong'), isTrue);
+      expect(p2pSupportsLocalTwoPlayer('p2p_uno_frutal'), isFalse);
+      expect(p2pSupportsLocalTwoPlayer('p2p_batalla_naval'), isFalse);
+
+      final now = DateTime.utc(2026, 12, 17, 12, 0, 0);
+      final waiting = {
+        'gameKey': 'p2p_conecta4',
+        'status': 'waiting_peer',
+        'hostId': 'u1',
+        'offerSdp': 'ws_relay',
+        'updatedAt': now.toIso8601String(),
+      };
+      expect(
+        P2PGameSession.findPartnerWaitingGameKey(activeP2P: waiting, myUserId: 'u2', now: now),
+        'p2p_conecta4',
+      );
+      expect(
+        P2PGameSession.findPartnerWaitingGameKey(activeP2P: waiting, myUserId: 'u1', now: now),
+        isNull,
+      );
     });
   });
 }

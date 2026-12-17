@@ -132,6 +132,7 @@ class MainActivity : FlutterActivity() {
                                 Context.MODE_PRIVATE
                             )
                             val editor = prefs.edit()
+                            editor.putBoolean("is_unlinked", false)
                             (call.argument<String>("petName"))?.let { editor.putString("pet_name", it) }
                             (call.argument<Int>("streak"))?.let { editor.putInt("streak", it) }
                             (call.argument<String>("streakLitDate"))?.let {
@@ -165,6 +166,25 @@ class MainActivity : FlutterActivity() {
                             }
                             editor.apply()
 
+                            GarabuHomeWidgetProvider.updateAllWidgets(this)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.success(false)
+                        }
+                    }
+
+                    "clearWidget" -> {
+                        try {
+                            val prefs = getSharedPreferences(
+                                GarabuHomeWidgetProvider.PREFS_NAME,
+                                Context.MODE_PRIVATE
+                            )
+                            prefs.edit()
+                                .clear()
+                                .putBoolean("is_unlinked", true)
+                                .apply()
+                            File(filesDir, "garabu_widget_pet.png").delete()
+                            File(filesDir, "garabu_widget_note.png").delete()
                             GarabuHomeWidgetProvider.updateAllWidgets(this)
                             result.success(true)
                         } catch (e: Exception) {

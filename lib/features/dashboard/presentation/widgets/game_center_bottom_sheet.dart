@@ -39,8 +39,42 @@ import '../../../minigames/torre_garabu_screen.dart';
 import '../../../minigames/trivia_pareja_screen.dart';
 import '../../../minigames/vibora_frutal_screen.dart';
 import '../../../minigames/widgets/game_custom_icon.dart';
+import '../../../minigames/widgets/p2p_game_shell.dart';
 import '../../../pet/data/pet_repository.dart';
 import '../../../pet/domain/pet_model.dart';
+
+/// Construye directamente la pantalla de un juego P2P dado su `gameKey`
+/// (usado por el banner en vivo del Dashboard para unirse con 1 toque).
+Widget? buildCoupleGameScreenByKey(String gameKey, PetModel pet, CoupleModel couple) {
+  switch (gameKey) {
+    case 'garabu_hockey':
+      return GarabuHockeyScreen(pet: pet, couple: couple);
+    case 'p2p_uno_frutal':
+      return P2PUnoFrutalScreen(pet: pet, couple: couple);
+    case 'p2p_conecta4':
+      return P2PConecta4Screen(pet: pet, couple: couple);
+    case 'p2p_futbol_chapas':
+      return P2PFutbolChapasScreen(pet: pet, couple: couple);
+    case 'p2p_pong':
+      return P2PPongScreen(pet: pet, couple: couple);
+    case 'p2p_penales':
+      return P2PPenalesScreen(pet: pet, couple: couple);
+    case 'p2p_batalla_naval':
+      return P2PBatallaNavalScreen(pet: pet, couple: couple);
+    case 'p2p_othello':
+      return P2POthelloScreen(pet: pet, couple: couple);
+    case 'p2p_tiro_blanco':
+      return P2PTiroBlancoScreen(pet: pet, couple: couple);
+    case 'p2p_duelo_reflejos':
+      return P2PDueloReflejosScreen(pet: pet, couple: couple);
+    case 'p2p_memorama_duelo':
+      return P2PMemoramaDueloScreen(pet: pet, couple: couple);
+    case 'tic_tac_toe':
+      return TicTacToeScreen(pet: pet, couple: couple);
+    default:
+      return null;
+  }
+}
 
 class _GameCatalogEntry {
   final String id;
@@ -462,6 +496,187 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
     return true;
   }
 
+  void _showPlayModePicker({
+    required PetModel livePet,
+    required CoupleModel? liveCouple,
+    required String gameId,
+    required String title,
+    required bool isOnline,
+    required bool isSoloNoGuest,
+    required bool partnerWaiting,
+    required Widget Function() builder,
+  }) {
+    final s = ref.read(appStringsProvider);
+    ref.read(audioServiceProvider).playTap();
+    if (!_ensureAwakeAndEnergized(livePet)) return;
+    if (liveCouple == null) return;
+
+    final canOnline = isOnline && !isSoloNoGuest;
+    final supportsLocal = p2pSupportsLocalTwoPlayer(gameId);
+
+    void launchWith(P2PPlayMode mode) {
+      ref.read(audioServiceProvider).playTap();
+      P2PLaunchBridge.setNextMode(gameId, mode);
+      Navigator.of(context).pop(); // close dialog
+      Navigator.of(context).pop(); // close GameCenterBottomSheet
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => builder()));
+    }
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: GarabuTheme.paperWhite,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        titlePadding: const EdgeInsets.fromLTRB(20, 18, 16, 4),
+        contentPadding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
+        title: Row(
+          children: [
+            GameCustomIcon(gameId: gameId, size: 34),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.bold,
+                  color: GarabuTheme.deepEspresso,
+                ),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.close_rounded, size: 20, color: GarabuTheme.textSecondary),
+              onPressed: () => Navigator.of(ctx).pop(),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildModeOptionButton(
+              icon: Icons.favorite_rounded,
+              color: const Color(0xFFE91E63),
+              title: s.tr('Jugar con la pareja', 'Play with partner'),
+              subtitle: partnerWaiting
+                  ? s.tr('¡Tu pareja ya te espera!', 'Your partner is waiting!')
+                  : (isSoloNoGuest
+                      ? s.tr('Enlaza una pareja en Ajustes', 'Link a partner in Settings')
+                      : (!isOnline
+                          ? s.tr('Requiere internet', 'Requires internet')
+                          : null)),
+              highlightBadge: partnerWaiting,
+              enabled: canOnline,
+              onTap: canOnline ? () => launchWith(P2PPlayMode.online) : null,
+            ),
+            if (supportsLocal) ...[
+              const SizedBox(height: 10),
+              _buildModeOptionButton(
+                icon: Icons.people_alt_rounded,
+                color: const Color(0xFF7B1FA2),
+                title: s.tr('Jugar en local (2P)', 'Play local (2P)'),
+                subtitle: s.tr('Dos personas en este teléfono', 'Two players on this device'),
+                enabled: true,
+                onTap: () => launchWith(P2PPlayMode.local),
+              ),
+            ],
+            const SizedBox(height: 10),
+            _buildModeOptionButton(
+              icon: Icons.smart_toy_rounded,
+              color: const Color(0xFFFF8F00),
+              title: s.tr('Jugar con Bot', 'Play vs Bot'),
+              subtitle: s.tr('Práctica al instante sin conexión', 'Instant offline practice'),
+              enabled: true,
+              onTap: () => launchWith(P2PPlayMode.bot),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildModeOptionButton({
+    required IconData icon,
+    required Color color,
+    required String title,
+    String? subtitle,
+    bool highlightBadge = false,
+    required bool enabled,
+    required VoidCallback? onTap,
+  }) {
+    return Material(
+      color: enabled ? Colors.white : GarabuTheme.warmSand.withValues(alpha: 0.2),
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: highlightBadge
+                  ? const Color(0xFF2E7D32)
+                  : (enabled ? color.withValues(alpha: 0.45) : GarabuTheme.warmSand),
+              width: highlightBadge ? 2.0 : 1.3,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: (enabled ? color : GarabuTheme.textSecondary).withValues(alpha: 0.14),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  icon,
+                  color: enabled ? color : GarabuTheme.textSecondary,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: enabled ? GarabuTheme.deepEspresso : GarabuTheme.textSecondary,
+                      ),
+                    ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: highlightBadge ? FontWeight.w700 : FontWeight.w500,
+                          color: highlightBadge
+                              ? const Color(0xFF2E7D32)
+                              : GarabuTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Icon(
+                enabled ? Icons.chevron_right_rounded : Icons.lock_outline_rounded,
+                color: enabled ? color : GarabuTheme.textSecondary,
+                size: 20,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _launchSoloEntry(PetModel livePet, _GameCatalogEntry entry) {
     final s = ref.read(appStringsProvider);
     ref.read(audioServiceProvider).playTap();
@@ -851,19 +1066,18 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
             recordText: winsRecord(entry.id),
             howToPlay: entry.howToPlay,
             showDotAlert: !isSoloNoGuest && isPartnerWaitingP2P(entry.id),
-            isLocked: isSoloNoGuest,
-            onPlay: isSoloNoGuest
-                ? showNoPartnerDialog
-                : ((isOnline && liveCouple != null)
-                    ? () {
-                        ref.read(audioServiceProvider).playTap();
-                        if (!_ensureAwakeAndEnergized(livePet)) return;
-                        Navigator.of(context).pop();
-                        Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => entry.builder()),
-                        );
-                      }
-                    : null),
+            onPlay: liveCouple != null
+                ? () => _showPlayModePicker(
+                      livePet: livePet,
+                      liveCouple: liveCouple,
+                      gameId: entry.id,
+                      title: entry.title,
+                      isOnline: isOnline,
+                      isSoloNoGuest: isSoloNoGuest,
+                      partnerWaiting: !isSoloNoGuest && isPartnerWaitingP2P(entry.id),
+                      builder: entry.builder,
+                    )
+                : null,
           ),
           const SizedBox(height: 10),
         ],
@@ -872,25 +1086,22 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
           title: 'Tic-Tac-Toe',
           recordText: winsRecord('tic_tac_toe'),
           howToPlay: s.tr(
-            'Gato clásico 3×3 por turnos con tu pareja.',
-            'Classic 3×3 turn-based Tic-Tac-Toe with your partner.',
+            'Gato clásico 3×3 por turnos con tu pareja, en local o contra el Bot.',
+            'Classic 3×3 turn-based Tic-Tac-Toe with your partner, local, or vs Bot.',
           ),
           showDotAlert: !isSoloNoGuest && isMyTttTurn,
-          isLocked: isSoloNoGuest,
-          onPlay: isSoloNoGuest
-              ? showNoPartnerDialog
-              : ((isOnline && liveCouple != null)
-                  ? () {
-                      ref.read(audioServiceProvider).playTap();
-                      if (!_ensureAwakeAndEnergized(livePet)) return;
-                      Navigator.of(context).pop();
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => TicTacToeScreen(pet: livePet, couple: liveCouple),
-                        ),
-                      );
-                    }
-                  : null),
+          onPlay: liveCouple != null
+              ? () => _showPlayModePicker(
+                    livePet: livePet,
+                    liveCouple: liveCouple,
+                    gameId: 'tic_tac_toe',
+                    title: 'Tic-Tac-Toe',
+                    isOnline: isOnline,
+                    isSoloNoGuest: isSoloNoGuest,
+                    partnerWaiting: !isSoloNoGuest && isMyTttTurn,
+                    builder: () => TicTacToeScreen(pet: livePet, couple: liveCouple),
+                  )
+              : null,
         ),
         const SizedBox(height: 10),
         _buildMinimalGameTile(

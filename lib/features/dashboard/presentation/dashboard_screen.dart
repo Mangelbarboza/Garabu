@@ -10,6 +10,7 @@ import '../../../core/services/audio_service.dart';
 import '../../../core/services/home_widget_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/offline_sync_service.dart';
+import '../../../core/services/p2p_game_service.dart';
 import '../../../core/theme/garabu_theme.dart';
 import '../../../core/widgets/notebook_background.dart';
 import '../../../core/widgets/garabu_image.dart';
@@ -131,6 +132,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   CoupleModel? _previousCoupleSnapshot;
   bool _hasRedirectedOutOfRoom = false;
   bool _hasTriggeredCustodyAutoResolve = false;
+  bool _shownInitialCustodyAlert = false;
 
   final List<String> _cutePurrMessages = [
     '¡Ronroneos de felicidad!',
@@ -468,23 +470,73 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   void _handleCoupleUpdatesForNotifications(CoupleModel? prev, CoupleModel? next, PetModel? pet) {
     if (next == null) return;
-    if (prev == null) {
-      _previousCoupleSnapshot = next;
-      return;
-    }
-
     final myUid = ref.read(currentUserProvider)?.id;
     if (myUid == null) {
       _previousCoupleSnapshot = next;
       return;
     }
 
-    final settings = ref.read(notificationSettingsProvider);
     final notif = ref.read(notificationServiceProvider);
     final isUser1 = myUid == next.user1Id;
     final partnerName = isUser1 ? (next.user2Name ?? 'Tu pareja') : next.user1Name;
     final petName = pet?.name ?? 'Garabu';
     final petImg = pet?.bodyImageUrl;
+
+    // 1. Verificar pérdida de acceso incluso en el primer snapshot (separación/custodia/visita vencida)
+    if (!next.hasAccessForUser(myUid) && !_hasRedirectedOutOfRoom && mounted) {
+      _hasRedirectedOutOfRoom = true;
+      unawaited(HomeWidgetService.clearPetWidget());
+      ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Tu vínculo o visita con $petName ha finalizado.'),
+            backgroundColor: GarabuTheme.primaryBrown,
+          ),
+        );
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LobbyScreen()),
+          (_) => false,
+        );
+      });
+      _previousCoupleSnapshot = next;
+      return;
+    }
+
+    // 2. Resolución automática de custodia si venció el plazo de 72h / 48h
+    if (next.isCustodyDeadlineExpired() && !_hasTriggeredCustodyAutoResolve) {
+      _hasTriggeredCustodyAutoResolve = true;
+      ref.read(lobbyRepositoryProvider).resolveCustodyAutomatically(next.id);
+    }
+
+    // 3. Notificación inmediata de Custodia INCLUSO al abrir la app (prev == null)
+    final nextCustodyEarly = next.activeCustodyRequest;
+    if (prev == null) {
+      if (nextCustodyEarly != null && !_shownInitialCustodyAlert) {
+        final st = nextCustodyEarly['status'] as String?;
+        if (st == 'pending' && nextCustodyEarly['requesterId'] != myUid) {
+          _shownInitialCustodyAlert = true;
+          final reqName = (nextCustodyEarly['requesterName'] as String?) ?? partnerName;
+          notif.showImmediateNotification(
+            title: 'Solicitud de custodia',
+            body: '$reqName abrió una solicitud por $petName. Toca Ajustes para responder.',
+            petImageUrl: petImg,
+          );
+        } else if (st == 'disputed' && nextCustodyEarly['rejectedBy'] != myUid) {
+          _shownInitialCustodyAlert = true;
+          notif.showImmediateNotification(
+            title: 'Custodia en disputa',
+            body: '$partnerName también quiere conservar a $petName. Revisa Ajustes.',
+            petImageUrl: petImg,
+          );
+        }
+      }
+      _previousCoupleSnapshot = next;
+      return;
+    }
+
+    final settings = ref.read(notificationSettingsProvider);
 
     if (settings.coupleGamesEnabled) {
       final prevP = prev.activePinturillo;
@@ -601,7 +653,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       }
     }
 
-    // Notificaciones de Custodia (apertura o rechazo)
+    // Notificaciones de Custodia en vivo (apertura o rechazo mientras está abierta la app)
     final prevCustody = prev.activeCustodyRequest;
     final nextCustody = next.activeCustodyRequest;
     if (nextCustody != null) {
@@ -610,6 +662,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       if (nextStatus == 'pending' &&
           prevStatus != 'pending' &&
           nextCustody['requesterId'] != myUid) {
+        _shownInitialCustodyAlert = true;
         final reqName = (nextCustody['requesterName'] as String?) ?? partnerName;
         notif.showImmediateNotification(
           title: 'Solicitud de custodia',
@@ -619,37 +672,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       } else if (nextStatus == 'disputed' &&
           prevStatus != 'disputed' &&
           nextCustody['rejectedBy'] != myUid) {
+        _shownInitialCustodyAlert = true;
         notif.showImmediateNotification(
           title: 'Custodia en disputa',
           body: '$partnerName también quiere conservar a $petName. Tienen 48 h en Ajustes.',
           petImageUrl: petImg,
         );
       }
-    }
-
-    // Resolución automática si venció el plazo de 72h / 48h
-    if (next.isCustodyDeadlineExpired() && !_hasTriggeredCustodyAutoResolve) {
-      _hasTriggeredCustodyAutoResolve = true;
-      ref.read(lobbyRepositoryProvider).resolveCustodyAutomatically(next.id);
-    }
-
-    // Si este usuario perdió acceso (custodia cedida/resuelta, desvinculado o visita 24h expirada)
-    if (!next.hasAccessForUser(myUid) && !_hasRedirectedOutOfRoom && mounted) {
-      _hasRedirectedOutOfRoom = true;
-      ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Tu vínculo o visita con $petName ha finalizado.'),
-            backgroundColor: GarabuTheme.primaryBrown,
-          ),
-        );
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const LobbyScreen()),
-          (_) => false,
-        );
-      });
     }
 
     _previousCoupleSnapshot = next;
@@ -2485,6 +2514,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             ?.where((l) => !l.isRead && l.senderId != ref.read(currentUserProvider)?.id)
             .length ??
         0;
+    final myCurrentUid = ref.watch(currentUserProvider)?.id ?? currentCouple.user1Id;
+    final waitingP2PGameKey = P2PGameSession.findPartnerWaitingGameKey(
+      activeP2P: currentCouple.activeP2PGame,
+      myUserId: myCurrentUid,
+    );
+    final isMyTttTurnNow = currentCouple.activeTicTacToe != null &&
+        currentCouple.activeTicTacToe!['status'] == 'playing' &&
+        currentCouple.activeTicTacToe!['turnUserId'] == myCurrentUid;
+    final hasGameInviteAlert = waitingP2PGameKey != null || isMyTttTurnNow;
+    final custodyReq = currentCouple.activeCustodyRequest;
 
     return Scaffold(
       backgroundColor: GarabuTheme.background,
@@ -3055,7 +3094,171 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                   ],
                                 ),
 
-                              // 2. Área Central del Héroe
+                                // Banner persistente de Solicitud de Custodia (imposible de pasar por alto)
+                                if (custodyReq != null) ...[
+                                  const SizedBox(height: 6),
+                                  Builder(
+                                    builder: (_) {
+                                      final s = ref.watch(appStringsProvider);
+                                      final isDisputed = custodyReq['status'] == 'disputed';
+                                      final iRequested = custodyReq['requesterId'] == myCurrentUid;
+                                      final reqName = (custodyReq['requesterName'] as String?) ??
+                                          (myCurrentUid == currentCouple.user1Id
+                                              ? (currentCouple.user2Name ?? s.tr('Tu pareja', 'Your partner'))
+                                              : currentCouple.user1Name);
+                                      final bannerMsg = isDisputed
+                                          ? s.tr('Custodia en disputa · toca para revisar',
+                                              'Custody disputed · tap to review')
+                                          : (iRequested
+                                              ? s.tr('Solicitud de custodia enviada · toca para ver',
+                                                  'Custody request sent · tap to view')
+                                              : s.tr('$reqName solicitó la custodia · toca para responder',
+                                                  '$reqName requested custody · tap to reply'));
+                                      return InkWell(
+                                        borderRadius: BorderRadius.circular(14),
+                                        onTap: () => SettingsBottomSheet.show(
+                                          context: context,
+                                          couple: currentCouple,
+                                          pet: pet,
+                                        ),
+                                        child: Container(
+                                          width: double.infinity,
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 8),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFFFEBEE),
+                                            borderRadius: BorderRadius.circular(14),
+                                            border: Border.all(
+                                              color: const Color(0xFFD32F2F),
+                                              width: 1.5,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              const Icon(Icons.gavel_rounded,
+                                                  size: 17, color: Color(0xFFD32F2F)),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  bannerMsg,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: Color(0xFFB71C1C),
+                                                  ),
+                                                ),
+                                              ),
+                                              const Icon(Icons.chevron_right_rounded,
+                                                  size: 18, color: Color(0xFFD32F2F)),
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ],
+
+                                // Banner en vivo cuando tu pareja te espera en una partida P2P
+                                if (waitingP2PGameKey != null) ...[
+                                  const SizedBox(height: 6),
+                                  Builder(
+                                    builder: (_) {
+                                      final s = ref.watch(appStringsProvider);
+                                      final hostName =
+                                          (currentCouple.activeP2PGame?['hostName'] as String?) ??
+                                              (myCurrentUid == currentCouple.user1Id
+                                                  ? (currentCouple.user2Name ?? s.tr('Tu pareja', 'Your partner'))
+                                                  : currentCouple.user1Name);
+                                      final gameName = p2pGameDisplayTitle(
+                                        waitingP2PGameKey,
+                                        isEn: s.isEn,
+                                      );
+                                      return InkWell(
+                                        borderRadius: BorderRadius.circular(14),
+                                        onTap: () {
+                                          if (pet.isSleeping) {
+                                            _showSleepingLockDialog(pet);
+                                            return;
+                                          }
+                                          if (_isPetTooTired(pet)) {
+                                            _showTooTiredDialog(pet, forPark: false);
+                                            return;
+                                          }
+                                          final screen = buildCoupleGameScreenByKey(
+                                            waitingP2PGameKey,
+                                            pet,
+                                            currentCouple,
+                                          );
+                                          if (screen != null) {
+                                            ref.read(audioServiceProvider).playTap();
+                                            P2PLaunchBridge.setNextMode(
+                                              waitingP2PGameKey,
+                                              P2PPlayMode.online,
+                                            );
+                                            Navigator.of(context).push(
+                                              MaterialPageRoute(builder: (_) => screen),
+                                            );
+                                          }
+                                        },
+                                        child: Container(
+                                          width: double.infinity,
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 7),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFE8F5E9),
+                                            borderRadius: BorderRadius.circular(14),
+                                            border: Border.all(
+                                              color: const Color(0xFF2E7D32),
+                                              width: 1.5,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              const Icon(Icons.sports_esports_rounded,
+                                                  size: 17, color: Color(0xFF2E7D32)),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  s.tr(
+                                                    '$hostName te espera en $gameName',
+                                                    '$hostName is waiting in $gameName',
+                                                  ),
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: Color(0xFF1B5E20),
+                                                  ),
+                                                ),
+                                              ),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(
+                                                    horizontal: 9, vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFF2E7D32),
+                                                  borderRadius: BorderRadius.circular(10),
+                                                ),
+                                                child: Text(
+                                                  s.tr('Unirse', 'Join'),
+                                                  style: const TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: Colors.white,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ],
+
+                                // 2. Área Central del Héroe
                               Expanded(
                                 child: Center(
                                   child: isWideScreen
@@ -3176,6 +3379,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     _buildDockButton(
                                       icon: Icons.sports_esports_rounded,
                                       label: ref.watch(appStringsProvider).games,
+                                      badgeText: hasGameInviteAlert ? '!' : null,
+                                      badgeColor: const Color(0xFF2E7D32),
                                       onTap: () {
                                         if (pet.isSleeping) {
                                           _showSleepingLockDialog(pet);

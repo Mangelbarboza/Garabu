@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/audio_service.dart';
@@ -8,6 +10,7 @@ import '../lobby/data/lobby_repository.dart';
 import '../lobby/domain/couple_model.dart';
 import '../pet/data/pet_repository.dart';
 import '../pet/domain/pet_model.dart';
+import 'widgets/p2p_game_shell.dart';
 
 class TicTacToeEvaluation {
   final String? winnerSymbol; // 'X', 'O' o null
@@ -63,17 +66,114 @@ class TicTacToeScreen extends ConsumerStatefulWidget {
 class _TicTacToeScreenState extends ConsumerState<TicTacToeScreen> {
   bool _isSubmitting = false;
   late final GameMusicHandle _music;
+  P2PPlayMode _playMode = P2PPlayMode.online;
+  List<String> _localBoard = List<String>.filled(9, '');
+  String _localTurnSymbol = 'X';
+  String _localStatus = 'playing';
+  String? _localWinnerSymbol;
+  List<int> _localWinLine = [];
+  int _localRound = 1;
+  int _localXWins = 0;
+  int _localOWins = 0;
+  Timer? _botTimer;
+  final Random _rng = Random();
+
+  bool get _isOfflineMode => _playMode == P2PPlayMode.local || _playMode == P2PPlayMode.bot;
 
   @override
   void initState() {
     super.initState();
     _music = GameMusicHandle.start(ref, GameMusicMode.chill);
+    _playMode = P2PLaunchBridge.consumeMode('tic_tac_toe') ?? P2PPlayMode.online;
   }
 
   @override
   void dispose() {
+    _botTimer?.cancel();
     _music.dispose();
     super.dispose();
+  }
+
+  void _playLocalCell(int index) {
+    if (_localStatus != 'playing' || _localBoard[index].isNotEmpty) return;
+    if (_playMode == P2PPlayMode.bot && _localTurnSymbol != 'X') return;
+
+    _applyLocalMove(index, _localTurnSymbol);
+
+    if (_playMode == P2PPlayMode.bot && _localStatus == 'playing' && _localTurnSymbol == 'O') {
+      _botTimer?.cancel();
+      _botTimer = Timer(const Duration(milliseconds: 420), _runBotMove);
+    }
+  }
+
+  void _applyLocalMove(int index, String sym) {
+    final nextBoard = List<String>.from(_localBoard);
+    nextBoard[index] = sym;
+    final eval = evaluateTicTacToeBoard(nextBoard);
+    if (eval.winnerSymbol != null) {
+      ref.read(audioServiceProvider).playWin();
+    } else {
+      ref.read(audioServiceProvider).playTick();
+    }
+
+    setState(() {
+      _localBoard = nextBoard;
+      if (eval.winnerSymbol != null) {
+        _localStatus = 'won';
+        _localWinnerSymbol = eval.winnerSymbol;
+        _localWinLine = eval.winningLine;
+        if (eval.winnerSymbol == 'X') {
+          _localXWins++;
+        } else {
+          _localOWins++;
+        }
+      } else if (eval.isDraw) {
+        _localStatus = 'draw';
+      } else {
+        _localTurnSymbol = sym == 'X' ? 'O' : 'X';
+      }
+    });
+
+    if (eval.isFinished) {
+      final coins = eval.winnerSymbol == 'X' ? 20 : 10;
+      ref.read(petRepositoryProvider).applyMinigameOutcome(
+            petId: widget.pet.id,
+            coinsDelta: coins,
+            expDelta: 25,
+          );
+    }
+  }
+
+  void _runBotMove() {
+    if (!mounted || _localStatus != 'playing' || _localTurnSymbol != 'O') return;
+    final empty = [for (int i = 0; i < 9; i++) if (_localBoard[i].isEmpty) i];
+    if (empty.isEmpty) return;
+    // 1. Ganar o bloquear
+    int? pick;
+    for (final target in ['O', 'X']) {
+      for (final idx in empty) {
+        final test = List<String>.from(_localBoard)..[idx] = target;
+        if (evaluateTicTacToeBoard(test).winnerSymbol == target) {
+          pick = idx;
+          break;
+        }
+      }
+      if (pick != null) break;
+    }
+    pick ??= empty.contains(4) ? 4 : empty[_rng.nextInt(empty.length)];
+    _applyLocalMove(pick, 'O');
+  }
+
+  void _startNewLocalRound() {
+    _botTimer?.cancel();
+    setState(() {
+      _localRound++;
+      _localBoard = List<String>.filled(9, '');
+      _localStatus = 'playing';
+      _localWinnerSymbol = null;
+      _localWinLine = [];
+      _localTurnSymbol = _playMode == P2PPlayMode.bot ? 'X' : (_localRound.isEven ? 'O' : 'X');
+    });
   }
 
   Map<String, dynamic> _buildFreshMatch(CoupleModel couple, {int round = 1, bool swapStarter = false}) {
@@ -201,35 +301,56 @@ class _TicTacToeScreenState extends ConsumerState<TicTacToeScreen> {
     final myUserId = ref.read(currentUserProvider)?.id ?? currentCouple.user1Id;
 
     final match = currentCouple.activeTicTacToe ?? _buildFreshMatch(currentCouple);
-    final board = List<String>.from(match['board'] as List<dynamic>? ?? List.filled(9, ''));
-    final status = match['status'] as String? ?? 'playing';
+    final board = _isOfflineMode
+        ? _localBoard
+        : List<String>.from(match['board'] as List<dynamic>? ?? List.filled(9, ''));
+    final status = _isOfflineMode ? _localStatus : (match['status'] as String? ?? 'playing');
     final turnUserId = match['turnUserId'] as String? ?? currentCouple.user1Id;
     final xUserId = match['xUserId'] as String? ?? currentCouple.user1Id;
     final winnerId = match['winnerId'] as String?;
-    final winningLine =
-        (match['winningLine'] as List<dynamic>? ?? const []).map((e) => (e as num).toInt()).toList();
-    final round = (match['round'] as num?)?.toInt() ?? 1;
+    final winningLine = _isOfflineMode
+        ? _localWinLine
+        : (match['winningLine'] as List<dynamic>? ?? const []).map((e) => (e as num).toInt()).toList();
+    final round = _isOfflineMode ? _localRound : ((match['round'] as num?)?.toInt() ?? 1);
 
-    final isMyTurn = status == 'playing' && turnUserId == myUserId;
-    final mySymbol = myUserId == xUserId ? 'X' : 'O';
-    final u1Name = currentCouple.user1Name;
-    final u2Name = currentCouple.user2Name ?? 'Pareja';
-    final u1Wins = currentCouple.gameRecords['tic_tac_toe_${currentCouple.user1Id}'] ?? 0;
-    final u2Wins = currentCouple.gameRecords['tic_tac_toe_${currentCouple.user2Id}'] ?? 0;
+    final isMyTurn = _isOfflineMode
+        ? (status == 'playing' && (_playMode == P2PPlayMode.local || _localTurnSymbol == 'X'))
+        : (status == 'playing' && turnUserId == myUserId);
+    final mySymbol = _isOfflineMode ? _localTurnSymbol : (myUserId == xUserId ? 'X' : 'O');
+    final u1Name = _playMode == P2PPlayMode.local
+        ? 'J1'
+        : (_playMode == P2PPlayMode.bot ? 'Tú' : currentCouple.user1Name);
+    final u2Name = _playMode == P2PPlayMode.local
+        ? 'J2'
+        : (_playMode == P2PPlayMode.bot ? 'Bot' : (currentCouple.user2Name ?? 'Pareja'));
+    final u1Wins = _isOfflineMode
+        ? _localXWins
+        : (currentCouple.gameRecords['tic_tac_toe_${currentCouple.user1Id}'] ?? 0);
+    final u2Wins = _isOfflineMode
+        ? _localOWins
+        : (currentCouple.gameRecords['tic_tac_toe_${currentCouple.user2Id}'] ?? 0);
 
     String partnerName = myUserId == currentCouple.user1Id ? u2Name : u1Name;
     String statusTitle;
     Color statusColor;
 
     if (status == 'won') {
-      final winnerName = winnerId == currentCouple.user1Id ? u1Name : u2Name;
-      statusTitle = winnerId == myUserId
-          ? '¡Ganaste la Ronda #$round! (+25 monedas)'
-          : '$winnerName ganó la Ronda #$round';
+      if (_isOfflineMode) {
+        final winnerName = _localWinnerSymbol == 'X' ? u1Name : u2Name;
+        statusTitle = '¡$winnerName ganó la Ronda #$round!';
+      } else {
+        final winnerName = winnerId == currentCouple.user1Id ? u1Name : u2Name;
+        statusTitle = winnerId == myUserId
+            ? '¡Ganaste la Ronda #$round! (+25 monedas)'
+            : '$winnerName ganó la Ronda #$round';
+      }
       statusColor = const Color(0xFF2E7D32);
     } else if (status == 'draw') {
-      statusTitle = '¡Empate en la Ronda #$round! (+10 monedas)';
+      statusTitle = '¡Empate en la Ronda #$round!';
       statusColor = const Color(0xFFF57C00);
+    } else if (_playMode == P2PPlayMode.local) {
+      statusTitle = 'Turno de ${_localTurnSymbol == 'X' ? u1Name : u2Name} ("$_localTurnSymbol")';
+      statusColor = _localTurnSymbol == 'X' ? GarabuTheme.primaryBrown : const Color(0xFFE91E63);
     } else if (isMyTurn) {
       statusTitle = 'Tu turno — Juegas con "$mySymbol"';
       statusColor = GarabuTheme.primaryBrown;
@@ -305,9 +426,12 @@ class _TicTacToeScreenState extends ConsumerState<TicTacToeScreen> {
                       Expanded(
                         child: _buildScoreBadge(
                           name: u1Name,
-                          symbol: xUserId == currentCouple.user1Id ? 'X' : 'O',
+                          symbol: _isOfflineMode ? 'X' : (xUserId == currentCouple.user1Id ? 'X' : 'O'),
                           wins: u1Wins,
-                          isActiveTurn: status == 'playing' && turnUserId == currentCouple.user1Id,
+                          isActiveTurn: status == 'playing' &&
+                              (_isOfflineMode
+                                  ? _localTurnSymbol == 'X'
+                                  : turnUserId == currentCouple.user1Id),
                         ),
                       ),
                       const Padding(
@@ -324,9 +448,12 @@ class _TicTacToeScreenState extends ConsumerState<TicTacToeScreen> {
                       Expanded(
                         child: _buildScoreBadge(
                           name: u2Name,
-                          symbol: xUserId == currentCouple.user2Id ? 'X' : 'O',
+                          symbol: _isOfflineMode ? 'O' : (xUserId == currentCouple.user2Id ? 'X' : 'O'),
                           wins: u2Wins,
-                          isActiveTurn: status == 'playing' && turnUserId == currentCouple.user2Id,
+                          isActiveTurn: status == 'playing' &&
+                              (_isOfflineMode
+                                  ? _localTurnSymbol == 'O'
+                                  : turnUserId == currentCouple.user2Id),
                         ),
                       ),
                     ],
@@ -391,7 +518,9 @@ class _TicTacToeScreenState extends ConsumerState<TicTacToeScreen> {
                               return InkWell(
                                 borderRadius: BorderRadius.circular(18),
                                 onTap: canTap
-                                    ? () => _playCell(currentCouple, match, index, myUserId)
+                                    ? () => _isOfflineMode
+                                        ? _playLocalCell(index)
+                                        : _playCell(currentCouple, match, index, myUserId)
                                     : null,
                                 child: AnimatedContainer(
                                   duration: const Duration(milliseconds: 180),
@@ -438,7 +567,9 @@ class _TicTacToeScreenState extends ConsumerState<TicTacToeScreen> {
                     child: ElevatedButton.icon(
                       onPressed: _isSubmitting
                           ? null
-                          : () => _startNewRound(currentCouple, match),
+                          : () => _isOfflineMode
+                              ? _startNewLocalRound()
+                              : _startNewRound(currentCouple, match),
                       icon: const Icon(Icons.replay_rounded),
                       label: const Text(
                         'Jugar Nueva Ronda',

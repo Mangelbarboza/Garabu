@@ -121,6 +121,16 @@ class HomeWidgetService {
     } catch (_) {}
   }
 
+  /// Limpia por completo el widget de pantalla de inicio (al separarse, ceder custodia o cerrar sesión).
+  static Future<void> clearPetWidget() async {
+    _lastSyncedSig = null;
+    _lastRenderedAvatarBytes = null;
+    if (!isSupported) return;
+    try {
+      await _channel.invokeMethod<bool>('clearWidget');
+    } catch (_) {}
+  }
+
   /// Solicita al launcher de Android fijar el widget de Garabu directamente en la pantalla de inicio.
   static Future<bool> requestPinWidget({
     PetModel? pet,

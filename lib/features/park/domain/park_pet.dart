@@ -2,6 +2,21 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+/// Globo individual de chat sobre una mascota en el parque (hasta 2 simultáneos en pareja).
+class ParkChatBubble {
+  final String senderId;
+  final String text;
+  final int? bubbleColor;
+  final DateTime expiresAt;
+
+  const ParkChatBubble({
+    required this.senderId,
+    required this.text,
+    this.bubbleColor,
+    required this.expiresAt,
+  });
+}
+
 /// Representa a una mascota paseando en el Parquecito Comunal (propia o de otro jugador).
 class ParkPet {
   final String id;
@@ -22,9 +37,11 @@ class ParkPet {
   double targetY;
   bool facingLeft;
   double hopPhase;
-  String? chatText;
-  DateTime? chatExpiresAt;
-  int? chatBubbleColor;
+  final List<ParkChatBubble> chatBubbles;
+
+  String? get chatText => chatBubbles.isEmpty ? null : chatBubbles.last.text;
+  DateTime? get chatExpiresAt => chatBubbles.isEmpty ? null : chatBubbles.last.expiresAt;
+  int? get chatBubbleColor => chatBubbles.isEmpty ? null : chatBubbles.last.bubbleColor;
 
   static const double kWalkSpeedPerSec = 0.27;
   static const Duration kChatBubbleDuration = Duration(milliseconds: 5500);
@@ -46,11 +63,24 @@ class ParkPet {
     double? targetY,
     this.facingLeft = false,
     this.hopPhase = 0.0,
-    this.chatText,
-    this.chatExpiresAt,
-    this.chatBubbleColor,
+    String? chatText,
+    DateTime? chatExpiresAt,
+    int? chatBubbleColor,
+    List<ParkChatBubble>? chatBubbles,
   })  : targetX = targetX ?? x,
-        targetY = targetY ?? y;
+        targetY = targetY ?? y,
+        chatBubbles = chatBubbles != null
+            ? List<ParkChatBubble>.from(chatBubbles)
+            : (chatText != null && chatText.trim().isNotEmpty
+                ? [
+                    ParkChatBubble(
+                      senderId: '_default',
+                      text: chatText.trim(),
+                      bubbleColor: chatBubbleColor,
+                      expiresAt: chatExpiresAt ?? DateTime.now().add(kChatBubbleDuration),
+                    ),
+                  ]
+                : []);
 
   bool get isMoving {
     final dx = targetX - x;
@@ -78,20 +108,28 @@ class ParkPet {
     targetY = ny.clamp(0.11, 0.91);
   }
 
-  void showChat(String text, {int? bubbleColor, DateTime? now}) {
+  void showChat(String text, {int? bubbleColor, String? senderId, DateTime? now}) {
     final clean = text.trim();
     if (clean.isEmpty) return;
-    chatText = clean;
-    chatBubbleColor = bubbleColor;
-    chatExpiresAt = (now ?? DateTime.now()).add(kChatBubbleDuration);
+    final refNow = now ?? DateTime.now();
+    final key = (senderId != null && senderId.isNotEmpty) ? senderId : '_default';
+    chatBubbles.removeWhere((b) => !refNow.isBefore(b.expiresAt) || b.senderId == key);
+    chatBubbles.add(
+      ParkChatBubble(
+        senderId: key,
+        text: clean,
+        bubbleColor: bubbleColor,
+        expiresAt: refNow.add(kChatBubbleDuration),
+      ),
+    );
+    while (chatBubbles.length > 2) {
+      chatBubbles.removeAt(0);
+    }
   }
 
-  /// Avanza la interpolación suave de caminata con saltitos y caduca el globo de chat.
+  /// Avanza la interpolación suave de caminata con saltitos y caduca los globos de chat.
   void step(double dt, DateTime now) {
-    if (chatExpiresAt != null && !now.isBefore(chatExpiresAt!)) {
-      chatText = null;
-      chatExpiresAt = null;
-    }
+    chatBubbles.removeWhere((b) => !now.isBefore(b.expiresAt));
 
     final dx = targetX - x;
     final dy = targetY - y;
@@ -141,15 +179,49 @@ class ParkPet {
       x: px,
       y: py,
     );
-    final rawChat = map['chat'] as String?;
-    final rawTs = (map['chatTs'] as num?)?.toInt();
-    final rawColor = (map['bubbleColor'] as num?)?.toInt();
-    if (rawChat != null && rawChat.isNotEmpty && rawTs != null) {
-      final chatAgeMs = DateTime.now().millisecondsSinceEpoch - rawTs;
-      if (chatAgeMs >= 0 && chatAgeMs < kChatBubbleDuration.inMilliseconds) {
-        pet.chatText = rawChat;
-        pet.chatBubbleColor = rawColor;
-        pet.chatExpiresAt = DateTime.fromMillisecondsSinceEpoch(rawTs).add(kChatBubbleDuration);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final rawChats = map['chats'];
+    if (rawChats is List && rawChats.isNotEmpty) {
+      for (final item in rawChats) {
+        if (item is Map) {
+          final txt = (item['text'] as String?)?.trim() ?? '';
+          final ts = (item['ts'] as num?)?.toInt();
+          final col = (item['bubbleColor'] as num?)?.toInt();
+          final sender = (item['senderId'] as String?) ?? '_default';
+          if (txt.isNotEmpty && ts != null) {
+            final age = nowMs - ts;
+            if (age >= -5000 && age < kChatBubbleDuration.inMilliseconds) {
+              pet.chatBubbles.add(
+                ParkChatBubble(
+                  senderId: sender,
+                  text: txt,
+                  bubbleColor: col,
+                  expiresAt: DateTime.fromMillisecondsSinceEpoch(ts).add(kChatBubbleDuration),
+                ),
+              );
+            }
+          }
+        }
+      }
+      while (pet.chatBubbles.length > 2) {
+        pet.chatBubbles.removeAt(0);
+      }
+    } else {
+      final rawChat = map['chat'] as String?;
+      final rawTs = (map['chatTs'] as num?)?.toInt();
+      final rawColor = (map['bubbleColor'] as num?)?.toInt();
+      if (rawChat != null && rawChat.isNotEmpty && rawTs != null) {
+        final chatAgeMs = nowMs - rawTs;
+        if (chatAgeMs >= -5000 && chatAgeMs < kChatBubbleDuration.inMilliseconds) {
+          pet.chatBubbles.add(
+            ParkChatBubble(
+              senderId: '_default',
+              text: rawChat,
+              bubbleColor: rawColor,
+              expiresAt: DateTime.fromMillisecondsSinceEpoch(rawTs).add(kChatBubbleDuration),
+            ),
+          );
+        }
       }
     }
     return pet;

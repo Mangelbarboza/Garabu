@@ -102,12 +102,13 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen>
   Timer? _botTimer;
 
   int get _myId => _room.isHost ? 1 : 2;
+  int get _activeTeam => _room.isLocalMode ? _turn : _myId;
   bool get _isMyTurn =>
       _room.isReadyToPlay &&
       !_finished &&
       !_isSimulating &&
       !_goalCelebrationActive &&
-      _turn == _myId;
+      (_room.isLocalMode || _turn == _myId);
 
   @override
   void initState() {
@@ -146,7 +147,7 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen>
   }
 
   void _triggerMyTurnGlow() {
-    if (_turn == _myId && !_finished) {
+    if ((_room.isLocalMode || _turn == _myId) && !_finished) {
       _turnGlowCtrl.forward(from: 0.0);
     }
   }
@@ -491,9 +492,11 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen>
                     _eventToast ??
                         (_isSimulating
                             ? 'En juego...'
-                            : (_isMyTurn
-                                ? 'Arrastra una chapa para tirar'
-                                : 'Turno de ${_room.rivalName}')),
+                            : (_room.isLocalMode
+                                ? 'Turno de ${_turn == 1 ? _room.myName : _room.rivalName}'
+                                : (_isMyTurn
+                                    ? 'Arrastra una chapa para tirar'
+                                    : 'Turno de ${_room.rivalName}'))),
                     style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.bold,
@@ -525,7 +528,7 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen>
                                 int? hitIdx;
                                 double best = 0.13;
                                 for (int i = 1; i < _discs.length; i++) {
-                                  if (_discs[i].team != _myId) continue;
+                                  if (_discs[i].team != _activeTeam) continue;
                                   final dist = sqrt(pow(_discs[i].x - p.dx, 2) + pow(_discs[i].y - p.dy, 2));
                                   if (dist < best) {
                                     best = dist;
@@ -618,7 +621,7 @@ class _P2PFutbolChapasScreenState extends ConsumerState<P2PFutbolChapasScreen>
                                                 child: _buildDiscWidget(
                                                   _discs[i],
                                                   _discs[i].radius * 2 * w,
-                                                  turnGlowAlpha: (_discs[i].team == _myId)
+                                                  turnGlowAlpha: (_discs[i].team == _activeTeam)
                                                       ? pulse
                                                       : 0.0,
                                                 ),

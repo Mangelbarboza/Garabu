@@ -272,6 +272,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   String? _p2pError;
   int? _pingMs;
   bool _isBotPractice = false;
+  bool _isLocalMode = false;
   bool _matchFinished = false;
   bool _rewardClaimedForMatch = false;
 
@@ -342,8 +343,8 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
 
   bool get _isHostRole => _parkDuel != null
       ? _parkDuel!.isHost
-      : (_isBotPractice || (_p2p?.isHost ?? true));
-  bool get _isLiveP2P => !_isBotPractice && _p2pState == P2PConnectionState.connected;
+      : (_isBotPractice || _isLocalMode || (_p2p?.isHost ?? true));
+  bool get _isLiveP2P => !_isBotPractice && !_isLocalMode && _p2pState == P2PConnectionState.connected;
 
   void _sendLivePayload(Map<String, dynamic> payload) {
     if (_parkDuel != null) {
@@ -407,14 +408,43 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
       return;
     }
 
+    final requestedMode = P2PLaunchBridge.consumeMode('garabu_hockey');
+    if (requestedMode == P2PPlayMode.bot) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          _isBotPractice = true;
+          _isLocalMode = false;
+          _matchFinished = false;
+          _rewardClaimedForMatch = false;
+          _state.resetMatch(_randomFruitKey());
+        });
+      });
+      return;
+    }
+    if (requestedMode == P2PPlayMode.local) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          _isBotPractice = false;
+          _isLocalMode = true;
+          _matchFinished = false;
+          _rewardClaimedForMatch = false;
+          _state.resetMatch(_randomFruitKey());
+        });
+      });
+      return;
+    }
+
     if (widget.couple.isSoloMode && !widget.couple.hasActiveGuestVisit()) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           setState(() {
             _isBotPractice = false;
+            _isLocalMode = false;
             _p2pState = P2PConnectionState.error;
             _p2pError =
-                'No tienes con quién jugar todavía. Enlaza una pareja o entra al Parquecito.';
+                'Aún no tienes pareja enlazada. Puedes jugar con Bot o en Local (2P).';
           });
         }
       });
@@ -539,7 +569,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
     }
     _sparks.removeWhere((sp) => sp.life <= 0);
 
-    if (!_isLiveP2P && !_isBotPractice) {
+    if (!_isLiveP2P && !_isBotPractice && !_isLocalMode) {
       return;
     }
     if (_matchFinished) {
@@ -774,8 +804,18 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
   }
 
   void _onPointerUpdate(Offset localPos, double w, double h) {
-    if (_matchFinished || (!_isLiveP2P && !_isBotPractice)) return;
+    if (_matchFinished || (!_isLiveP2P && !_isBotPractice && !_isLocalMode)) return;
     final nx = (localPos.dx / w).clamp(0.09, 0.91);
+
+    if (_isLocalMode && localPos.dy < h * 0.5) {
+      final ny = (localPos.dy / h).clamp(0.07, 0.45);
+      _state.guestVx = (nx - _state.guestX).clamp(-0.048, 0.048);
+      _state.guestVy = (ny - _state.guestY).clamp(-0.048, 0.048);
+      _state.guestX = nx;
+      _state.guestY = ny;
+      return;
+    }
+
     final ny = (localPos.dy / h).clamp(0.55, 0.93);
 
     _myLocalX = nx;
@@ -805,7 +845,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
     final rivalDispX = mirror ? 1.0 - _state.hostX : _state.guestX;
     final rivalDispY = mirror ? 1.0 - _state.hostY : _state.guestY;
 
-    final rivalLabel = _isBotPractice ? 'Bot' : _partnerName;
+    final rivalLabel = _isLocalMode ? 'J2' : (_isBotPractice ? 'Bot' : _partnerName);
 
     return Scaffold(
       backgroundColor: GarabuTheme.background,
@@ -864,9 +904,9 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                             color: GarabuTheme.primaryBrown,
                           ),
                         ),
-                        const Text(
-                          ' Tú',
-                          style: TextStyle(
+                        Text(
+                          _isLocalMode ? ' J1' : ' Tú',
+                          style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                             color: GarabuTheme.primaryBrown,
@@ -876,7 +916,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                     ),
                   ),
                   const Spacer(),
-                  if (_isLiveP2P || _isBotPractice) ...[
+                  if ((_isLiveP2P || _isBotPractice) && !_isLocalMode) ...[
                     P2PReactionTriggerButton(
                       onTap: () => setState(() => _reactionPickerOpen = !_reactionPickerOpen),
                     ),
@@ -885,6 +925,7 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                   P2PPingBadge(
                     isConnected: _isLiveP2P,
                     isBot: _isBotPractice,
+                    isLocal: _isLocalMode,
                     pingMs: _pingMs,
                   ),
                 ],
@@ -1030,8 +1071,8 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                                     ),
                                   ),
 
-                                // Overlay de espera P2P (con opción instantánea de practicar vs Bot)
-                                if (!_isLiveP2P && !_isBotPractice)
+                                // Overlay de espera P2P (con opción instantánea de practicar vs Bot o Local 2P)
+                                if (!_isLiveP2P && !_isBotPractice && !_isLocalMode)
                                   Positioned.fill(
                                     child: Container(
                                       color: GarabuTheme.paperWhite.withValues(alpha: 0.88),
@@ -1105,8 +1146,12 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                                                     ElevatedButton.icon(
                                                       onPressed: () {
                                                         ref.read(audioServiceProvider).playTap();
+                                                        final old = _p2p;
+                                                        _p2p = null;
+                                                        if (old != null) unawaited(old.dispose());
                                                         setState(() {
                                                           _isBotPractice = true;
+                                                          _isLocalMode = false;
                                                           _matchFinished = false;
                                                           _rewardClaimedForMatch = false;
                                                           _state.resetMatch(_randomFruitKey());
@@ -1117,6 +1162,30 @@ class _GarabuHockeyScreenState extends ConsumerState<GarabuHockeyScreen> {
                                                       style: ElevatedButton.styleFrom(
                                                         backgroundColor: const Color(0xFFFF8F00),
                                                         foregroundColor: Colors.white,
+                                                        shape: RoundedRectangleBorder(
+                                                          borderRadius: BorderRadius.circular(14),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    OutlinedButton.icon(
+                                                      onPressed: () {
+                                                        ref.read(audioServiceProvider).playTap();
+                                                        final old = _p2p;
+                                                        _p2p = null;
+                                                        if (old != null) unawaited(old.dispose());
+                                                        setState(() {
+                                                          _isBotPractice = false;
+                                                          _isLocalMode = true;
+                                                          _matchFinished = false;
+                                                          _rewardClaimedForMatch = false;
+                                                          _state.resetMatch(_randomFruitKey());
+                                                        });
+                                                      },
+                                                      icon: const Icon(Icons.people_alt_rounded, size: 16),
+                                                      label: const Text('En Local (2P)'),
+                                                      style: OutlinedButton.styleFrom(
+                                                        foregroundColor: const Color(0xFF7B1FA2),
+                                                        side: const BorderSide(color: Color(0xFF7B1FA2)),
                                                         shape: RoundedRectangleBorder(
                                                           borderRadius: BorderRadius.circular(14),
                                                         ),

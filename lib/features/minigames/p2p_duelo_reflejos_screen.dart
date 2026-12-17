@@ -235,6 +235,28 @@ class _P2PDueloReflejosScreenState extends ConsumerState<P2PDueloReflejosScreen>
     }
   }
 
+  void _onLocalPlayerTap(int player) {
+    if (!_room.isReadyToPlay || _finished || _phase == _DuelPhase.roundResult) return;
+    if (_phase == _DuelPhase.waiting || _phase == _DuelPhase.fakeBomb) {
+      final winner = player == 1 ? 2 : 1;
+      final loserName = player == 1 ? _room.myName : _room.rivalName;
+      _resolveRoundAsHost(
+        winner: winner,
+        label: _phase == _DuelPhase.fakeBomb
+            ? '¡$loserName tocó bomba!'
+            : '¡$loserName se adelantó!',
+      );
+      return;
+    }
+    if (_phase == _DuelPhase.goFruit) {
+      final ms = _goShownAt != null
+          ? DateTime.now().difference(_goShownAt!).inMilliseconds.clamp(50, 9999)
+          : 200;
+      final winnerName = player == 1 ? _room.myName : _room.rivalName;
+      _resolveRoundAsHost(winner: player, label: '$winnerName (${ms}ms)');
+    }
+  }
+
   void _onUserTap() {
     if (!_room.isReadyToPlay || _finished || _phase == _DuelPhase.roundResult) return;
 
@@ -294,50 +316,80 @@ class _P2PDueloReflejosScreenState extends ConsumerState<P2PDueloReflejosScreen>
                     rivalScore: rivalScore,
                   ),
                   Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTapDown: (_) => _onUserTap(),
-                      child: Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 140),
-                          width: double.infinity,
-                          decoration: BoxDecoration(
-                            color: arenaBg,
-                            borderRadius: BorderRadius.circular(28),
-                            border: Border.all(color: arenaBorder, width: 3),
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                            children: [
-                              // Garabu rival arriba
-                              GarabuPetAvatar(
-                                pet: widget.pet,
-                                size: 84,
-                                emotion: _phase == _DuelPhase.goFruit
-                                    ? PetEmotion.happy
-                                    : PetEmotion.neutral,
-                                mouthOpen: _phase == _DuelPhase.goFruit,
-                              ),
-
-                              // Señal central: espera / bomba falsa / ¡FRUTA YA!
-                              SizedBox(
-                                height: 118,
-                                child: Center(
-                                  child: _buildCenterSignal(),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) => GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTapDown: (d) {
+                          if (_room.isLocalMode) {
+                            final isTop = d.localPosition.dy < constraints.maxHeight * 0.5;
+                            _onLocalPlayerTap(isTop ? 2 : 1);
+                          } else {
+                            _onUserTap();
+                          }
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 140),
+                            width: double.infinity,
+                            decoration: BoxDecoration(
+                              color: arenaBg,
+                              borderRadius: BorderRadius.circular(28),
+                              border: Border.all(color: arenaBorder, width: 3),
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                              children: [
+                                if (_room.isLocalMode)
+                                  RotatedBox(
+                                    quarterTurns: 2,
+                                    child: Text(
+                                      '${_room.rivalName} · toca arriba',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFFD81B60),
+                                      ),
+                                    ),
+                                  ),
+                                // Garabu rival arriba
+                                GarabuPetAvatar(
+                                  pet: widget.pet,
+                                  size: 84,
+                                  emotion: _phase == _DuelPhase.goFruit
+                                      ? PetEmotion.happy
+                                      : PetEmotion.neutral,
+                                  mouthOpen: _phase == _DuelPhase.goFruit,
                                 ),
-                              ),
 
-                              // Tu Garabu abajo
-                              GarabuPetAvatar(
-                                pet: widget.pet,
-                                size: 92,
-                                emotion: _phase == _DuelPhase.goFruit
-                                    ? PetEmotion.happy
-                                    : PetEmotion.neutral,
-                                mouthOpen: _phase == _DuelPhase.goFruit,
-                              ),
-                            ],
+                                // Señal central: espera / bomba falsa / ¡FRUTA YA!
+                                SizedBox(
+                                  height: 118,
+                                  child: Center(
+                                    child: _buildCenterSignal(),
+                                  ),
+                                ),
+
+                                // Tu Garabu abajo
+                                GarabuPetAvatar(
+                                  pet: widget.pet,
+                                  size: 92,
+                                  emotion: _phase == _DuelPhase.goFruit
+                                      ? PetEmotion.happy
+                                      : PetEmotion.neutral,
+                                  mouthOpen: _phase == _DuelPhase.goFruit,
+                                ),
+                                if (_room.isLocalMode)
+                                  Text(
+                                    '${_room.myName} · toca abajo',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: GarabuTheme.primaryBrown,
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       ),

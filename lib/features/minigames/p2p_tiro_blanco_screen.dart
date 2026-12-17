@@ -137,12 +137,18 @@ class _P2PTiroBlancoScreenState extends ConsumerState<P2PTiroBlancoScreen> {
   }
 
   void _shoot() {
-    if (!_room.isReadyToPlay || _finished || _myDartsUsed >= _totalDarts) return;
+    if (!_room.isReadyToPlay || _finished) return;
+    final bool isPlayer1Turn =
+        !_room.isLocalMode || _myDartsUsed <= _rivalDartsUsed;
+    if (isPlayer1Turn && _myDartsUsed >= _totalDarts) return;
+    if (!isPlayer1Turn && _rivalDartsUsed >= _totalDarts) return;
+
     final dx = _aimX;
     final dy = _aimY;
     final dist = sqrt(dx * dx + dy * dy);
     final pts = _scoreForDist(dist);
-    final fk = kRequiredFruitGameKeys[_myDartsUsed % kRequiredFruitGameKeys.length];
+    final dartIdx = isPlayer1Turn ? _myDartsUsed : _rivalDartsUsed;
+    final fk = kRequiredFruitGameKeys[dartIdx % kRequiredFruitGameKeys.length];
 
     if (pts >= 70) {
       ref.read(audioServiceProvider).playCombo();
@@ -151,14 +157,20 @@ class _P2PTiroBlancoScreenState extends ConsumerState<P2PTiroBlancoScreen> {
     }
 
     setState(() {
-      _myDartsUsed++;
-      _myScore += pts;
-      _hits.add(_DartHit(dx: dx, dy: dy, isMine: true, fruitKey: fk, points: pts));
+      if (isPlayer1Turn) {
+        _myDartsUsed++;
+        _myScore += pts;
+        _hits.add(_DartHit(dx: dx, dy: dy, isMine: true, fruitKey: fk, points: pts));
+      } else {
+        _rivalDartsUsed++;
+        _rivalScore += pts;
+        _hits.add(_DartHit(dx: dx, dy: dy, isMine: false, fruitKey: fk, points: pts));
+      }
     });
 
     if (_room.isBotMode) {
       _scheduleBotShot();
-    } else {
+    } else if (!_room.isLocalMode) {
       _room.send({'t': 'dart', 'x': dx, 'y': dy, 'p': pts, 'f': fk});
     }
     _checkFinish();
@@ -210,6 +222,22 @@ class _P2PTiroBlancoScreenState extends ConsumerState<P2PTiroBlancoScreen> {
                     myScore: _myScore,
                     rivalScore: _rivalScore,
                   ),
+                  if (_room.isLocalMode && !_finished)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        _myDartsUsed <= _rivalDartsUsed
+                            ? 'Turno de ${_room.myName}'
+                            : 'Turno de ${_room.rivalName}',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: _myDartsUsed <= _rivalDartsUsed
+                              ? GarabuTheme.primaryBrown
+                              : const Color(0xFFD81B60),
+                        ),
+                      ),
+                    ),
                   // Indicador de dardos restantes
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,

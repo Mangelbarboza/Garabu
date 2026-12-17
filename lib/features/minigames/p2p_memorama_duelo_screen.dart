@@ -43,7 +43,8 @@ class _P2PMemoramaDueloScreenState extends ConsumerState<P2PMemoramaDueloScreen>
   final Map<int, String> _botMemory = {};
 
   int get _myId => _room.isHost ? 1 : 2;
-  bool get _isMyTurn => !_finished && !_locked && _turn == _myId;
+  int get _activePlayerId => _room.isLocalMode ? _turn : _myId;
+  bool get _isMyTurn => !_finished && !_locked && (_room.isLocalMode || _turn == _myId);
 
   @override
   void initState() {
@@ -136,8 +137,9 @@ class _P2PMemoramaDueloScreenState extends ConsumerState<P2PMemoramaDueloScreen>
   void _onTapCard(int idx) {
     if (!_room.isReadyToPlay || !_isMyTurn) return;
     if (_matched[idx] || _flipped.contains(idx)) return;
-    _room.send({'t': 'flip', 'i': idx, 'p': _myId});
-    _applyFlip(idx, _myId);
+    final p = _activePlayerId;
+    _room.send({'t': 'flip', 'i': idx, 'p': p});
+    _applyFlip(idx, p);
   }
 
   void _applyFlip(int idx, int player) {
@@ -267,7 +269,9 @@ class _P2PMemoramaDueloScreenState extends ConsumerState<P2PMemoramaDueloScreen>
                       ),
                     ),
                     child: Text(
-                      _isMyTurn ? 'Tu turno' : 'Turno de ${_room.rivalName}',
+                      _room.isLocalMode
+                          ? 'Turno de ${_turn == 1 ? _room.myName : _room.rivalName}'
+                          : (_isMyTurn ? 'Tu turno' : 'Turno de ${_room.rivalName}'),
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.bold,

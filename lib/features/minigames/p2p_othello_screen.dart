@@ -63,7 +63,8 @@ class _P2POthelloScreenState extends ConsumerState<P2POthelloScreen> {
   Timer? _botTimer;
 
   int get _myId => _room.isHost ? 1 : 2;
-  bool get _isMyTurn => !_finished && _turn == _myId;
+  int get _activePlayerId => _room.isLocalMode ? _turn : _myId;
+  bool get _isMyTurn => !_finished && (_room.isLocalMode || _turn == _myId);
 
   int _countFor(int p) => _board.where((e) => e == p).length;
 
@@ -133,9 +134,10 @@ class _P2POthelloScreenState extends ConsumerState<P2POthelloScreen> {
 
   void _onTapCell(int idx) {
     if (!_room.isReadyToPlay || !_isMyTurn) return;
-    if (getOthelloFlips(_board, idx, _myId).isEmpty) return;
-    _room.send({'t': 'move', 'i': idx, 'p': _myId});
-    _applyMove(idx, _myId);
+    final p = _activePlayerId;
+    if (getOthelloFlips(_board, idx, p).isEmpty) return;
+    _room.send({'t': 'move', 'i': idx, 'p': p});
+    _applyMove(idx, p);
   }
 
   void _applyMove(int idx, int player) {
@@ -198,7 +200,7 @@ class _P2POthelloScreenState extends ConsumerState<P2POthelloScreen> {
   Widget build(BuildContext context) {
     final myCount = _countFor(_myId);
     final rivalCount = _countFor(_myId == 1 ? 2 : 1);
-    final valid = _isMyTurn ? _validMoves(_myId) : const <int>{};
+    final valid = _isMyTurn ? _validMoves(_activePlayerId) : const <int>{};
     final iWon = myCount > rivalCount;
     final isDraw = myCount == rivalCount;
 
@@ -238,7 +240,9 @@ class _P2POthelloScreenState extends ConsumerState<P2POthelloScreen> {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          _isMyTurn ? 'Tu turno' : 'Turno de ${_room.rivalName}',
+                          _room.isLocalMode
+                              ? 'Turno de ${_turn == 1 ? _room.myName : _room.rivalName}'
+                              : (_isMyTurn ? 'Tu turno' : 'Turno de ${_room.rivalName}'),
                           style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.bold,

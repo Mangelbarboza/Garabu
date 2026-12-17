@@ -431,16 +431,35 @@ class BeautyContestRepository {
     }
   }
 
-  Future<ContestEntry?> getPreviousWeekWinner([DateTime? now]) async {
+  /// Calcula todos los ganadores del concurso aplicando desempate limpio:
+  /// 1) Más likes primero.
+  /// 2) En empate de likes, menos dislikes (mayor puntuación neta).
+  /// 3) Si 2 o más empatan en AMBOS (likes y dislikes), todos son co-ganadores y cada uno cobra el premio.
+  static List<ContestEntry> computeWinners(List<ContestEntry> entries) {
+    if (entries.isEmpty) return const [];
+    final sorted = List<ContestEntry>.from(entries)
+      ..sort((a, b) {
+        final byLikes = b.likes.compareTo(a.likes);
+        if (byLikes != 0) return byLikes;
+        final byDislikes = a.dislikes.compareTo(b.dislikes);
+        if (byDislikes != 0) return byDislikes;
+        return a.petId.compareTo(b.petId);
+      });
+    final top = sorted.first;
+    return sorted
+        .where((e) => e.likes == top.likes && e.dislikes == top.dislikes)
+        .toList();
+  }
+
+  Future<List<ContestEntry>> getPreviousWeekWinners([DateTime? now]) async {
     final prevWeek = previousWeekIdFor(now);
     final entries = await getEntries(prevWeek);
-    if (entries.isEmpty) return null;
-    entries.sort((a, b) {
-      final byNet = b.netScore.compareTo(a.netScore);
-      if (byNet != 0) return byNet;
-      return b.likes.compareTo(a.likes);
-    });
-    return entries.first;
+    return computeWinners(entries);
+  }
+
+  Future<ContestEntry?> getPreviousWeekWinner([DateTime? now]) async {
+    final winners = await getPreviousWeekWinners(now);
+    return winners.isNotEmpty ? winners.first : null;
   }
 
   Future<bool> markPrizeClaimed(String weekId, String petId) async {

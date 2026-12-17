@@ -67,7 +67,7 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
   List<ContestEntry> _allCurrentEntries = [];
   List<ContestEntry> _prevEntries = [];
   List<ContestEntry> _voteQueue = [];
-  ContestEntry? _prevWinner;
+  List<ContestEntry> _prevWinners = const [];
 
   @override
   void initState() {
@@ -110,15 +110,7 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
     final votedIds = results[1] as Set<String>;
     final prevEntries = results[2] as List<ContestEntry>;
 
-    ContestEntry? prevWinner;
-    if (prevEntries.isNotEmpty) {
-      final sortedPrev = List<ContestEntry>.from(prevEntries)
-        ..sort((a, b) {
-          final byNet = b.netScore.compareTo(a.netScore);
-          return byNet != 0 ? byNet : b.likes.compareTo(a.likes);
-        });
-      prevWinner = sortedPrev.first;
-    }
+    final prevWinners = BeautyContestRepository.computeWinners(prevEntries);
 
     final mine = allEntries.any((e) => e.petId == widget.pet.id);
     final queue = allEntries
@@ -137,7 +129,7 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
       _allCurrentEntries = allEntries;
       _prevEntries = prevEntries;
       _voteQueue = queue;
-      _prevWinner = prevWinner;
+      _prevWinners = prevWinners;
       _loading = false;
     });
   }
@@ -185,7 +177,8 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
   }
 
   Future<void> _claimWinnerPrize() async {
-    if (_claimingPrize || _prevWinner == null) return;
+    final myWinIndex = _prevWinners.indexWhere((e) => e.petId == widget.pet.id);
+    if (_claimingPrize || myWinIndex == -1) return;
     setState(() => _claimingPrize = true);
     final prize = _adminConfig.prizeCoins;
     final claimed = await ref
@@ -202,17 +195,21 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
     if (mounted) {
       setState(() {
         _claimingPrize = false;
-        if (_prevWinner != null) {
-          _prevWinner = ContestEntry(
-            petId: _prevWinner!.petId,
-            petName: _prevWinner!.petName,
-            owners: _prevWinner!.owners,
-            spriteBase64: _prevWinner!.spriteBase64,
-            likes: _prevWinner!.likes,
-            dislikes: _prevWinner!.dislikes,
-            prizeClaimed: true,
-          );
-        }
+        _prevWinners = [
+          for (final w in _prevWinners)
+            if (w.petId == widget.pet.id)
+              ContestEntry(
+                petId: w.petId,
+                petName: w.petName,
+                owners: w.owners,
+                spriteBase64: w.spriteBase64,
+                likes: w.likes,
+                dislikes: w.dislikes,
+                prizeClaimed: true,
+              )
+            else
+              w,
+        ];
       });
     }
   }
@@ -225,9 +222,11 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
         ? _adminConfig.customThemeTitle!.trim()
         : (s.isEn ? _theme.titleEn : _theme.titleEs);
     final prize = _adminConfig.prizeCoins;
-    final iWonLastWeek = _prevWinner != null &&
-        _prevWinner!.petId == widget.pet.id &&
-        !_prevWinner!.prizeClaimed;
+    final iWonLastWeek = _prevWinners.any(
+      (w) => w.petId == widget.pet.id && !w.prizeClaimed,
+    );
+    final isTieWin = _prevWinners.length > 1;
+    final winnerNames = _prevWinners.map((w) => w.petName).join(', ');
     final countdownText = BeautyContestRepository.formatCountdown(_schedule.remaining);
 
     return Container(
@@ -348,7 +347,7 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
             ),
           ),
 
-          if (_prevWinner != null) ...[
+          if (_prevWinners.isNotEmpty) ...[
             const SizedBox(height: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
@@ -363,11 +362,16 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      s.tr(
-                        'Último ganador: ${_prevWinner!.petName}',
-                        'Last winner: ${_prevWinner!.petName}',
-                      ),
-                      maxLines: 1,
+                      isTieWin
+                          ? s.tr(
+                              '¡Empate! Ganadores: $winnerNames',
+                              'Tie! Co-winners: $winnerNames',
+                            )
+                          : s.tr(
+                              'Último ganador: $winnerNames',
+                              'Last winner: $winnerNames',
+                            ),
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 12.5,

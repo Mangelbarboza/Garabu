@@ -20,6 +20,8 @@ const rooms = new Map();
 const pendingInvites = new Map(); // inviteId -> { inviteId, roomNumber, fromPetId, fromName, fromSocket, targetPetId, gameKey, timer }
 const activeDuels = new Map(); // duelId -> { duelId, gameKey, hostPetId, hostName, hostSocket, guestPetId, guestName, guestSocket }
 const lobbies2v2 = new Map(); // lobbyId -> { lobbyId, roomNumber, gameKey, hostSocket, slots: [slot0..3], pendingInvites: Map }
+const coupleRooms = new Map(); // roomKey (coupleId:gameKey) -> { host: { ws, userId, name }, guest: { ws, userId, name } | null }
+const CHAT_BUBBLE_TTL_MS = 5500;
 
 function clampCoord(value, fallback = 0.5) {
   const n = Number(value);
@@ -84,7 +86,24 @@ function broadcastDuelStatusForPets(roomNumber, petIds) {
   }
 }
 
+function activeChatsList(peer) {
+  const now = Date.now();
+  if (!peer.chats) return [];
+  const valid = [];
+  for (const [uid, entry] of peer.chats.entries()) {
+    if (now - entry.ts <= CHAT_BUBBLE_TTL_MS) {
+      valid.push(entry);
+    } else {
+      peer.chats.delete(uid);
+    }
+  }
+  valid.sort((a, b) => a.ts - b.ts);
+  return valid.slice(-2);
+}
+
 function serializePeer(peer) {
+  const chats = activeChatsList(peer);
+  const latest = chats.length > 0 ? chats[chats.length - 1] : null;
   return {
     id: peer.id,
     name: peer.name,
@@ -97,9 +116,10 @@ function serializePeer(peer) {
     inGame: isPetInActiveDuel(peer.id),
     x: peer.x,
     y: peer.y,
-    chat: peer.chat || null,
-    chatTs: peer.chatTs || null,
-    bubbleColor: peer.bubbleColor ?? null,
+    chat: latest ? latest.text : null,
+    chatTs: latest ? latest.ts : null,
+    bubbleColor: latest ? latest.bubbleColor ?? null : null,
+    chats,
   };
 }
 
@@ -361,7 +381,30 @@ function endDuelAndNotify(duelId, exceptWs = null) {
   broadcastDuelStatusForPets(duel.roomNumber, affectedPets);
 }
 
+function cleanupCoupleRoomForSocket(ws) {
+  const roomKey = ws._coupleRoomKey;
+  if (!roomKey) return;
+  ws._coupleRoomKey = null;
+  const cRoom = coupleRooms.get(roomKey);
+  if (!cRoom) return;
+
+  if (cRoom.host && cRoom.host.ws === ws) {
+    if (cRoom.guest && cRoom.guest.ws && cRoom.guest.ws.readyState === ws.OPEN) {
+      cRoom.guest.ws._coupleRoomKey = null;
+      sendJson(cRoom.guest.ws, { t: 'couple_peer_left', roomKey });
+    }
+    coupleRooms.delete(roomKey);
+  } else if (cRoom.guest && cRoom.guest.ws === ws) {
+    if (cRoom.host && cRoom.host.ws && cRoom.host.ws.readyState === ws.OPEN) {
+      cRoom.host.ws._coupleRoomKey = null;
+      sendJson(cRoom.host.ws, { t: 'couple_peer_left', roomKey });
+    }
+    coupleRooms.delete(roomKey);
+  }
+}
+
 function cleanupDuelsForSocket(ws) {
+  cleanupCoupleRoomForSocket(ws);
   cleanupLobbiesForSocket(ws);
   for (const [inviteId, inv] of pendingInvites.entries()) {
     if (inv.fromSocket === ws) {
@@ -400,6 +443,7 @@ const server = http.createServer((req, res) => {
         rooms: rooms.size,
         players: totalPetsCount(),
         activeDuels: activeDuels.size,
+        coupleRooms: coupleRooms.size,
         maxPerRoom: MAX_PETS_PER_ROOM,
       })
     );
@@ -489,6 +533,120 @@ wss.on('connection', (ws) => {
 
     // Cualquier interacción real (join, moverse, chatear, retos, sala, etc.) reinicia el reloj AFK
     ws._lastActivityAt = Date.now();
+
+    // =========================================================================
+    // SALAS DIRECTAS DE PAREJA (RELAY WEBSOCKET 100% CONFIABLE, 0 FIREBASE)
+    // =========================================================================
+    if (msg.t === 'couple_ping') {
+      ws.isAlive = true;
+      sendJson(ws, { t: 'couple_pong', ts: msg.ts || Date.now() });
+      return;
+    }
+
+    if (msg.t === 'couple_leave') {
+      cleanupCoupleRoomForSocket(ws);
+      return;
+    }
+
+    if (msg.t === 'couple_join') {
+      cleanupCoupleRoomForSocket(ws);
+      const roomKey = sanitizeText(String(msg.roomKey || ''), 120);
+      const userId = sanitizeText(String(msg.userId || ''), 64);
+      const name = sanitizeText(msg.name, 28) || 'Jugador';
+      if (!roomKey || !userId) {
+        sendJson(ws, { t: 'couple_error', code: 'invalid_room' });
+        return;
+      }
+
+      const existing = coupleRooms.get(roomKey);
+      if (!existing || !existing.host || existing.host.ws.readyState !== ws.OPEN) {
+        coupleRooms.set(roomKey, {
+          host: { ws, userId, name },
+          guest: null,
+        });
+        ws._coupleRoomKey = roomKey;
+        sendJson(ws, { t: 'couple_waiting', roomKey, isHost: true });
+        return;
+      }
+
+      if (existing.host.userId === userId) {
+        const oldWs = existing.host.ws;
+        if (oldWs !== ws) {
+          oldWs._coupleRoomKey = null;
+          try {
+            oldWs.close(1000, 'reconnected');
+          } catch (_) {}
+        }
+        existing.host = { ws, userId, name };
+        ws._coupleRoomKey = roomKey;
+        if (existing.guest && existing.guest.ws.readyState === ws.OPEN) {
+          sendJson(ws, {
+            t: 'couple_matched',
+            roomKey,
+            isHost: true,
+            partnerName: existing.guest.name,
+          });
+          sendJson(existing.guest.ws, {
+            t: 'couple_matched',
+            roomKey,
+            isHost: false,
+            partnerName: existing.host.name,
+          });
+        } else {
+          sendJson(ws, { t: 'couple_waiting', roomKey, isHost: true });
+        }
+        return;
+      }
+
+      if (
+        existing.guest &&
+        existing.guest.ws.readyState === ws.OPEN &&
+        existing.guest.userId !== userId
+      ) {
+        sendJson(ws, { t: 'couple_error', code: 'room_full' });
+        return;
+      }
+
+      if (existing.guest && existing.guest.ws !== ws) {
+        existing.guest.ws._coupleRoomKey = null;
+        try {
+          existing.guest.ws.close(1000, 'reconnected');
+        } catch (_) {}
+      }
+
+      existing.guest = { ws, userId, name };
+      ws._coupleRoomKey = roomKey;
+      sendJson(existing.host.ws, {
+        t: 'couple_matched',
+        roomKey,
+        isHost: true,
+        partnerName: existing.guest.name,
+      });
+      sendJson(existing.guest.ws, {
+        t: 'couple_matched',
+        roomKey,
+        isHost: false,
+        partnerName: existing.host.name,
+      });
+      return;
+    }
+
+    if (msg.t === 'couple_msg') {
+      const roomKey = ws._coupleRoomKey;
+      if (!roomKey) return;
+      const cRoom = coupleRooms.get(roomKey);
+      if (!cRoom) return;
+      const target =
+        cRoom.host && cRoom.host.ws === ws
+          ? cRoom.guest?.ws
+          : cRoom.guest && cRoom.guest.ws === ws
+            ? cRoom.host?.ws
+            : null;
+      if (target && target.readyState === ws.OPEN) {
+        sendJson(target, { t: 'couple_msg', payload: msg.payload });
+      }
+      return;
+    }
 
     if (msg.t === 'join') {
       removeSocketFromRoom(ws);
@@ -604,8 +762,10 @@ wss.on('connection', (ws) => {
         chat: null,
         chatTs: null,
         bubbleColor: null,
+        chats: new Map(),
         lastMoveAt: 0,
         lastChatAt: 0,
+        lastChatByUser: new Map(),
         sockets: new Map([[userId, ws]]),
         socketNames: new Map(userName ? [[userId, userName]] : []),
       };
@@ -675,17 +835,29 @@ wss.on('connection', (ws) => {
     if (msg.t === 'chat') {
       if (isSocketInActiveDuel(ws)) return;
       const now = Date.now();
-      if (now - peer.lastChatAt < MIN_CHAT_INTERVAL_MS) return;
+      if (!peer.lastChatByUser) peer.lastChatByUser = new Map();
+      const prevUserChatAt = peer.lastChatByUser.get(meta.userId) || 0;
+      if (now - prevUserChatAt < MIN_CHAT_INTERVAL_MS) return;
       const text = sanitizeText(msg.text, MAX_CHAT_LENGTH);
       if (!text) return;
       const bubbleColor = sanitizeColor(msg.bubbleColor);
+      peer.lastChatByUser.set(meta.userId, now);
       peer.lastChatAt = now;
       peer.chat = text;
       peer.chatTs = now;
       peer.bubbleColor = bubbleColor;
+      if (!peer.chats) peer.chats = new Map();
+      peer.chats.set(meta.userId, {
+        senderId: meta.userId,
+        text,
+        bubbleColor,
+        ts: now,
+      });
+      activeChatsList(peer);
       broadcastRoom(meta.roomNumber, {
         t: 'chat',
         id: peer.id,
+        senderId: meta.userId,
         text,
         bubbleColor,
         ts: now,
@@ -1264,4 +1436,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, wss, rooms, pendingInvites, activeDuels, lobbies2v2, MAX_PETS_PER_ROOM };
+module.exports = { server, wss, rooms, pendingInvites, activeDuels, lobbies2v2, coupleRooms, MAX_PETS_PER_ROOM };

@@ -45,6 +45,7 @@ class ParkFriendsDrawer extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(appStringsProvider);
     final incoming = friendships.where((f) => f.isIncomingFor(myPetId)).toList();
+    final outgoing = friendships.where((f) => f.isOutgoingFor(myPetId)).toList();
     final accepted = friendships.where((f) => f.isAccepted).toList()
       ..sort((a, b) {
         final aOn = onlineMap.containsKey(a.otherPetId(myPetId)) ? 0 : 1;
@@ -169,7 +170,59 @@ class ParkFriendsDrawer extends ConsumerWidget {
                         const SizedBox(height: 10),
                       ],
 
-                      if (accepted.isEmpty)
+                      if (outgoing.isNotEmpty) ...[
+                        Text(
+                          s.tr('Enviadas', 'Sent'),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: GarabuTheme.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        for (final req in outgoing)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: GarabuTheme.warmSand),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.schedule_rounded,
+                                    size: 16, color: GarabuTheme.textSecondary),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    req.otherPetName(myPetId),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: GarabuTheme.deepEspresso,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: s.cancel,
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.close_rounded,
+                                      size: 18, color: Color(0xFFD32F2F)),
+                                  onPressed: () {
+                                    ref.read(audioServiceProvider).playTap();
+                                    onRemoveFriendship(req);
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                        const SizedBox(height: 10),
+                      ],
+
+                      if (accepted.isEmpty && incoming.isEmpty && outgoing.isEmpty)
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 36),
                           child: Column(

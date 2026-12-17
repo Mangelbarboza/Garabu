@@ -49,6 +49,7 @@ class GarabuHomeWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int
         ) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val isUnlinked = prefs.getBoolean("is_unlinked", false)
             val streak = prefs.getInt("streak", 1)
             val streakLitDate = prefs.getString("streak_lit_date", "") ?: ""
             val isStreakFrozen = prefs.getBoolean("is_streak_frozen", false)
@@ -73,6 +74,40 @@ class GarabuHomeWidgetProvider : AppWidgetProvider() {
             val isLitToday = !isStreakFrozen && streakLitDate == todayIsoDate()
 
             val views = RemoteViews(context.packageName, R.layout.garabu_home_widget)
+
+            fun makeActionIntent(action: String?, reqCode: Int): PendingIntent {
+                val intent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    if (action != null) {
+                        putExtra("garabu_widget_action", action)
+                        this.action = "com.garabu.app.WIDGET_ACTION_$action"
+                    }
+                }
+                return PendingIntent.getActivity(
+                    context,
+                    reqCode,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+
+            if (isUnlinked) {
+                views.setViewVisibility(R.id.widget_note_image, View.GONE)
+                views.setViewVisibility(R.id.widget_note_author, View.GONE)
+                views.setViewVisibility(R.id.widget_note_caption, View.GONE)
+                views.setViewVisibility(R.id.widget_btn_send_note, View.GONE)
+                views.setViewVisibility(R.id.widget_stats_bar, View.GONE)
+                views.setViewVisibility(R.id.widget_empty_state, View.VISIBLE)
+                views.setImageViewResource(R.id.widget_pet_image, R.mipmap.ic_launcher)
+                views.setTextViewText(R.id.widget_empty_hint, "Abre Garabu para vincular tu mascota")
+                views.setOnClickPendingIntent(R.id.widget_note_container, makeActionIntent(null, 200))
+                views.setOnClickPendingIntent(R.id.widget_root, makeActionIntent(null, 200))
+                manager.updateAppWidget(appWidgetId, views)
+                return
+            }
+
+            views.setViewVisibility(R.id.widget_stats_bar, View.VISIBLE)
+            views.setTextViewText(R.id.widget_empty_hint, "Toca para dibujar una notita")
             views.setTextViewText(R.id.widget_streak_count, "$streak")
 
             when {
@@ -165,25 +200,13 @@ class GarabuHomeWidgetProvider : AppWidgetProvider() {
                         val bmp = BitmapFactory.decodeFile(imgFile.absolutePath)
                         if (bmp != null) {
                             views.setImageViewBitmap(R.id.widget_pet_image, bmp)
+                        } else {
+                            views.setImageViewResource(R.id.widget_pet_image, R.mipmap.ic_launcher)
                         }
+                    } else {
+                        views.setImageViewResource(R.id.widget_pet_image, R.mipmap.ic_launcher)
                     }
                 } catch (_: Exception) {}
-            }
-
-            fun makeActionIntent(action: String?, reqCode: Int): PendingIntent {
-                val intent = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    if (action != null) {
-                        putExtra("garabu_widget_action", action)
-                        this.action = "com.garabu.app.WIDGET_ACTION_$action"
-                    }
-                }
-                return PendingIntent.getActivity(
-                    context,
-                    reqCode,
-                    intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
             }
 
             // Tocar el centro del widget: abre la nota en grande (si hay una) o el lienzo (si está vacío)

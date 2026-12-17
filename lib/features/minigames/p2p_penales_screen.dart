@@ -114,7 +114,18 @@ class _P2PPenalesScreenState extends ConsumerState<P2PPenalesScreen>
   }
 
   void _pickZone(int zone) {
-    if (!_room.isReadyToPlay || _finished || _revealing || _myChoice != null) return;
+    if (!_room.isReadyToPlay || _finished || _revealing) return;
+    if (_room.isLocalMode) {
+      ref.read(audioServiceProvider).playWhoosh();
+      if (_myChoice == null) {
+        setState(() => _myChoice = zone);
+      } else if (_rivalChoice == null) {
+        setState(() => _rivalChoice = zone);
+        _tryResolveRound();
+      }
+      return;
+    }
+    if (_myChoice != null) return;
     ref.read(audioServiceProvider).playWhoosh();
     setState(() => _myChoice = zone);
 
@@ -228,11 +239,15 @@ class _P2PPenalesScreenState extends ConsumerState<P2PPenalesScreen>
                       child: Text(
                         _revealing
                             ? (_lastWasGoal == true ? '¡GOLAZO!' : '¡ATAJADÓN!')
-                            : (_myChoice != null
-                                ? 'Esperando a ${_room.rivalName}...'
-                                : (_amShooter
-                                    ? 'Tira el penal (Ronda $_round)'
-                                    : 'Ataja con tu Garabu (Ronda $_round)')),
+                            : (_room.isLocalMode
+                                ? (_myChoice == null
+                                    ? '${_room.myName}: ${_amShooter ? 'elige dónde patear' : 'elige dónde atajar'}'
+                                    : '${_room.rivalName}: ${_amShooter ? 'elige dónde atajar' : 'elige dónde patear'}')
+                                : (_myChoice != null
+                                    ? 'Esperando a ${_room.rivalName}...'
+                                    : (_amShooter
+                                        ? 'Tira el penal (Ronda $_round)'
+                                        : 'Ataja con tu Garabu (Ronda $_round)'))),
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w900,

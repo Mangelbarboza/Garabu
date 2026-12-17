@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -49,9 +50,36 @@ final parkFriendsRepositoryProvider = Provider<ParkFriendsRepository>((ref) {
 class ParkFriendsRepository {
   final FirebaseFirestore? _firestore;
   static final Map<String, ParkFriendship> _mockStore = {};
+  static final StreamController<void> _mockChanges = StreamController<void>.broadcast();
 
   ParkFriendsRepository()
       : _firestore = Firebase.apps.isNotEmpty ? FirebaseFirestore.instance : null;
+
+  /// Stream en tiempo real de todas las amistades y solicitudes de `myPetId`.
+  Stream<List<ParkFriendship>> watchFriendships(String myPetId) {
+    if (_firestore != null) {
+      return _firestore!
+          .collection('park_friendships')
+          .where('participantPetIds', arrayContains: myPetId)
+          .limit(60)
+          .snapshots()
+          .map(
+            (snap) => snap.docs
+                .map((d) => ParkFriendship.fromMap(d.data(), d.id))
+                .toList(),
+          );
+    }
+    List<ParkFriendship> current() => _mockStore.values
+        .where((f) => f.petAId == myPetId || f.petBId == myPetId)
+        .toList();
+    return Stream<List<ParkFriendship>>.multi((controller) {
+      controller.add(current());
+      final sub = _mockChanges.stream.listen((_) {
+        if (!controller.isClosed) controller.add(current());
+      });
+      controller.onCancel = sub.cancel;
+    });
+  }
 
   static ({String pairKey, String petAId, String petBId, bool firstIsA}) canonicalPair(
     String petId1,
@@ -108,6 +136,9 @@ class ParkFriendsRepository {
     required String targetPetId,
     required String targetPetName,
   }) async {
+    if (myPetId == targetPetId) {
+      throw ArgumentError('No puedes agregarte a ti mismo como amigo.');
+    }
     final pair = canonicalPair(myPetId, targetPetId);
     final petAName = pair.firstIsA ? myPetName : targetPetName;
     final petBName = pair.firstIsA ? targetPetName : myPetName;
@@ -153,6 +184,7 @@ class ParkFriendsRepository {
         'updatedAt': DateTime.now().toUtc().toIso8601String(),
       };
       _mockStore[pair.pairKey] = ParkFriendship.fromMap(data, pair.pairKey);
+      _mockChanges.add(null);
       return ParkFriendship.fromMap(data, pair.pairKey);
     }
   }
@@ -175,6 +207,7 @@ class ParkFriendsRepository {
           status: 'accepted',
           requestedByPetId: prev.requestedByPetId,
         );
+        _mockChanges.add(null);
       }
     }
   }
@@ -184,6 +217,7 @@ class ParkFriendsRepository {
       await _firestore!.collection('park_friendships').doc(pairKey).delete();
     } else {
       _mockStore.remove(pairKey);
+      _mockChanges.add(null);
     }
   }
 }
