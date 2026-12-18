@@ -810,7 +810,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         final strokeDoneNow = DateTime.now().millisecondsSinceEpoch;
         if (strokeDoneNow - _lastPettedDbTime > 12000) {
           _lastPettedDbTime = strokeDoneNow;
-          ref.read(petRepositoryProvider).petAnimal(petId: pet.id);
+          ref.read(petRepositoryProvider).petAnimal(petId: pet.id, currentPet: pet);
           _triggerInteraction();
         }
 
@@ -1113,7 +1113,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       return;
     }
     final petRepo = ref.read(petRepositoryProvider);
-    final fedOk = await petRepo.feedPet(petId: pet.id, fruitKey: fruit.key);
+    final fedOk = await petRepo.feedPet(petId: pet.id, fruitKey: fruit.key, currentPet: pet);
     if (!mounted) return;
     if (!fedOk) {
       setState(() {
@@ -1178,7 +1178,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     }
     ref.read(audioServiceProvider).playEat();
     final petRepo = ref.read(petRepositoryProvider);
-    await petRepo.waterPet(petId: pet.id);
+    await petRepo.waterPet(petId: pet.id, currentPet: pet);
     if (!mounted) return;
     _triggerInteraction();
 
@@ -1206,7 +1206,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final audio = ref.read(audioServiceProvider);
     audio.playTap();
     audio.setSleepingDuck(willSleep);
-    await petRepo.toggleSleep(petId: pet.id, isSleeping: willSleep);
+    await petRepo.toggleSleep(petId: pet.id, isSleeping: willSleep, currentPet: pet);
     if (!mounted) return;
     _triggerInteraction();
 

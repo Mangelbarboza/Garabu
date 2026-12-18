@@ -25,6 +25,8 @@ class PetRepository {
   // Almacén en memoria para modo sin credenciales o pruebas locales
   static final Map<String, PetModel> _mockPets = {};
   static final Map<String, StreamController<PetModel?>> _mockControllers = {};
+  // Caché en memoria del último estado conocido en Firestore para escrituras optimistas 0 ms (offline-first)
+  static final Map<String, PetModel> _lastKnownPets = {};
 
   PetRepository()
       : _firestore = Firebase.apps.isNotEmpty ? FirebaseFirestore.instance : null;
@@ -33,7 +35,9 @@ class PetRepository {
     if (_firestore != null) {
       return _firestore!.collection('pets').doc(petId).snapshots().map((doc) {
         if (!doc.exists || doc.data() == null) return null;
-        return PetModel.fromMap(doc.data()!, doc.id);
+        final pet = PetModel.fromMap(doc.data()!, doc.id);
+        _lastKnownPets[petId] = pet;
+        return pet;
       });
     } else {
       if (!_mockControllers.containsKey(petId)) {
@@ -1027,11 +1031,43 @@ class PetRepository {
     }
   }
 
-  /// Alimentación: Dar fruta, plato fuerte o bebida (transacción atómica — evita consumo doble o comida gratis).
+  Future<PetModel?> _resolveLocalPet(String petId, PetModel? provided) async {
+    if (provided != null) {
+      _lastKnownPets[petId] = provided;
+      return provided;
+    }
+    final cached = _lastKnownPets[petId];
+    if (cached != null) return cached;
+    if (_firestore != null) {
+      try {
+        final cacheDoc = await _firestore!
+            .collection('pets')
+            .doc(petId)
+            .get(const GetOptions(source: Source.cache));
+        if (cacheDoc.exists && cacheDoc.data() != null) {
+          final pet = PetModel.fromMap(cacheDoc.data()!, cacheDoc.id);
+          _lastKnownPets[petId] = pet;
+          return pet;
+        }
+      } catch (_) {}
+      try {
+        final serverDoc = await _firestore!.collection('pets').doc(petId).get();
+        if (serverDoc.exists && serverDoc.data() != null) {
+          final pet = PetModel.fromMap(serverDoc.data()!, serverDoc.id);
+          _lastKnownPets[petId] = pet;
+          return pet;
+        }
+      } catch (_) {}
+    }
+    return _mockPets[petId];
+  }
+
+  /// Alimentación: Dar fruta, plato fuerte o bebida (optimista 0 ms — funciona offline y sincroniza luego).
   /// Retorna `true` si había inventario disponible y se aplicó.
   Future<bool> feedPet({
     required String petId,
     required String fruitKey,
+    PetModel? currentPet,
   }) async {
     final now = DateTime.now();
     final foodInfo = findFoodInfoByKey(fruitKey);
@@ -1041,41 +1077,56 @@ class PetRepository {
         (isDrink ? PetModel.kWaterThirstBoost : PetModel.kFruitHungerBoost);
 
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      return _firestore!.runTransaction<bool>((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return false;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
-        final inventory = Map<String, int>.from(current.foodInventory);
-        final currentCount = inventory[fruitKey] ?? 0;
-        if (currentCount <= 0) return false;
-        inventory[fruitKey] = currentCount - 1;
+      final current = await _resolveLocalPet(petId, currentPet);
+      if (current == null) return false;
+      final inventory = Map<String, int>.from(current.foodInventory);
+      final currentCount = inventory[fruitKey] ?? 0;
+      if (currentCount <= 0) return false;
+      inventory[fruitKey] = currentCount - 1;
 
-        final nextHunger = (isDrink || isEnergyPotion)
-            ? current.hungerValue
-            : (current.hungerAt(now) + boost).clamp(0.05, 1.0);
-        final nextThirst = (isDrink && !isEnergyPotion)
-            ? (current.thirstAt(now) + boost).clamp(0.05, 1.0)
-            : current.thirstValue;
+      final nextHunger = (isDrink || isEnergyPotion)
+          ? current.hungerValue
+          : (current.hungerAt(now) + boost).clamp(0.05, 1.0);
+      final nextThirst = (isDrink && !isEnergyPotion)
+          ? (current.thirstAt(now) + boost).clamp(0.05, 1.0)
+          : current.thirstValue;
 
-        final updateData = <String, dynamic>{
-          'foodInventory': inventory,
-          'updatedAt': now.toIso8601String(),
-        };
-        if (isEnergyPotion) {
-          updateData['energyValue'] = 1.0;
-          updateData['lastSleptAt'] = now.toIso8601String();
-          updateData['isSleeping'] = false;
-        } else if (isDrink) {
-          updateData['thirstValue'] = nextThirst;
-          updateData['lastWateredAt'] = now.toIso8601String();
-        } else {
-          updateData['hungerValue'] = nextHunger;
-          updateData['lastFedAt'] = now.toIso8601String();
-        }
-        tx.set(docRef, updateData, SetOptions(merge: true));
-        return true;
-      });
+      final updateData = <String, dynamic>{
+        'foodInventory': inventory,
+        'updatedAt': now.toIso8601String(),
+      };
+      if (isEnergyPotion) {
+        updateData['energyValue'] = 1.0;
+        updateData['lastSleptAt'] = now.toIso8601String();
+        updateData['isSleeping'] = false;
+      } else if (isDrink) {
+        updateData['thirstValue'] = nextThirst;
+        updateData['lastWateredAt'] = now.toIso8601String();
+      } else {
+        updateData['hungerValue'] = nextHunger;
+        updateData['lastFedAt'] = now.toIso8601String();
+      }
+
+      // Actualizar caché en memoria al instante y encolar escritura local en Firestore sin esperar red
+      _lastKnownPets[petId] = current.copyWith(
+        foodInventory: inventory,
+        hungerValue: (isDrink || isEnergyPotion) ? current.hungerValue : nextHunger,
+        lastFedAt: (isDrink || isEnergyPotion) ? current.lastFedAt : now,
+        thirstValue: (isDrink && !isEnergyPotion) ? nextThirst : current.thirstValue,
+        lastWateredAt: (isDrink && !isEnergyPotion) ? now : current.lastWateredAt,
+        energyValue: isEnergyPotion ? 1.0 : current.energyValue,
+        lastSleptAt: isEnergyPotion ? now : current.lastSleptAt,
+        isSleeping: isEnergyPotion ? false : current.isSleeping,
+        updatedAt: now,
+      );
+      unawaited(
+        _firestore!
+            .collection('pets')
+            .doc(petId)
+            .set(updateData, SetOptions(merge: true))
+            .catchError((_) {}),
+      );
+      return true;
     } else {
       final current = _mockPets[petId];
       if (current == null) return false;
@@ -1108,29 +1159,38 @@ class PetRepository {
     }
   }
 
-  /// Acariciar mascota: sube el ánimo (+25% bienestar, atómico)
+  /// Acariciar mascota: sube el ánimo (+25% bienestar, optimista 0 ms offline-first)
   Future<void> petAnimal({
     required String petId,
+    PetModel? currentPet,
   }) async {
     final now = DateTime.now();
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
-        final nextHappiness =
-            (current.happinessAt(now) + PetModel.kPetHappinessBoost).clamp(0.05, 1.0);
-        tx.set(
-          docRef,
-          {
-            'happinessValue': nextHappiness,
-            'lastPettedAt': now.toIso8601String(),
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
+      final current = await _resolveLocalPet(petId, currentPet);
+      final nextHappiness = current != null
+          ? (current.happinessAt(now) + PetModel.kPetHappinessBoost).clamp(0.05, 1.0)
+          : 1.0;
+      if (current != null) {
+        _lastKnownPets[petId] = current.copyWith(
+          happinessValue: nextHappiness,
+          lastPettedAt: now,
+          updatedAt: now,
         );
-      });
+      }
+      unawaited(
+        _firestore!
+            .collection('pets')
+            .doc(petId)
+            .set(
+              {
+                'happinessValue': nextHappiness,
+                'lastPettedAt': now.toIso8601String(),
+                'updatedAt': now.toIso8601String(),
+              },
+              SetOptions(merge: true),
+            )
+            .catchError((_) {}),
+      );
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
       final nextHappiness =
@@ -1145,29 +1205,38 @@ class PetRepository {
     }
   }
 
-  /// Sed: Dar agua a la mascota (+35% sed, atómico)
+  /// Sed: Dar agua a la mascota (+35% sed, optimista 0 ms offline-first)
   Future<void> waterPet({
     required String petId,
+    PetModel? currentPet,
   }) async {
     final now = DateTime.now();
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
-        final nextThirst =
-            (current.thirstAt(now) + PetModel.kWaterThirstBoost).clamp(0.05, 1.0);
-        tx.set(
-          docRef,
-          {
-            'thirstValue': nextThirst,
-            'lastWateredAt': now.toIso8601String(),
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
+      final current = await _resolveLocalPet(petId, currentPet);
+      final nextThirst = current != null
+          ? (current.thirstAt(now) + PetModel.kWaterThirstBoost).clamp(0.05, 1.0)
+          : 1.0;
+      if (current != null) {
+        _lastKnownPets[petId] = current.copyWith(
+          thirstValue: nextThirst,
+          lastWateredAt: now,
+          updatedAt: now,
         );
-      });
+      }
+      unawaited(
+        _firestore!
+            .collection('pets')
+            .doc(petId)
+            .set(
+              {
+                'thirstValue': nextThirst,
+                'lastWateredAt': now.toIso8601String(),
+                'updatedAt': now.toIso8601String(),
+              },
+              SetOptions(merge: true),
+            )
+            .catchError((_) {}),
+      );
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
       final nextThirst =
@@ -1269,38 +1338,52 @@ class PetRepository {
     }
   }
 
-  /// Sueño: Apagar / Encender la luz (transacción atómica que preserva vitales sin saltos)
+  /// Sueño: Apagar / Encender la luz (optimista 0 ms — funciona offline y sincroniza en segundo plano)
   Future<void> toggleSleep({
     required String petId,
     required bool isSleeping,
+    PetModel? currentPet,
   }) async {
     final now = DateTime.now();
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
+      final current = await _resolveLocalPet(petId, currentPet);
+      final updateData = <String, dynamic>{
+        'isSleeping': isSleeping,
+        'updatedAt': now.toIso8601String(),
+      };
+      if (current != null) {
         final currentEnergy = current.energyAt(now);
         final currentHunger = current.hungerAt(now);
         final currentThirst = current.thirstAt(now);
-
-        final updateData = <String, dynamic>{
-          'isSleeping': isSleeping,
-          'energyValue': currentEnergy,
-          'hungerValue': currentHunger,
-          'lastFedAt': now.toIso8601String(),
-          'thirstValue': currentThirst,
-          'lastWateredAt': now.toIso8601String(),
-          'updatedAt': now.toIso8601String(),
-        };
-        if (isSleeping) {
-          updateData['sleepStartedAt'] = now.toIso8601String();
-        } else {
-          updateData['lastSleptAt'] = now.toIso8601String();
-        }
-        tx.set(docRef, updateData, SetOptions(merge: true));
-      });
+        updateData['energyValue'] = currentEnergy;
+        updateData['hungerValue'] = currentHunger;
+        updateData['lastFedAt'] = now.toIso8601String();
+        updateData['thirstValue'] = currentThirst;
+        updateData['lastWateredAt'] = now.toIso8601String();
+        _lastKnownPets[petId] = current.copyWith(
+          isSleeping: isSleeping,
+          energyValue: currentEnergy,
+          hungerValue: currentHunger,
+          lastFedAt: now,
+          thirstValue: currentThirst,
+          lastWateredAt: now,
+          sleepStartedAt: isSleeping ? now : current.sleepStartedAt,
+          lastSleptAt: !isSleeping ? now : current.lastSleptAt,
+          updatedAt: now,
+        );
+      }
+      if (isSleeping) {
+        updateData['sleepStartedAt'] = now.toIso8601String();
+      } else {
+        updateData['lastSleptAt'] = now.toIso8601String();
+      }
+      unawaited(
+        _firestore!
+            .collection('pets')
+            .doc(petId)
+            .set(updateData, SetOptions(merge: true))
+            .catchError((_) {}),
+      );
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
       final currentEnergy = current.energyAt(now);

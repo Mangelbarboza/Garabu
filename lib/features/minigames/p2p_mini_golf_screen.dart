@@ -395,6 +395,9 @@ MiniGolfHoleCourse generateMiniGolfHole(int seed, int holeIndex) {
   }
 }
 
+/// Proporción vertical del campo (AspectRatio = 0.64 -> alto = 1.5625 * ancho) para física circular exacta.
+const double kGolfAspect = 1.0 / 0.64;
+
 class _GolfBall {
   double x;
   double y;
@@ -406,12 +409,14 @@ class _GolfBall {
   int holeStrokes = 0;
   int totalStrokes = 0;
   int portalCooldown = 0;
+  bool hitLavaThisShot = false;
+  int stuckTicks = 0;
 
   _GolfBall({required this.x, required this.y})
       : safeX = x,
         safeY = y;
 
-  bool get isMoving => (vx * vx + vy * vy) > 0.0000018;
+  bool get isMoving => (vx * vx + vy * vy) > 0.0000024;
 }
 
 class P2PMiniGolfScreen extends ConsumerStatefulWidget {
@@ -447,6 +452,8 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
   late _GolfBall _b1;
   late _GolfBall _b2;
   int _turn = 1; // 1 = Host/J1, 2 = Guest/J2
+  int _lastShooter = 1;
+  int _simTicks = 0;
   bool _simulating = false;
   bool _finished = false;
   int _turnSecLeft = _turnTimeSec;
@@ -654,10 +661,54 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
       final p = (msg['p'] as num?)?.toInt() ?? 1;
       final vx = (msg['vx'] as num?)?.toDouble() ?? 0.0;
       final vy = (msg['vy'] as num?)?.toDouble() ?? 0.0;
-      if (!_simulating && !_finished && !_inSetup) {
+      if (!_finished && !_inSetup) {
+        if (_simulating) {
+          _b1.vx = 0;
+          _b1.vy = 0;
+          _b2.vx = 0;
+          _b2.vy = 0;
+          _simulating = false;
+        }
         _applyShot(p, vx, vy);
       }
+    } else if (t == 'settle') {
+      // Sincronía autoritativa de fin de turno para evitar desfase por lava/barreras
+      if (!_finished && !_inSetup) {
+        final holeIdx = (msg['hi'] as num?)?.toInt();
+        if (holeIdx == _holeIndex) {
+          setState(() {
+            _simulating = false;
+            _b1.x = (msg['x1'] as num?)?.toDouble() ?? _b1.x;
+            _b1.y = (msg['y1'] as num?)?.toDouble() ?? _b1.y;
+            _b1.vx = 0;
+            _b1.vy = 0;
+            _b1.inHole = msg['i1'] == 1;
+            _b1.holeStrokes = (msg['s1'] as num?)?.toInt() ?? _b1.holeStrokes;
+            _b1.totalStrokes = (msg['t1'] as num?)?.toInt() ?? _b1.totalStrokes;
+            _b2.x = (msg['x2'] as num?)?.toDouble() ?? _b2.x;
+            _b2.y = (msg['y2'] as num?)?.toDouble() ?? _b2.y;
+            _b2.vx = 0;
+            _b2.vy = 0;
+            _b2.inHole = msg['i2'] == 1;
+            _b2.holeStrokes = (msg['s2'] as num?)?.toInt() ?? _b2.holeStrokes;
+            _b2.totalStrokes = (msg['t2'] as num?)?.toInt() ?? _b2.totalStrokes;
+            _turn = (msg['nt'] as num?)?.toInt() ?? _turn;
+          });
+          if (_b1.inHole && _b2.inHole) {
+            _handleBothBallsInHole();
+          } else {
+            _startTurnTimer();
+          }
+        }
+      }
     }
+  }
+
+  bool _isPointInLava(double x, double y) {
+    for (final hz in _course.hazards) {
+      if (hz.zoneKind == MiniGolfZoneKind.lava && hz.contains(x, y)) return true;
+    }
+    return false;
   }
 
   void _commitShot(int player, double vx, double vy) {
@@ -679,12 +730,26 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
     _turnTimer?.cancel();
     ref.read(audioServiceProvider).playWhoosh();
     setState(() {
-      ball.safeX = ball.x;
-      ball.safeY = ball.y;
-      ball.vx = vx.clamp(-0.036, 0.036);
-      ball.vy = vy.clamp(-0.036, 0.036);
+      // Guardar posición segura de AMBAS bolas antes del golpe (por si una empuja a la otra a lava)
+      if (!_isPointInLava(_b1.x, _b1.y)) {
+        _b1.safeX = _b1.x;
+        _b1.safeY = _b1.y;
+      }
+      if (!_isPointInLava(_b2.x, _b2.y)) {
+        _b2.safeX = _b2.x;
+        _b2.safeY = _b2.y;
+      }
+      _b1.hitLavaThisShot = false;
+      _b2.hitLavaThisShot = false;
+      _b1.stuckTicks = 0;
+      _b2.stuckTicks = 0;
+
+      ball.vx = vx.clamp(-0.044, 0.044);
+      ball.vy = vy.clamp(-0.044, 0.044);
       ball.holeStrokes++;
       ball.totalStrokes++;
+      _lastShooter = player;
+      _simTicks = 0;
       _simulating = true;
       _dragStart = null;
       _dragCurrent = null;
@@ -692,23 +757,29 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
   }
 
   void _stepSingleBall(_GolfBall b, int ownerId) {
-    if (b.inHole) return;
+    if (b.inHole || b.hitLavaThisShot) return;
     if (b.portalCooldown > 0) b.portalCooldown--;
 
-    // Verificar zonas que aplican fuerza incluso a baja velocidad (viento, pendiente, turbo)
+    final prevX = b.x;
+    final prevY = b.y;
+
+    // Verificar zonas de terreno (en unidades isotrópicas)
     bool hasExternalPush = false;
     double friction = 0.976;
     for (final hz in _course.hazards) {
       if (hz.contains(b.x, b.y)) {
         switch (hz.zoneKind) {
           case MiniGolfZoneKind.lava:
-            // ÚNICO obstáculo que reinicia al último punto seguro (+1 golpe)
+            // ÚNICO obstáculo que reinicia al último punto seguro (+1 golpe, sin trabar turnos)
             ref.read(audioServiceProvider).playBomb();
             ref.read(audioServiceProvider).hapticMedium();
-            b.x = b.safeX;
-            b.y = b.safeY;
+            final rx = _isPointInLava(b.safeX, b.safeY) ? _course.tee.dx : b.safeX;
+            final ry = _isPointInLava(b.safeX, b.safeY) ? _course.tee.dy : b.safeY;
+            b.x = rx;
+            b.y = ry;
             b.vx = 0;
             b.vy = 0;
+            b.hitLavaThisShot = true;
             b.holeStrokes++;
             b.totalStrokes++;
             _showBanner(ref.read(appStringsProvider).tr('¡Lava! +1', 'Lava hazard! +1'));
@@ -723,18 +794,22 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
             break;
           case MiniGolfZoneKind.ice:
             // Hielo: fricción mínima, se desliza lejos
-            friction = 0.994;
+            friction = 0.993;
             break;
           case MiniGolfZoneKind.boost:
-            b.vx = (b.vx + hz.fx).clamp(-0.042, 0.042);
-            b.vy = (b.vy + hz.fy).clamp(-0.042, 0.042);
-            hasExternalPush = true;
+            if (_simTicks < 220 && b.stuckTicks < 18) {
+              b.vx = (b.vx + hz.fx).clamp(-0.044, 0.044);
+              b.vy = (b.vy + hz.fy * kGolfAspect).clamp(-0.044, 0.044);
+              hasExternalPush = true;
+            }
             break;
           case MiniGolfZoneKind.wind:
           case MiniGolfZoneKind.slope:
-            b.vx = (b.vx + hz.fx).clamp(-0.038, 0.038);
-            b.vy = (b.vy + hz.fy).clamp(-0.038, 0.038);
-            hasExternalPush = true;
+            if (_simTicks < 200 && b.stuckTicks < 18 && b.isMoving) {
+              b.vx = (b.vx + hz.fx).clamp(-0.040, 0.040);
+              b.vy = (b.vy + hz.fy * kGolfAspect).clamp(-0.040, 0.040);
+              hasExternalPush = true;
+            }
             break;
           case null:
             break;
@@ -744,16 +819,17 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
 
     if (!b.isMoving && !hasExternalPush) return;
 
+    // Integración isotrópica: vx y vy están en unidades de ancho -> vy se divide entre kGolfAspect
     b.x += b.vx;
-    b.y += b.vy;
+    b.y += b.vy / kGolfAspect;
     b.vx *= friction;
     b.vy *= friction;
 
-    // Portales gemelos (teletransporte conservando impulso)
+    // Portales gemelos (distancia circular isotrópica)
     if (b.portalCooldown == 0) {
       for (final p in _course.portals) {
-        final dA = (Offset(b.x, b.y) - p.entry).distance;
-        final dB = (Offset(b.x, b.y) - p.exit).distance;
+        final dA = hypot(b.x - p.entry.dx, (b.y - p.entry.dy) * kGolfAspect);
+        final dB = hypot(b.x - p.exit.dx, (b.y - p.exit.dy) * kGolfAspect);
         if (dA < p.radius) {
           b.x = p.exit.dx;
           b.y = p.exit.dy;
@@ -771,6 +847,7 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
     }
 
     // Bordes exteriores de la pista
+    const ballRY = _ballR / kGolfAspect;
     if (b.x < 0.06 + _ballR) {
       b.x = 0.06 + _ballR;
       b.vx = b.vx.abs() * 0.84;
@@ -780,17 +857,17 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
       b.vx = -b.vx.abs() * 0.84;
       ref.read(audioServiceProvider).playClack();
     }
-    if (b.y < 0.06 + _ballR) {
-      b.y = 0.06 + _ballR;
+    if (b.y < 0.06 + ballRY) {
+      b.y = 0.06 + ballRY;
       b.vy = b.vy.abs() * 0.84;
       ref.read(audioServiceProvider).playClack();
-    } else if (b.y > 0.94 - _ballR) {
-      b.y = 0.94 - _ballR;
+    } else if (b.y > 0.94 - ballRY) {
+      b.y = 0.94 - ballRY;
       b.vy = -b.vy.abs() * 0.84;
       ref.read(audioServiceProvider).playClack();
     }
 
-    // Colisión con muros rectangulares fijos + barreras móviles
+    // Colisión isotrópica con muros rectangulares fijos + barreras móviles
     final allWalls = <MiniGolfRect>[
       ..._course.walls,
       for (final mw in _course.movingWalls) mw.rectAt(_animTime),
@@ -799,14 +876,14 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
       final closestX = b.x.clamp(w.left, w.right);
       final closestY = b.y.clamp(w.top, w.bottom);
       final dx = b.x - closestX;
-      final dy = b.y - closestY;
+      final dy = (b.y - closestY) * kGolfAspect;
       final distSq = dx * dx + dy * dy;
       if (distSq < _ballR * _ballR) {
         final dist = max(sqrt(distSq), 0.0001);
         final nx = dx / dist;
         final ny = dy / dist;
         b.x = closestX + nx * (_ballR + 0.001);
-        b.y = closestY + ny * (_ballR + 0.001);
+        b.y = closestY + (ny * (_ballR + 0.001)) / kGolfAspect;
         final dot = b.vx * nx + b.vy * ny;
         if (dot < 0) {
           b.vx = (b.vx - 2 * dot * nx) * 0.84;
@@ -816,10 +893,10 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
       }
     }
 
-    // Colisión con bumpers elásticos
+    // Colisión isotrópica con bumpers elásticos
     for (final bmp in _course.bumpers) {
       final dx = b.x - bmp.x;
-      final dy = b.y - bmp.y;
+      final dy = (b.y - bmp.y) * kGolfAspect;
       final minD = _ballR + bmp.radius;
       final dSq = dx * dx + dy * dy;
       if (dSq < minD * minD) {
@@ -827,20 +904,20 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
         final nx = dx / d;
         final ny = dy / d;
         b.x = bmp.x + nx * (minD + 0.002);
-        b.y = bmp.y + ny * (minD + 0.002);
-        final sp = max(0.015, sqrt(b.vx * b.vx + b.vy * b.vy) * 1.12).clamp(0.015, 0.036);
+        b.y = bmp.y + (ny * (minD + 0.002)) / kGolfAspect;
+        final sp = max(0.016, sqrt(b.vx * b.vx + b.vy * b.vy) * 1.12).clamp(0.016, 0.042);
         b.vx = nx * sp;
         b.vy = ny * sp;
         ref.read(audioServiceProvider).playBounce();
       }
     }
 
-    // Captura en el hoyo (si pasa sobre la copa sin velocidad exagerada)
+    // Captura isotrópica en el hoyo
     final cDx = _course.cup.dx - b.x;
-    final cDy = _course.cup.dy - b.y;
+    final cDy = (_course.cup.dy - b.y) * kGolfAspect;
     final cDist = sqrt(cDx * cDx + cDy * cDy);
     final sp = sqrt(b.vx * b.vx + b.vy * b.vy);
-    if (cDist < _cupR && sp < 0.025) {
+    if (cDist < _cupR && sp < 0.028) {
       b.inHole = true;
       b.x = _course.cup.dx;
       b.y = _course.cup.dy;
@@ -854,18 +931,29 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
         final who = ownerId == 1 ? _room.myName : _room.rivalName;
         _showBanner(s.tr('¡$who embocó en ${b.holeStrokes}!', '$who sunk in ${b.holeStrokes}!'));
       }
+      return;
     }
 
-    if (!b.isMoving) {
+    // Detectar si quedó atascada contra un borde siendo empujada por viento/pendiente
+    final moved = hypot(b.x - prevX, (b.y - prevY) * kGolfAspect);
+    if (moved < 0.00035) {
+      b.stuckTicks++;
+    } else {
+      b.stuckTicks = 0;
+    }
+
+    if (!b.isMoving || b.stuckTicks >= 20) {
       b.vx = 0;
       b.vy = 0;
     }
   }
 
+  double hypot(double a, double b) => sqrt(a * a + b * b);
+
   void _resolveBallToBall() {
-    if (_b1.inHole || _b2.inHole) return;
+    if (_b1.inHole || _b2.inHole || _b1.hitLavaThisShot || _b2.hitLavaThisShot) return;
     final dx = _b2.x - _b1.x;
-    final dy = _b2.y - _b1.y;
+    final dy = (_b2.y - _b1.y) * kGolfAspect;
     const minD = _ballR * 2;
     final dSq = dx * dx + dy * dy;
     if (dSq > 0.000001 && dSq < minD * minD) {
@@ -874,9 +962,9 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
       final ny = dy / d;
       final overlap = (minD - d) * 0.52;
       _b1.x -= nx * overlap;
-      _b1.y -= ny * overlap;
+      _b1.y -= (ny * overlap) / kGolfAspect;
       _b2.x += nx * overlap;
-      _b2.y += ny * overlap;
+      _b2.y += (ny * overlap) / kGolfAspect;
 
       final rvx = _b2.vx - _b1.vx;
       final rvy = _b2.vy - _b1.vy;
@@ -893,6 +981,23 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
     }
   }
 
+  void _handleBothBallsInHole() {
+    if (_holeIndex + 1 >= _selectedHoles) {
+      _finished = true;
+      final myS = _myId == 1 ? _b1.totalStrokes : _b2.totalStrokes;
+      final rivS = _myId == 1 ? _b2.totalStrokes : _b1.totalStrokes;
+      final iWon = myS < rivS;
+      final isDraw = myS == rivS;
+      if (iWon) ref.read(audioServiceProvider).playWin();
+      _room.claimMatchReward(iWon: iWon, isDraw: isDraw);
+    } else {
+      _nextHoleTimer?.cancel();
+      _nextHoleTimer = Timer(const Duration(milliseconds: 1100), () {
+        if (mounted && !_finished) _loadHole(_holeIndex + 1);
+      });
+    }
+  }
+
   void _tickPhysics() {
     if (!mounted || _finished || _inSetup) return;
     _animTime += 0.016;
@@ -905,9 +1010,18 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
       return;
     }
 
+    _simTicks++;
     _stepSingleBall(_b1, 1);
     _stepSingleBall(_b2, 2);
     _resolveBallToBall();
+
+    // Tope de seguridad: ningún tiro puede bloquear el turno más de 5 segundos
+    if (_simTicks >= 310) {
+      _b1.vx = 0;
+      _b1.vy = 0;
+      _b2.vx = 0;
+      _b2.vy = 0;
+    }
 
     if (!_b1.isMoving && !_b2.isMoving) {
       _simulating = false;
@@ -916,26 +1030,21 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
       if (!_b2.inHole && _b2.holeStrokes >= _maxStrokesPerHole) _b2.inHole = true;
 
       if (_b1.inHole && _b2.inHole) {
-        if (_holeIndex + 1 >= _selectedHoles) {
-          _finished = true;
-          final myS = _myId == 1 ? _b1.totalStrokes : _b2.totalStrokes;
-          final rivS = _myId == 1 ? _b2.totalStrokes : _b1.totalStrokes;
-          final iWon = myS < rivS;
-          final isDraw = myS == rivS;
-          if (iWon) ref.read(audioServiceProvider).playWin();
-          _room.claimMatchReward(iWon: iWon, isDraw: isDraw);
-        } else {
-          _nextHoleTimer?.cancel();
-          _nextHoleTimer = Timer(const Duration(milliseconds: 1100), () {
-            if (mounted && !_finished) _loadHole(_holeIndex + 1);
-          });
+        if (_room.isLiveP2P && _lastShooter == _myId) {
+          _sendSettleSync(_turn);
         }
+        _handleBothBallsInHole();
       } else {
         // Siguiente turno: alterna si el otro aún no embocó
-        final next = _turn == 1 ? 2 : 1;
+        final next = _lastShooter == 1 ? 2 : 1;
         final nextBall = next == 1 ? _b1 : _b2;
         if (!nextBall.inHole) {
           _turn = next;
+        } else {
+          _turn = _lastShooter;
+        }
+        if (_room.isLiveP2P && _lastShooter == _myId) {
+          _sendSettleSync(_turn);
         }
         _startTurnTimer();
         if (_room.isBotMode && _turn == 2 && !_b2.inHole) {
@@ -945,6 +1054,24 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
     }
 
     setState(() {});
+  }
+
+  void _sendSettleSync(int nextTurn) {
+    _room.send({
+      't': 'settle',
+      'hi': _holeIndex,
+      'x1': double.parse(_b1.x.toStringAsFixed(4)),
+      'y1': double.parse(_b1.y.toStringAsFixed(4)),
+      'i1': _b1.inHole ? 1 : 0,
+      's1': _b1.holeStrokes,
+      't1': _b1.totalStrokes,
+      'x2': double.parse(_b2.x.toStringAsFixed(4)),
+      'y2': double.parse(_b2.y.toStringAsFixed(4)),
+      'i2': _b2.inHole ? 1 : 0,
+      's2': _b2.holeStrokes,
+      't2': _b2.totalStrokes,
+      'nt': nextTurn,
+    });
   }
 
   void _scheduleBotShot() {
@@ -959,12 +1086,12 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
         target = _course.botWaypoint!;
       }
       final dx = target.dx - _b2.x;
-      final dy = target.dy - _b2.y;
+      final dy = (target.dy - _b2.y) * kGolfAspect;
       final dist = max(sqrt(dx * dx + dy * dy), 0.001);
-      final jitterAngle = (_rng.nextDouble() - 0.5) * 0.16;
+      final jitterAngle = (_rng.nextDouble() - 0.5) * 0.14;
       final baseAngle = atan2(dy, dx) + jitterAngle;
-      // Velocidad calibrada para fricción 0.976 (distancia ≈ v / 0.024)
-      final power = (dist * 0.029).clamp(0.010, 0.032);
+      // Velocidad calibrada en unidades isotrópicas para fricción 0.976
+      final power = (dist * 0.028).clamp(0.012, 0.040);
       _applyShot(2, cos(baseAngle) * power, sin(baseAngle) * power);
     });
   }
@@ -1273,15 +1400,15 @@ class _P2PMiniGolfScreenState extends ConsumerState<P2PMiniGolfScreen> {
                     return;
                   }
                   final pullDx = (st.dx - cur.dx) / w;
-                  final pullDy = (st.dy - cur.dy) / h;
+                  final pullDy = (st.dy - cur.dy) / w; // Isotrópico: ambos divididos entre w
                   final len = sqrt(pullDx * pullDx + pullDy * pullDy);
                   setState(() {
                     _dragStart = null;
                     _dragCurrent = null;
                   });
                   if (len < 0.025) return;
-                  final clamped = min(len, 0.34);
-                  final power = (clamped / 0.34) * 0.035;
+                  final clamped = min(len, 0.36);
+                  final power = (clamped / 0.36) * 0.042;
                   _commitShot(
                     _activePlayerId,
                     (pullDx / len) * power,

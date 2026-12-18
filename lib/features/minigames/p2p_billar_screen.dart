@@ -64,7 +64,8 @@ class P2PBillarScreen extends ConsumerStatefulWidget {
 }
 
 class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
-  // Mesa normalizada: x in [0..1], y in [0..1] (renderizada vertical ~0.58)
+  // Mesa normalizada: x in [0..1], y in [0..1] con AspectRatio fijo 0.56 -> alto = 1.7857 * ancho
+  static const double _tableAspect = 1.0 / 0.56;
   static const double _rail = 0.055;
   static const double _ballR = 0.032;
   static const double _pocketR = 0.060;
@@ -194,7 +195,7 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
     int idx = 0;
     const startY = 0.30;
     const dx = _ballR * 2.04;
-    const dy = _ballR * 1.78;
+    const dy = (_ballR * 1.78) / _tableAspect;
     for (int row = 0; row < 5; row++) {
       final count = row + 1;
       for (int col = 0; col < count; col++) {
@@ -321,16 +322,17 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
       return;
     }
 
-    // 2 subpasos por frame para evitar atravesar bolas en tiros potentes
+    // 2 subpasos por frame en unidades isotrópicas de ancho (tiros 100% precisos en cualquier ángulo)
+    const ballRY = _ballR / _tableAspect;
     for (int sub = 0; sub < 2; sub++) {
       for (final b in _balls) {
         if (b.pocketed) continue;
         final stepX = b.vx * 0.5;
         final stepY = b.vy * 0.5;
         b.x += stepX;
-        b.y += stepY;
+        b.y += stepY / _tableAspect;
 
-        // Integración real de rodamiento 3D según distancia recorrida
+        // Integración real de rodamiento 3D según distancia recorrida (isotrópica)
         b.rollX += stepX / _ballR;
         b.rollY += stepY / _ballR;
         final spd = sqrt(stepX * stepX + stepY * stepY);
@@ -341,11 +343,11 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
         b.vx *= 0.991;
         b.vy *= 0.991;
 
-        // Revisar troneras
+        // Revisar troneras (distancia circular isotrópica)
         bool sunk = false;
         for (final pk in _pockets) {
           final dx = b.x - pk.dx;
-          final dy = b.y - pk.dy;
+          final dy = (b.y - pk.dy) * _tableAspect;
           if (dx * dx + dy * dy < _pocketR * _pocketR) {
             _pocketEffects.add(
               _PocketSparkleEffect(
@@ -381,16 +383,16 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
           b.x = 1.0 - _rail - _ballR;
           b.vx = -b.vx.abs() * 0.86;
         }
-        if (b.y < _rail + _ballR) {
-          b.y = _rail + _ballR;
+        if (b.y < _rail + ballRY) {
+          b.y = _rail + ballRY;
           b.vy = b.vy.abs() * 0.86;
-        } else if (b.y > 1.0 - _rail - _ballR) {
-          b.y = 1.0 - _rail - _ballR;
+        } else if (b.y > 1.0 - _rail - ballRY) {
+          b.y = 1.0 - _rail - ballRY;
           b.vy = -b.vy.abs() * 0.86;
         }
       }
 
-      // Colisiones elásticas bola-bola
+      // Colisiones elásticas isotrópicas bola-bola (círculos perfectos, sin óvalos)
       const minD = _ballR * 2.0;
       const minDSq = minD * minD;
       for (int i = 0; i < _balls.length; i++) {
@@ -400,7 +402,7 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
           final b = _balls[j];
           if (b.pocketed) continue;
           final dx = b.x - a.x;
-          final dy = b.y - a.y;
+          final dy = (b.y - a.y) * _tableAspect;
           final dSq = dx * dx + dy * dy;
           if (dSq > 0.0000001 && dSq < minDSq) {
             final d = sqrt(dSq);
@@ -408,9 +410,9 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
             final ny = dy / d;
             final overlap = (minD - d) * 0.51;
             a.x -= nx * overlap;
-            a.y -= ny * overlap;
+            a.y -= (ny * overlap) / _tableAspect;
             b.x += nx * overlap;
-            b.y += ny * overlap;
+            b.y += (ny * overlap) / _tableAspect;
 
             final rvx = b.vx - a.vx;
             final rvy = b.vy - a.vy;
@@ -546,12 +548,12 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
       for (final t in targets) {
         for (final pk in _pockets) {
           final toPkX = pk.dx - t.x;
-          final toPkY = pk.dy - t.y;
+          final toPkY = (pk.dy - t.y) * _tableAspect;
           final dPk = max(sqrt(toPkX * toPkX + toPkY * toPkY), 0.001);
           final ghostX = t.x - (toPkX / dPk) * (_ballR * 2.0);
-          final ghostY = t.y - (toPkY / dPk) * (_ballR * 2.0);
+          final ghostY = t.y - ((toPkY / dPk) * (_ballR * 2.0)) / _tableAspect;
           final toGhostX = ghostX - _cueBall.x;
-          final toGhostY = ghostY - _cueBall.y;
+          final toGhostY = (ghostY - _cueBall.y) * _tableAspect;
           final dCue = max(sqrt(toGhostX * toGhostX + toGhostY * toGhostY), 0.001);
           final dot = (toGhostX / dCue) * (toPkX / dPk) + (toGhostY / dCue) * (toPkY / dPk);
           if (dot < 0.25) continue;
@@ -559,7 +561,7 @@ class _P2PBillarScreenState extends ConsumerState<P2PBillarScreen> {
           if (score > bestScore) {
             bestScore = score;
             bestAngle = atan2(toGhostY, toGhostX);
-            bestPower = (0.022 + (dCue + dPk) * 0.018).clamp(0.020, 0.038);
+            bestPower = (0.024 + (dCue + dPk) * 0.015).clamp(0.022, 0.042);
           }
         }
       }
@@ -921,45 +923,105 @@ class _PoolTablePainter extends CustomPainter {
       }
     }
 
-    // Guía de puntería con círculo fantasma de impacto + taco de madera
+    // Guía de puntería exacta con círculo fantasma + rayita corta de color de predicción + taco
     if (showAim && balls.isNotEmpty && !balls.first.pocketed) {
       final cue = Offset(balls.first.x * w, balls.first.y * h);
       final dir = Offset(cos(aimAngle), sin(aimAngle));
       final guideColor = Color.lerp(Colors.white, const Color(0xFFFFD54F), aimPower)!;
 
-      // Buscar primer contacto con otra bola o banda para dibujar el círculo fantasma
+      // Buscar primer contacto preciso (paso fino de 2px) con otra bola o con banda
       Offset? hitPt;
-      for (double d = 14; d < 280; d += 6) {
+      _PoolBall? hitBall;
+      final innerFelt = Rect.fromLTRB(
+        w * rail + rPx,
+        h * rail + rPx,
+        w * (1 - rail) - rPx,
+        h * (1 - rail) - rPx,
+      );
+      final maxRay = sqrt(w * w + h * h);
+      double lastDotD = 0;
+      for (double d = 12; d < maxRay; d += 2.0) {
         final pt = cue + dir * d;
-        if (!feltRect.deflate(rPx * 0.8).contains(pt)) {
+        if (!innerFelt.contains(pt)) {
           hitPt = pt;
           break;
         }
-        bool hitBall = false;
+        bool collided = false;
         for (int i = 1; i < balls.length; i++) {
           final ob = balls[i];
           if (ob.pocketed) continue;
           final oc = Offset(ob.x * w, ob.y * h);
           if ((pt - oc).distance <= rPx * 2.0) {
             hitPt = pt;
-            hitBall = true;
+            hitBall = ob;
+            collided = true;
             break;
           }
         }
-        if (hitBall) break;
-        if (d % 12 < 6) {
-          canvas.drawCircle(pt, 2.1, Paint()..color = guideColor.withValues(alpha: 0.85));
+        if (collided) break;
+        if (d - lastDotD >= 11) {
+          lastDotD = d;
+          canvas.drawCircle(pt, 2.0, Paint()..color = guideColor.withValues(alpha: 0.85));
         }
       }
       if (hitPt != null) {
+        // Círculo fantasma exacto donde impacta la bola blanca
         canvas.drawCircle(
           hitPt,
           rPx,
           Paint()
-            ..color = guideColor.withValues(alpha: 0.62)
+            ..color = guideColor.withValues(alpha: 0.68)
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.7,
+            ..strokeWidth = 1.6,
         );
+
+        // Rayita corta de color prediciendo hacia dónde saldrá la bola impactada
+        if (hitBall != null) {
+          final targetCenter = Offset(hitBall.x * w, hitBall.y * h);
+          final toTarget = targetCenter - hitPt;
+          final dist = toTarget.distance;
+          if (dist > 0.5) {
+            final nDir = toTarget / dist;
+            final predColor = hitBall.isEight
+                ? const Color(0xFFFFD54F)
+                : (Color.lerp(hitBall.color, Colors.white, 0.22) ?? hitBall.color);
+            const predLen = 48.0; // Cortita a propósito para mantener el reto
+            final pStart = targetCenter + nDir * (rPx + 2);
+            final pEnd = pStart + nDir * predLen;
+            final perp = Offset(-nDir.dy, nDir.dx);
+
+            // Trazo principal corto + puntita de flecha
+            canvas.drawLine(
+              pStart,
+              pEnd,
+              Paint()
+                ..color = predColor.withValues(alpha: 0.92)
+                ..strokeWidth = 3.0
+                ..strokeCap = StrokeCap.round,
+            );
+            final arrowTip = Path()
+              ..moveTo(pEnd.dx + nDir.dx * 3, pEnd.dy + nDir.dy * 3)
+              ..lineTo(pEnd.dx - nDir.dx * 6 + perp.dx * 5, pEnd.dy - nDir.dy * 6 + perp.dy * 5)
+              ..lineTo(pEnd.dx - nDir.dx * 6 - perp.dx * 5, pEnd.dy - nDir.dy * 6 - perp.dy * 5)
+              ..close();
+            canvas.drawPath(arrowTip, Paint()..color = predColor.withValues(alpha: 0.95));
+
+            // Mini desvío de la bola blanca (tangente súper corta y sutil)
+            final dotN = dir.dx * nDir.dx + dir.dy * nDir.dy;
+            final tang = dir - nDir * dotN;
+            if (tang.distance > 0.12) {
+              final tDir = tang / tang.distance;
+              canvas.drawLine(
+                hitPt,
+                hitPt + tDir * 22.0,
+                Paint()
+                  ..color = Colors.white.withValues(alpha: 0.50)
+                  ..strokeWidth = 1.8
+                  ..strokeCap = StrokeCap.round,
+              );
+            }
+          }
+        }
       }
 
       // Taco de madera sombreado retirándose según potencia

@@ -484,6 +484,7 @@ class _GameCenterBottomSheetState extends ConsumerState<GameCenterBottomSheet> {
                 await ref.read(petRepositoryProvider).toggleSleep(
                       petId: livePet.id,
                       isSleeping: false,
+                      currentPet: livePet,
                     );
               },
               icon: const Icon(Icons.lightbulb_rounded, size: 17),
