@@ -20,9 +20,42 @@ class LobbyRepository {
   // Memoria local reactiva para modo offline / sin credenciales de Firebase configuradas
   static final Map<String, CoupleModel> _mockCouples = {};
   static final Map<String, StreamController<CoupleModel?>> _mockControllers = {};
+  // Caché en memoria del último estado de pareja para operaciones Offline-First 0 ms
+  static final Map<String, CoupleModel> _lastKnownCouples = {};
 
   LobbyRepository()
       : _firestore = Firebase.apps.isNotEmpty ? FirebaseFirestore.instance : null;
+
+  Future<CoupleModel?> _resolveLocalCouple(String coupleId) async {
+    final cached = _lastKnownCouples[coupleId];
+    if (cached != null) return cached;
+    if (_firestore != null) {
+      try {
+        final cacheDoc = await _firestore!
+            .collection('couples')
+            .doc(coupleId)
+            .get(const GetOptions(source: Source.cache));
+        if (cacheDoc.exists && cacheDoc.data() != null) {
+          final c = CoupleModel.fromMap(cacheDoc.data()!, cacheDoc.id);
+          _lastKnownCouples[coupleId] = c;
+          return c;
+        }
+      } catch (_) {}
+      try {
+        final doc = await _firestore!
+            .collection('couples')
+            .doc(coupleId)
+            .get()
+            .timeout(const Duration(seconds: 3));
+        if (doc.exists && doc.data() != null) {
+          final c = CoupleModel.fromMap(doc.data()!, doc.id);
+          _lastKnownCouples[coupleId] = c;
+          return c;
+        }
+      } catch (_) {}
+    }
+    return _mockCouples[coupleId];
+  }
 
   String _generate6DigitCode() {
     final rand = Random();
@@ -35,7 +68,9 @@ class LobbyRepository {
     if (_firestore != null) {
       return _firestore!.collection('couples').doc(coupleId).snapshots().map((doc) {
         if (!doc.exists || doc.data() == null) return null;
-        return CoupleModel.fromMap(doc.data()!, doc.id);
+        final c = CoupleModel.fromMap(doc.data()!, doc.id);
+        _lastKnownCouples[coupleId] = c;
+        return c;
       });
     } else {
       if (!_mockControllers.containsKey(coupleId)) {
@@ -449,21 +484,25 @@ class LobbyRepository {
     }
 
     if (_firestore != null) {
-      final docRef = _firestore!.collection('couples').doc(coupleId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return;
-        final current = CoupleModel.fromMap(snap.data()!, snap.id);
-        if (!shouldFreeze(current)) return;
-        tx.set(
-          docRef,
-          {
-            'isStreakFrozen': true,
-            'lastInteraction': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
-        );
-      });
+      final current = await _resolveLocalCouple(coupleId);
+      if (current == null || !shouldFreeze(current)) return;
+      _lastKnownCouples[coupleId] = current.copyWith(
+        isStreakFrozen: true,
+        lastInteraction: now.toUtc(),
+      );
+      unawaited(
+        _firestore!
+            .collection('couples')
+            .doc(coupleId)
+            .set(
+              {
+                'isStreakFrozen': true,
+                'lastInteraction': now.toUtc().toIso8601String(),
+              },
+              SetOptions(merge: true),
+            )
+            .catchError((_) {}),
+      );
     } else if (_mockCouples.containsKey(coupleId)) {
       final current = _mockCouples[coupleId]!;
       if (!shouldFreeze(current)) return;
@@ -578,15 +617,47 @@ class LobbyRepository {
     }
 
     if (_firestore != null) {
-      final docRef = _firestore!.collection('couples').doc(coupleId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return;
-        final current = CoupleModel.fromMap(snap.data()!, snap.id);
-        final updates = computeUpdates(current);
-        if (updates == null) return;
-        tx.set(docRef, updates, SetOptions(merge: true));
-      });
+      final current = await _resolveLocalCouple(coupleId);
+      if (current == null) return;
+      final updates = computeUpdates(current);
+      if (updates == null) return;
+      final isUser1 = userId == current.user1Id;
+      final alreadyDone = isUser1
+          ? (current.user1LastInteractionDate == todayStr)
+          : (current.user2LastInteractionDate == todayStr);
+      _lastKnownCouples[coupleId] = current.copyWith(
+        user1LastInteractionDate: isUser1 ? todayStr : current.user1LastInteractionDate,
+        user2LastInteractionDate: !isUser1 ? todayStr : current.user2LastInteractionDate,
+        lastInteraction: now.toUtc(),
+        streak: updates['streak'] as int,
+        lastStreakDate: updates['lastStreakDate'] as String?,
+        isStreakFrozen: updates['isStreakFrozen'] as bool,
+        user1CareScore: updates['user1CareScore'] as int,
+        user2CareScore: updates['user2CareScore'] as int,
+      );
+      final deltaPayload = <String, dynamic>{
+        isUser1 ? 'user1LastInteractionDate' : 'user2LastInteractionDate': todayStr,
+        'lastInteraction': now.toUtc().toIso8601String(),
+        'streak': updates['streak'],
+        'lastStreakDate': updates['lastStreakDate'],
+        'isStreakFrozen': updates['isStreakFrozen'],
+      };
+      if (!alreadyDone) {
+        deltaPayload[isUser1 ? 'user1CareScore' : 'user2CareScore'] = FieldValue.increment(1);
+      }
+      unawaited(
+        _firestore!
+            .collection('couples')
+            .doc(coupleId)
+            .update(deltaPayload)
+            .catchError((_) {
+          return _firestore!
+              .collection('couples')
+              .doc(coupleId)
+              .set(updates, SetOptions(merge: true))
+              .catchError((_) {});
+        }),
+      );
     } else if (_mockCouples.containsKey(coupleId)) {
       final current = _mockCouples[coupleId]!;
       final updates = computeUpdates(current);
@@ -635,30 +706,49 @@ class LobbyRepository {
     final now = DateTime.now();
 
     if (_firestore != null) {
-      final docRef = _firestore!.collection('couples').doc(coupleId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return;
-        final current = CoupleModel.fromMap(snap.data()!, snap.id);
-        final existingScore = current.gameRecords[recordKey] ?? 0;
-        final nextScore = incrementBy > 0 ? (existingScore + incrementBy) : score;
-        if (nextScore <= existingScore) return;
+      final current = await _resolveLocalCouple(coupleId);
+      if (current == null) return;
+      final existingScore = current.gameRecords[recordKey] ?? 0;
+      final nextScore = incrementBy > 0 ? (existingScore + incrementBy) : score;
+      if (nextScore <= existingScore) return;
 
-        final newRecords = Map<String, int>.from(current.gameRecords);
-        newRecords[recordKey] = nextScore;
-        final isUser1 = userId == current.user1Id;
-        final isUser2 = userId == current.user2Id;
-        tx.set(
-          docRef,
-          {
-            'gameRecords': newRecords,
-            'user1CareScore': current.user1CareScore + (isUser1 ? 1 : 0),
-            'user2CareScore': current.user2CareScore + (isUser2 ? 1 : 0),
-            'lastInteraction': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
-        );
-      });
+      final newRecords = Map<String, int>.from(current.gameRecords);
+      newRecords[recordKey] = nextScore;
+      final isUser1 = userId == current.user1Id;
+      final isUser2 = userId == current.user2Id;
+      _lastKnownCouples[coupleId] = current.copyWith(
+        gameRecords: newRecords,
+        user1CareScore: current.user1CareScore + (isUser1 ? 1 : 0),
+        user2CareScore: current.user2CareScore + (isUser2 ? 1 : 0),
+        lastInteraction: now.toUtc(),
+      );
+      final updateData = <String, dynamic>{
+        'gameRecords.$recordKey':
+            incrementBy > 0 ? FieldValue.increment(incrementBy) : nextScore,
+        'lastInteraction': now.toUtc().toIso8601String(),
+      };
+      if (isUser1) updateData['user1CareScore'] = FieldValue.increment(1);
+      if (isUser2) updateData['user2CareScore'] = FieldValue.increment(1);
+
+      unawaited(
+        _firestore!
+            .collection('couples')
+            .doc(coupleId)
+            .update(updateData)
+            .catchError((_) {
+          return _firestore!
+              .collection('couples')
+              .doc(coupleId)
+              .set(
+                {
+                  'gameRecords': newRecords,
+                  'lastInteraction': now.toUtc().toIso8601String(),
+                },
+                SetOptions(merge: true),
+              )
+              .catchError((_) {});
+        }),
+      );
     } else if (_mockCouples.containsKey(coupleId)) {
       final current = _mockCouples[coupleId]!;
       final existingScore = current.gameRecords[recordKey] ?? 0;
@@ -801,21 +891,28 @@ class LobbyRepository {
     required String coupleId,
     required String userId,
   }) async {
-    final now = DateTime.now();
-    final current = await getCouple(coupleId);
+    final now = DateTime.now().toUtc();
+    final current = await _resolveLocalCouple(coupleId);
     if (current == null) return;
 
     final isUser1 = userId == current.user1Id;
     final lastSeen = isUser1 ? current.user1LastSeen : current.user2LastSeen;
-    if (lastSeen != null && now.difference(lastSeen).inMinutes < 30) {
+    if (lastSeen != null && now.difference(lastSeen.toUtc()).inMinutes < 30) {
       return;
     }
 
     final field = isUser1 ? 'user1LastSeen' : 'user2LastSeen';
     if (_firestore != null) {
-      await _firestore!.collection('couples').doc(coupleId).set(
-        {field: now.toIso8601String()},
-        SetOptions(merge: true),
+      _lastKnownCouples[coupleId] = current.copyWith(
+        user1LastSeen: isUser1 ? now : current.user1LastSeen,
+        user2LastSeen: !isUser1 ? now : current.user2LastSeen,
+      );
+      unawaited(
+        _firestore!
+            .collection('couples')
+            .doc(coupleId)
+            .set({field: now.toIso8601String()}, SetOptions(merge: true))
+            .catchError((_) {}),
       );
     } else if (_mockCouples.containsKey(coupleId)) {
       final updated = current.copyWith(

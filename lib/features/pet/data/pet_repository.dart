@@ -25,20 +25,104 @@ class PetRepository {
   // Almacén en memoria para modo sin credenciales o pruebas locales
   static final Map<String, PetModel> _mockPets = {};
   static final Map<String, StreamController<PetModel?>> _mockControllers = {};
-  // Caché en memoria del último estado conocido en Firestore para escrituras optimistas 0 ms (offline-first)
+  // Caché en memoria + stream optimista 0 ms para modo Offline-First (Android/iOS/Web)
   static final Map<String, PetModel> _lastKnownPets = {};
+  static final Map<String, DateTime> _lastLocalWriteAt = {};
+  static final Map<String, StreamController<PetModel?>> _optimisticControllers = {};
 
   PetRepository()
       : _firestore = Firebase.apps.isNotEmpty ? FirebaseFirestore.instance : null;
 
+  bool get usesFirestore => _firestore != null;
+
+  void _emitOptimistic(String petId, PetModel pet) {
+    _lastKnownPets[petId] = pet;
+    _lastLocalWriteAt[petId] = DateTime.now();
+    final ctrl = _optimisticControllers[petId];
+    if (ctrl != null && !ctrl.isClosed) {
+      ctrl.add(pet);
+    }
+  }
+
+  /// Ejecuta `.update()` sin bloquear la UI (compatible con modo offline + `FieldValue.increment` + dot-notation).
+  void _fireUpdate(
+    DocumentReference<Map<String, dynamic>> docRef,
+    Map<String, dynamic> updateData, {
+    Map<String, dynamic>? fallbackMergeData,
+  }) {
+    unawaited(
+      docRef.update(updateData).catchError((_) {
+        if (fallbackMergeData != null) {
+          return docRef.set(fallbackMergeData, SetOptions(merge: true)).catchError((_) {});
+        }
+      }),
+    );
+  }
+
+  void _fireMergeSet(
+    DocumentReference<Map<String, dynamic>> docRef,
+    Map<String, dynamic> data,
+  ) {
+    unawaited(
+      docRef.set(data, SetOptions(merge: true)).catchError((_) {}),
+    );
+  }
+
   Stream<PetModel?> watchPet(String petId) {
     if (_firestore != null) {
-      return _firestore!.collection('pets').doc(petId).snapshots().map((doc) {
-        if (!doc.exists || doc.data() == null) return null;
-        final pet = PetModel.fromMap(doc.data()!, doc.id);
-        _lastKnownPets[petId] = pet;
-        return pet;
-      });
+      final optCtrl = _optimisticControllers.putIfAbsent(
+        petId,
+        () => StreamController<PetModel?>.broadcast(),
+      );
+      late StreamController<PetModel?> merged;
+      StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? fsSub;
+      StreamSubscription<PetModel?>? optSub;
+
+      merged = StreamController<PetModel?>(
+        onListen: () {
+          final cached = _lastKnownPets[petId];
+          if (cached != null && !merged.isClosed) {
+            merged.add(cached);
+          }
+          optSub = optCtrl.stream.listen((pet) {
+            if (!merged.isClosed) merged.add(pet);
+          });
+          fsSub = _firestore!.collection('pets').doc(petId).snapshots().listen(
+            (doc) {
+              if (!doc.exists || doc.data() == null) {
+                if (_lastKnownPets[petId] == null && !merged.isClosed) {
+                  merged.add(null);
+                }
+                return;
+              }
+              final pet = PetModel.fromMap(doc.data()!, doc.id);
+              // Evitar eco obsoleto del servidor justo tras un toque optimista en redes lentas
+              final lastLocal = _lastLocalWriteAt[petId];
+              final prev = _lastKnownPets[petId];
+              if (!doc.metadata.hasPendingWrites &&
+                  lastLocal != null &&
+                  prev != null &&
+                  DateTime.now().difference(lastLocal) < const Duration(milliseconds: 1500) &&
+                  pet.updatedAt.toUtc().isBefore(prev.updatedAt.toUtc())) {
+                return;
+              }
+              _lastKnownPets[petId] = pet;
+              if (!merged.isClosed) merged.add(pet);
+            },
+            onError: (_) {
+              final fallback = _lastKnownPets[petId];
+              if (fallback != null && !merged.isClosed) {
+                merged.add(fallback);
+              }
+            },
+          );
+        },
+        onCancel: () async {
+          await fsSub?.cancel();
+          await optSub?.cancel();
+        },
+      );
+      return merged.stream;
     } else {
       if (!_mockControllers.containsKey(petId)) {
         _mockControllers[petId] = StreamController<PetModel?>.broadcast();
@@ -54,9 +138,7 @@ class PetRepository {
 
   Future<PetModel?> getPet(String petId) async {
     if (_firestore != null) {
-      final doc = await _firestore!.collection('pets').doc(petId).get();
-      if (!doc.exists || doc.data() == null) return null;
-      return PetModel.fromMap(doc.data()!, doc.id);
+      return _resolveLocalPet(petId, null);
     } else {
       return _mockPets[petId];
     }
@@ -169,38 +251,42 @@ class PetRepository {
       filename: '${garmentId}_$petId.png',
       bytes: clothesBytes,
     );
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        final current = (snap.exists && snap.data() != null)
-            ? PetModel.fromMap(snap.data()!, snap.id)
-            : null;
-        final closet = List<GarmentItem>.from(current?.closet ?? []);
-        if (closet.length >= maxSlots) {
-          throw Exception('El clóset ya tiene el máximo de $maxSlots prendas.');
-        }
-        final newGarment = GarmentItem(
-          id: garmentId,
-          name: name.trim().isEmpty ? 'Prenda #${closet.length + 1}' : name.trim(),
-          imageUrl: imageUrl,
-          createdBy: createdBy,
-          createdAt: now,
+      final current = await _resolveLocalPet(petId, null);
+      final closet = List<GarmentItem>.from(current?.closet ?? []);
+      if (closet.length >= maxSlots) {
+        throw Exception('El clóset ya tiene el máximo de $maxSlots prendas.');
+      }
+      final newGarment = GarmentItem(
+        id: garmentId,
+        name: name.trim().isEmpty ? 'Prenda #${closet.length + 1}' : name.trim(),
+        imageUrl: imageUrl,
+        createdBy: createdBy,
+        createdAt: now,
+      );
+      closet.add(newGarment);
+      if (current != null) {
+        _emitOptimistic(
+          petId,
+          current.copyWith(
+            closet: closet,
+            activeGarmentId: garmentId,
+            clothesImageUrl: imageUrl,
+            updatedAt: now,
+          ),
         );
-        closet.add(newGarment);
-        tx.set(
-          docRef,
-          {
-            'closet': closet.map((g) => g.toMap()).toList(),
-            'activeGarmentId': garmentId,
-            'clothesImageUrl': imageUrl,
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
-        );
-      });
+      }
+      _fireMergeSet(
+        _firestore!.collection('pets').doc(petId),
+        {
+          'closet': closet.map((g) => g.toMap()).toList(),
+          'activeGarmentId': garmentId,
+          'clothesImageUrl': imageUrl,
+          'updatedAt': now.toIso8601String(),
+        },
+      );
     } else {
       final current = _mockPets[petId];
       final closet = List<GarmentItem>.from(current?.closet ?? []);
@@ -228,40 +314,51 @@ class PetRepository {
     }
   }
 
-  /// Clóset: Comprar y añadir prenda o accesorio al clóset (atómico para 2 jugadores)
+  /// Clóset: Comprar y añadir prenda o accesorio al clóset (Offline-First 0 ms + delta atómico de monedas)
   Future<bool> buyGarment({
     required String petId,
     required GarmentItem garment,
     required int price,
     int maxSlots = kMaxClosetSlots,
   }) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      return _firestore!.runTransaction<bool>((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return false;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
-        final closet = List<GarmentItem>.from(current.closet);
-        if (closet.any((g) => g.id == garment.id)) return false;
-        if (closet.length >= maxSlots) {
-          throw Exception('El clóset ya tiene el máximo de $maxSlots prendas.');
-        }
-        if (price > 0 && current.coins < price) return false;
-        final newCoins = max(0, current.coins - price);
-        closet.add(garment);
-        tx.set(
-          docRef,
-          {
-            'closet': closet.map((g) => g.toMap()).toList(),
-            'coins': newCoins,
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
-        );
-        return true;
-      });
+      final current = await _resolveLocalPet(petId, null);
+      if (current == null) return false;
+      final closet = List<GarmentItem>.from(current.closet);
+      if (closet.any((g) => g.id == garment.id)) return false;
+      if (closet.length >= maxSlots) {
+        throw Exception('El clóset ya tiene el máximo de $maxSlots prendas.');
+      }
+      if (price > 0 && current.coins < price) return false;
+      final newCoins = max(0, current.coins - price);
+      closet.add(garment);
+      _emitOptimistic(
+        petId,
+        current.copyWith(
+          closet: closet,
+          coins: newCoins,
+          updatedAt: now,
+        ),
+      );
+      final updateData = <String, dynamic>{
+        'closet': closet.map((g) => g.toMap()).toList(),
+        'updatedAt': now.toIso8601String(),
+      };
+      if (price > 0) {
+        updateData['coins'] = FieldValue.increment(-price);
+      }
+      _fireUpdate(
+        _firestore!.collection('pets').doc(petId),
+        updateData,
+        fallbackMergeData: {
+          'closet': closet.map((g) => g.toMap()).toList(),
+          'coins': newCoins,
+          'updatedAt': now.toIso8601String(),
+        },
+      );
+      return true;
     } else {
       final current = _mockPets[petId];
       if (current == null) return false;
@@ -290,14 +387,26 @@ class PetRepository {
     required String? garmentId,
   }) async {
     if (garmentId == null) {
-      final now = DateTime.now();
+      final now = DateTime.now().toUtc();
       if (_firestore != null) {
-        await _firestore!.collection('pets').doc(petId).set({
+        final current = await _resolveLocalPet(petId, null);
+        if (current != null) {
+          _emitOptimistic(
+            petId,
+            current.copyWith(
+              activeGarmentId: null,
+              equippedGarmentIds: [],
+              clothesImageUrl: null,
+              updatedAt: now,
+            ),
+          );
+        }
+        _fireMergeSet(_firestore!.collection('pets').doc(petId), {
           'activeGarmentId': null,
           'equippedGarmentIds': [],
           'clothesImageUrl': null,
           'updatedAt': now.toIso8601String(),
-        }, SetOptions(merge: true));
+        });
       } else if (_mockPets.containsKey(petId)) {
         final updated = _mockPets[petId]!.copyWith(
           activeGarmentId: null,
@@ -313,46 +422,47 @@ class PetRepository {
     }
   }
 
-  /// Clóset: Alternar equipamiento de prenda (hasta 5 prendas simultáneas, atómico)
+  /// Clóset: Alternar equipamiento de prenda (hasta 5 prendas simultáneas, Offline-First 0 ms)
   Future<void> toggleEquipGarment({
     required String petId,
     required String garmentId,
   }) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
-        List<String> equipped = List.from(current.resolvedEquippedGarmentIds);
-        if (equipped.contains(garmentId)) {
-          equipped.remove(garmentId);
+      final current = await _resolveLocalPet(petId, null);
+      if (current == null) return;
+      List<String> equipped = List.from(current.resolvedEquippedGarmentIds);
+      if (equipped.contains(garmentId)) {
+        equipped.remove(garmentId);
+      } else {
+        if (equipped.length < 5) {
+          equipped.add(garmentId);
         } else {
-          if (equipped.length < 5) {
-            equipped.add(garmentId);
-          } else {
-            equipped = [...equipped.sublist(1), garmentId];
-          }
+          equipped = [...equipped.sublist(1), garmentId];
         }
-        String? primaryImageUrl;
-        if (equipped.isNotEmpty) {
-          final found = current.closet.firstWhere(
-            (g) => g.id == equipped.first,
-            orElse: () => GarmentItem(id: '', name: '', imageUrl: '', createdAt: now),
-          );
-          if (found.imageUrl.isNotEmpty) primaryImageUrl = found.imageUrl;
-        }
-        tx.set(
-          docRef,
-          {
-            'equippedGarmentIds': equipped,
-            'activeGarmentId': equipped.isNotEmpty ? equipped.last : null,
-            'clothesImageUrl': primaryImageUrl,
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
+      }
+      String? primaryImageUrl;
+      if (equipped.isNotEmpty) {
+        final found = current.closet.firstWhere(
+          (g) => g.id == equipped.first,
+          orElse: () => GarmentItem(id: '', name: '', imageUrl: '', createdAt: now),
         );
+        if (found.imageUrl.isNotEmpty) primaryImageUrl = found.imageUrl;
+      }
+      _emitOptimistic(
+        petId,
+        current.copyWith(
+          equippedGarmentIds: equipped,
+          activeGarmentId: equipped.isNotEmpty ? equipped.last : null,
+          clothesImageUrl: primaryImageUrl,
+          updatedAt: now,
+        ),
+      );
+      _fireMergeSet(_firestore!.collection('pets').doc(petId), {
+        'equippedGarmentIds': equipped,
+        'activeGarmentId': equipped.isNotEmpty ? equipped.last : null,
+        'clothesImageUrl': primaryImageUrl,
+        'updatedAt': now.toIso8601String(),
       });
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
@@ -385,38 +495,39 @@ class PetRepository {
     }
   }
 
-  /// Clóset: Actualizar lista de prendas equipadas (hasta 5 prendas, atómico)
+  /// Clóset: Actualizar lista de prendas equipadas (hasta 5 prendas, Offline-First 0 ms)
   Future<void> updateEquippedGarments({
     required String petId,
     required List<String> garmentIds,
   }) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
-        final validIds = current.closet.map((g) => g.id).toSet();
-        final equipped = garmentIds.where(validIds.contains).take(5).toList();
-        String? primaryImageUrl;
-        if (equipped.isNotEmpty) {
-          final found = current.closet.firstWhere(
-            (g) => g.id == equipped.first,
-            orElse: () => GarmentItem(id: '', name: '', imageUrl: '', createdAt: now),
-          );
-          if (found.imageUrl.isNotEmpty) primaryImageUrl = found.imageUrl;
-        }
-        tx.set(
-          docRef,
-          {
-            'equippedGarmentIds': equipped,
-            'activeGarmentId': equipped.isNotEmpty ? equipped.last : null,
-            'clothesImageUrl': primaryImageUrl,
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
+      final current = await _resolveLocalPet(petId, null);
+      if (current == null) return;
+      final validIds = current.closet.map((g) => g.id).toSet();
+      final equipped = garmentIds.where(validIds.contains).take(5).toList();
+      String? primaryImageUrl;
+      if (equipped.isNotEmpty) {
+        final found = current.closet.firstWhere(
+          (g) => g.id == equipped.first,
+          orElse: () => GarmentItem(id: '', name: '', imageUrl: '', createdAt: now),
         );
+        if (found.imageUrl.isNotEmpty) primaryImageUrl = found.imageUrl;
+      }
+      _emitOptimistic(
+        petId,
+        current.copyWith(
+          equippedGarmentIds: equipped,
+          activeGarmentId: equipped.isNotEmpty ? equipped.last : null,
+          clothesImageUrl: primaryImageUrl,
+          updatedAt: now,
+        ),
+      );
+      _fireMergeSet(_firestore!.collection('pets').doc(petId), {
+        'equippedGarmentIds': equipped,
+        'activeGarmentId': equipped.isNotEmpty ? equipped.last : null,
+        'clothesImageUrl': primaryImageUrl,
+        'updatedAt': now.toIso8601String(),
       });
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
@@ -440,7 +551,7 @@ class PetRepository {
     }
   }
 
-  /// Clóset: Ajustar posición (offset), escala y rotación de una prenda (atómico)
+  /// Clóset: Ajustar posición (offset), escala y rotación de una prenda (Offline-First 0 ms)
   Future<void> updateGarmentTransform({
     required String petId,
     required String garmentId,
@@ -449,30 +560,23 @@ class PetRepository {
     double scale = 1.0,
     double rotation = 0.0,
   }) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
-        final closet = List<GarmentItem>.from(current.closet);
-        final index = closet.indexWhere((g) => g.id == garmentId);
-        if (index == -1) return;
-        closet[index] = closet[index].copyWith(
-          offsetX: offsetX,
-          offsetY: offsetY,
-          scale: scale,
-          rotation: rotation,
-        );
-        tx.set(
-          docRef,
-          {
-            'closet': closet.map((g) => g.toMap()).toList(),
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
-        );
+      final current = await _resolveLocalPet(petId, null);
+      if (current == null) return;
+      final closet = List<GarmentItem>.from(current.closet);
+      final index = closet.indexWhere((g) => g.id == garmentId);
+      if (index == -1) return;
+      closet[index] = closet[index].copyWith(
+        offsetX: offsetX,
+        offsetY: offsetY,
+        scale: scale,
+        rotation: rotation,
+      );
+      _emitOptimistic(petId, current.copyWith(closet: closet, updatedAt: now));
+      _fireMergeSet(_firestore!.collection('pets').doc(petId), {
+        'closet': closet.map((g) => g.toMap()).toList(),
+        'updatedAt': now.toIso8601String(),
       });
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
@@ -527,30 +631,46 @@ class PetRepository {
     }
 
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      return _firestore!.runTransaction<bool>((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return false;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
-        if (price > 0 && current.coins < price) return false;
-        final newCoins = max(0, current.coins - price);
-        final slots = List<String?>.from(current.backgroundSlots);
-        while (slots.length < 3) {
-          slots.add(null);
-        }
-        slots[slotIndex] = newBgUrl;
-        final Map<String, dynamic> updateData = {
+      final current = await _resolveLocalPet(petId, null);
+      if (current == null) return false;
+      if (price > 0 && current.coins < price) return false;
+      final newCoins = max(0, current.coins - price);
+      final slots = List<String?>.from(current.backgroundSlots);
+      while (slots.length < 3) {
+        slots.add(null);
+      }
+      slots[slotIndex] = newBgUrl;
+      _emitOptimistic(
+        petId,
+        current.copyWith(
+          backgroundSlots: slots,
+          activeBackgroundSlotIndex: slotIndex,
+          backgroundUrl: newBgUrl,
+          coins: price > 0 ? newCoins : current.coins,
+          updatedAt: now.toUtc(),
+        ),
+      );
+      final Map<String, dynamic> updateData = {
+        'backgroundSlots': slots,
+        'activeBackgroundSlotIndex': slotIndex,
+        'backgroundUrl': newBgUrl,
+        'updatedAt': now.toUtc().toIso8601String(),
+      };
+      if (price > 0) {
+        updateData['coins'] = FieldValue.increment(-price);
+      }
+      _fireUpdate(
+        _firestore!.collection('pets').doc(petId),
+        updateData,
+        fallbackMergeData: {
           'backgroundSlots': slots,
           'activeBackgroundSlotIndex': slotIndex,
           'backgroundUrl': newBgUrl,
-          'updatedAt': now.toIso8601String(),
-        };
-        if (price > 0) {
-          updateData['coins'] = newCoins;
-        }
-        tx.set(docRef, updateData, SetOptions(merge: true));
-        return true;
-      });
+          if (price > 0) 'coins': newCoins,
+          'updatedAt': now.toUtc().toIso8601String(),
+        },
+      );
+      return true;
     } else {
       final current = _mockPets[petId];
       if (current == null) return false;
@@ -581,17 +701,25 @@ class PetRepository {
   }) async {
     final current = await getPet(petId);
     if (current == null) return;
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     final slots = current.backgroundSlots;
     final bgUrl = (slotIndex >= 0 && slotIndex < slots.length) ? slots[slotIndex] : null;
 
     if (_firestore != null) {
-      await _firestore!.collection('pets').doc(petId).set({
+      _emitOptimistic(
+        petId,
+        current.copyWith(
+          activeBackgroundSlotIndex: slotIndex,
+          backgroundUrl: bgUrl,
+          updatedAt: now,
+        ),
+      );
+      _fireMergeSet(_firestore!.collection('pets').doc(petId), {
         'activeBackgroundSlotIndex': slotIndex,
         'backgroundUrl': bgUrl,
         'updatedAt': now.toIso8601String(),
-      }, SetOptions(merge: true));
+      });
     } else {
       if (_mockPets.containsKey(petId)) {
         final updated = _mockPets[petId]!.copyWith(
@@ -618,32 +746,36 @@ class PetRepository {
       filename: '${garmentId}_$petId.png',
       bytes: clothesBytes,
     );
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
-        final closet = List<GarmentItem>.from(current.closet);
-        final index = closet.indexWhere((g) => g.id == garmentId);
-        if (index == -1) return;
-        final existing = closet[index];
-        closet[index] = existing.copyWith(
-          name: (newName != null && newName.trim().isNotEmpty) ? newName.trim() : existing.name,
-          imageUrl: imageUrl,
-        );
-        final isActive = current.activeGarmentId == garmentId;
-        final Map<String, dynamic> updateData = {
-          'closet': closet.map((g) => g.toMap()).toList(),
-          'updatedAt': now.toIso8601String(),
-        };
-        if (isActive) {
-          updateData['clothesImageUrl'] = imageUrl;
-        }
-        tx.set(docRef, updateData, SetOptions(merge: true));
-      });
+      final current = await _resolveLocalPet(petId, null);
+      if (current == null) return;
+      final closet = List<GarmentItem>.from(current.closet);
+      final index = closet.indexWhere((g) => g.id == garmentId);
+      if (index == -1) return;
+      final existing = closet[index];
+      closet[index] = existing.copyWith(
+        name: (newName != null && newName.trim().isNotEmpty) ? newName.trim() : existing.name,
+        imageUrl: imageUrl,
+      );
+      final isActive = current.activeGarmentId == garmentId;
+      _emitOptimistic(
+        petId,
+        current.copyWith(
+          closet: closet,
+          clothesImageUrl: isActive ? imageUrl : current.clothesImageUrl,
+          updatedAt: now,
+        ),
+      );
+      final Map<String, dynamic> updateData = {
+        'closet': closet.map((g) => g.toMap()).toList(),
+        'updatedAt': now.toIso8601String(),
+      };
+      if (isActive) {
+        updateData['clothesImageUrl'] = imageUrl;
+      }
+      _fireMergeSet(_firestore!.collection('pets').doc(petId), updateData);
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
       final closet = List<GarmentItem>.from(current.closet);
@@ -665,41 +797,43 @@ class PetRepository {
     }
   }
 
-  /// Clóset: Eliminar prenda (atómico — también la limpia de equippedGarmentIds)
+  /// Clóset: Eliminar prenda (Offline-First 0 ms — también la limpia de equippedGarmentIds)
   Future<void> deleteGarment({
     required String petId,
     required String garmentId,
   }) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
-        final closet = List<GarmentItem>.from(current.closet)
-          ..removeWhere((g) => g.id == garmentId);
-        final equipped = List<String>.from(current.resolvedEquippedGarmentIds)
-          ..remove(garmentId);
-        String? primaryImageUrl;
-        if (equipped.isNotEmpty) {
-          final found = closet.firstWhere(
-            (g) => g.id == equipped.first,
-            orElse: () => GarmentItem(id: '', name: '', imageUrl: '', createdAt: now),
-          );
-          if (found.imageUrl.isNotEmpty) primaryImageUrl = found.imageUrl;
-        }
-        tx.set(
-          docRef,
-          {
-            'closet': closet.map((g) => g.toMap()).toList(),
-            'equippedGarmentIds': equipped,
-            'activeGarmentId': equipped.isNotEmpty ? equipped.last : null,
-            'clothesImageUrl': primaryImageUrl,
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
+      final current = await _resolveLocalPet(petId, null);
+      if (current == null) return;
+      final closet = List<GarmentItem>.from(current.closet)
+        ..removeWhere((g) => g.id == garmentId);
+      final equipped = List<String>.from(current.resolvedEquippedGarmentIds)
+        ..remove(garmentId);
+      String? primaryImageUrl;
+      if (equipped.isNotEmpty) {
+        final found = closet.firstWhere(
+          (g) => g.id == equipped.first,
+          orElse: () => GarmentItem(id: '', name: '', imageUrl: '', createdAt: now),
         );
+        if (found.imageUrl.isNotEmpty) primaryImageUrl = found.imageUrl;
+      }
+      _emitOptimistic(
+        petId,
+        current.copyWith(
+          closet: closet,
+          equippedGarmentIds: equipped,
+          activeGarmentId: equipped.isNotEmpty ? equipped.last : null,
+          clothesImageUrl: primaryImageUrl,
+          updatedAt: now,
+        ),
+      );
+      _fireMergeSet(_firestore!.collection('pets').doc(petId), {
+        'closet': closet.map((g) => g.toMap()).toList(),
+        'equippedGarmentIds': equipped,
+        'activeGarmentId': equipped.isNotEmpty ? equipped.last : null,
+        'clothesImageUrl': primaryImageUrl,
+        'updatedAt': now.toIso8601String(),
       });
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
@@ -739,26 +873,26 @@ class PetRepository {
       filename: 'fruit_${fruitKey}_$petId.png',
       bytes: fruitBytes,
     );
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        final current = (snap.exists && snap.data() != null)
-            ? PetModel.fromMap(snap.data()!, snap.id)
-            : null;
-        final drawnFruits = Map<String, String>.from(current?.drawnFruits ?? {});
+      final current = await _resolveLocalPet(petId, null);
+      if (current != null) {
+        final drawnFruits = Map<String, String>.from(current.drawnFruits);
         drawnFruits[fruitKey] = fruitUrl;
-        tx.set(
-          docRef,
-          {
-            'drawnFruits': drawnFruits,
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
-        );
-      });
+        _emitOptimistic(petId, current.copyWith(drawnFruits: drawnFruits, updatedAt: now));
+      }
+      _fireUpdate(
+        _firestore!.collection('pets').doc(petId),
+        {
+          'drawnFruits.$fruitKey': fruitUrl,
+          'updatedAt': now.toIso8601String(),
+        },
+        fallbackMergeData: {
+          'drawnFruits': {fruitKey: fruitUrl},
+          'updatedAt': now.toIso8601String(),
+        },
+      );
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
       final drawnFruits = Map<String, String>.from(current.drawnFruits);
@@ -769,7 +903,7 @@ class PetRepository {
     }
   }
 
-  /// Tienda: Comprar / Adquirir fruta (atómico para 2 jugadores simultáneos)
+  /// Tienda: Comprar / Adquirir fruta (Offline-First 0 ms + deltas atómicos para 2 jugadores)
   Future<bool> buyFruit({
     required String petId,
     required String fruitKey,
@@ -777,29 +911,40 @@ class PetRepository {
     int price = 0,
   }) async {
     if (quantity <= 0) return false;
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      return _firestore!.runTransaction<bool>((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return false;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
-        if (price > 0 && current.coins < price) return false;
-        final inventory = Map<String, int>.from(current.foodInventory);
-        inventory[fruitKey] = (inventory[fruitKey] ?? 0) + quantity;
-        final newCoins = (current.coins - price).clamp(0, 999999);
-        tx.set(
-          docRef,
-          {
-            'foodInventory': inventory,
-            'coins': newCoins,
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
-        );
-        return true;
-      });
+      final current = await _resolveLocalPet(petId, null);
+      if (current == null) return false;
+      if (price > 0 && current.coins < price) return false;
+      final inventory = Map<String, int>.from(current.foodInventory);
+      inventory[fruitKey] = (inventory[fruitKey] ?? 0) + quantity;
+      final newCoins = (current.coins - price).clamp(0, 999999);
+      _emitOptimistic(
+        petId,
+        current.copyWith(
+          foodInventory: inventory,
+          coins: newCoins,
+          updatedAt: now,
+        ),
+      );
+      final updateData = <String, dynamic>{
+        'foodInventory.$fruitKey': FieldValue.increment(quantity),
+        'updatedAt': now.toIso8601String(),
+      };
+      if (price > 0) {
+        updateData['coins'] = FieldValue.increment(-price);
+      }
+      _fireUpdate(
+        _firestore!.collection('pets').doc(petId),
+        updateData,
+        fallbackMergeData: {
+          'foodInventory': inventory,
+          'coins': newCoins,
+          'updatedAt': now.toIso8601String(),
+        },
+      );
+      return true;
     } else {
       final current = _mockPets[petId];
       if (current == null) return false;
@@ -818,40 +963,52 @@ class PetRepository {
     }
   }
 
-  /// Compra rápida por lote (1 transacción atómica en Firestore — jamás entrega comida gratis si faltan monedas).
+  /// Compra rápida por lote (Offline-First 0 ms + deltas atómicos — jamás pisa compras ni monedas de tu pareja).
   Future<bool> buyFoodBatch({
     required String petId,
     required Map<String, int> quantities,
     required int totalCost,
   }) async {
     if (quantities.isEmpty) return false;
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      return _firestore!.runTransaction<bool>((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return false;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
-        if (totalCost > 0 && current.coins < totalCost) return false;
-        final inventory = Map<String, int>.from(current.foodInventory);
-        quantities.forEach((key, qty) {
-          if (qty > 0) {
-            inventory[key] = (inventory[key] ?? 0) + qty;
-          }
-        });
-        final newCoins = (current.coins - max(0, totalCost)).clamp(0, 999999).toInt();
-        tx.set(
-          docRef,
-          {
-            'foodInventory': inventory,
-            'coins': newCoins,
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
-        );
-        return true;
+      final current = await _resolveLocalPet(petId, null);
+      if (current == null) return false;
+      if (totalCost > 0 && current.coins < totalCost) return false;
+      final inventory = Map<String, int>.from(current.foodInventory);
+      final updateData = <String, dynamic>{
+        'updatedAt': now.toIso8601String(),
+      };
+      quantities.forEach((key, qty) {
+        if (qty > 0) {
+          inventory[key] = (inventory[key] ?? 0) + qty;
+          updateData['foodInventory.$key'] = FieldValue.increment(qty);
+        }
       });
+      final cost = max(0, totalCost);
+      final newCoins = (current.coins - cost).clamp(0, 999999).toInt();
+      if (cost > 0) {
+        updateData['coins'] = FieldValue.increment(-cost);
+      }
+      _emitOptimistic(
+        petId,
+        current.copyWith(
+          foodInventory: inventory,
+          coins: newCoins,
+          updatedAt: now,
+        ),
+      );
+      _fireUpdate(
+        _firestore!.collection('pets').doc(petId),
+        updateData,
+        fallbackMergeData: {
+          'foodInventory': inventory,
+          'coins': newCoins,
+          'updatedAt': now.toIso8601String(),
+        },
+      );
+      return true;
     } else {
       final current = _mockPets[petId];
       if (current == null) return false;
@@ -874,30 +1031,27 @@ class PetRepository {
     }
   }
 
-  /// Monedas: Agregar monedas de forma atómica (sin pisar recompensas simultáneas de la pareja)
+  /// Monedas: Agregar monedas de forma atómica (Offline-First 0 ms + FieldValue.increment)
   Future<void> addCoins({
     required String petId,
     required int amount,
   }) async {
     if (amount == 0) return;
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
+      final current = await _resolveLocalPet(petId, null);
+      if (current != null) {
         final newCoins = (current.coins + amount).clamp(0, 999999);
-        tx.set(
-          docRef,
-          {
-            'coins': newCoins,
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
-        );
-      });
+        _emitOptimistic(petId, current.copyWith(coins: newCoins, updatedAt: now));
+      }
+      _fireUpdate(
+        _firestore!.collection('pets').doc(petId),
+        {
+          'coins': FieldValue.increment(amount),
+          'updatedAt': now.toIso8601String(),
+        },
+      );
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
       final newCoins = (current.coins + amount).clamp(0, 999999);
@@ -907,19 +1061,22 @@ class PetRepository {
     }
   }
 
-  /// Premios (Concurso de Moda, hitos de racha, pregunta diaria): suma monedas y EXP sin drenar vitales.
+  /// Premios (Concurso de Moda, hitos de racha, pregunta diaria): suma monedas y EXP sin drenar vitales (Offline-First 0 ms).
   Future<void> awardPrizeCoins({
     required String petId,
     required int coinsDelta,
     int expDelta = 0,
   }) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
+      final current = await _resolveLocalPet(petId, null);
+      final updateData = <String, dynamic>{
+        'updatedAt': now.toIso8601String(),
+      };
+      if (coinsDelta != 0) {
+        updateData['coins'] = FieldValue.increment(coinsDelta);
+      }
+      if (current != null) {
         final newCoins = (current.coins + coinsDelta).clamp(0, 999999);
         int newLevel = current.level;
         int newExp = current.experience + expDelta;
@@ -927,17 +1084,19 @@ class PetRepository {
           newExp -= (newLevel * 100);
           newLevel += 1;
         }
-        tx.set(
-          docRef,
-          {
-            'coins': newCoins,
-            'level': newLevel,
-            'experience': newExp,
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
+        updateData['level'] = newLevel;
+        updateData['experience'] = newExp;
+        _emitOptimistic(
+          petId,
+          current.copyWith(
+            coins: newCoins,
+            level: newLevel,
+            experience: newExp,
+            updatedAt: now,
+          ),
         );
-      });
+      }
+      _fireUpdate(_firestore!.collection('pets').doc(petId), updateData);
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
       final newCoins = (current.coins + coinsDelta).clamp(0, 999999);
@@ -966,28 +1125,22 @@ class PetRepository {
     final clean = phrase.trim();
     if (clean.isEmpty) return;
     final text = clean.length > 100 ? clean.substring(0, 100) : clean;
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        final current = (snap.exists && snap.data() != null)
-            ? PetModel.fromMap(snap.data()!, snap.id)
-            : null;
-        final phrases = List<String>.from(current?.customPhrases ?? PetModel.defaultPhrases);
-        if (!phrases.contains(text)) {
-          phrases.add(text);
-        }
-        tx.set(
-          docRef,
-          {
-            'customPhrases': phrases,
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
-        );
-      });
+      final current = await _resolveLocalPet(petId, null);
+      if (current != null) {
+        final phrases = List<String>.from(current.customPhrases);
+        if (!phrases.contains(text)) phrases.add(text);
+        _emitOptimistic(petId, current.copyWith(customPhrases: phrases, updatedAt: now));
+      }
+      _fireUpdate(
+        _firestore!.collection('pets').doc(petId),
+        {
+          'customPhrases': FieldValue.arrayUnion([text]),
+          'updatedAt': now.toIso8601String(),
+        },
+      );
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
       final phrases = List<String>.from(current.customPhrases);
@@ -1003,25 +1156,20 @@ class PetRepository {
     required String petId,
     required String phrase,
   }) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        final current = (snap.exists && snap.data() != null)
-            ? PetModel.fromMap(snap.data()!, snap.id)
-            : null;
-        final phrases = List<String>.from(current?.customPhrases ?? PetModel.defaultPhrases)
-          ..remove(phrase);
-        tx.set(
-          docRef,
-          {
-            'customPhrases': phrases,
-            'updatedAt': now.toIso8601String(),
-          },
-          SetOptions(merge: true),
-        );
-      });
+      final current = await _resolveLocalPet(petId, null);
+      if (current != null) {
+        final phrases = List<String>.from(current.customPhrases)..remove(phrase);
+        _emitOptimistic(petId, current.copyWith(customPhrases: phrases, updatedAt: now));
+      }
+      _fireUpdate(
+        _firestore!.collection('pets').doc(petId),
+        {
+          'customPhrases': FieldValue.arrayRemove([phrase]),
+          'updatedAt': now.toIso8601String(),
+        },
+      );
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
       final phrases = List<String>.from(current.customPhrases)..remove(phrase);
@@ -1109,24 +1257,39 @@ class PetRepository {
         updateData['lastFedAt'] = nowIso;
       }
 
-      // Actualizar caché en memoria al instante y encolar actualización atómica por campo sin esperar red
-      _lastKnownPets[petId] = current.copyWith(
-        foodInventory: inventory,
-        hungerValue: (isDrink || isEnergyPotion) ? current.hungerValue : nextHunger,
-        lastFedAt: (isDrink || isEnergyPotion) ? current.lastFedAt : now,
-        thirstValue: (isDrink && !isEnergyPotion) ? nextThirst : current.thirstValue,
-        lastWateredAt: (isDrink && !isEnergyPotion) ? now : current.lastWateredAt,
-        energyValue: isEnergyPotion ? 1.0 : current.energyValue,
-        lastSleptAt: isEnergyPotion ? now : current.lastSleptAt,
-        isSleeping: isEnergyPotion ? false : current.isSleeping,
-        updatedAt: now,
+      // Emitir optimista en 0 ms y encolar actualización atómica por campo sin esperar red
+      _emitOptimistic(
+        petId,
+        current.copyWith(
+          foodInventory: inventory,
+          hungerValue: (isDrink || isEnergyPotion) ? current.hungerValue : nextHunger,
+          lastFedAt: (isDrink || isEnergyPotion) ? current.lastFedAt : now,
+          thirstValue: (isDrink && !isEnergyPotion) ? nextThirst : current.thirstValue,
+          lastWateredAt: (isDrink && !isEnergyPotion) ? now : current.lastWateredAt,
+          energyValue: isEnergyPotion ? 1.0 : current.energyValue,
+          lastSleptAt: isEnergyPotion ? now : current.lastSleptAt,
+          isSleeping: isEnergyPotion ? false : current.isSleeping,
+          updatedAt: now,
+        ),
       );
-      unawaited(
-        _firestore!
-            .collection('pets')
-            .doc(petId)
-            .update(updateData)
-            .catchError((_) {}),
+      _fireUpdate(
+        _firestore!.collection('pets').doc(petId),
+        updateData,
+        fallbackMergeData: {
+          'foodInventory': inventory,
+          'updatedAt': nowIso,
+          if (isEnergyPotion) ...{
+            'energyValue': 1.0,
+            'lastSleptAt': nowIso,
+            'isSleeping': false,
+          } else if (isDrink) ...{
+            'thirstValue': nextThirst,
+            'lastWateredAt': nowIso,
+          } else ...{
+            'hungerValue': nextHunger,
+            'lastFedAt': nowIso,
+          },
+        },
       );
       return true;
     } else {
@@ -1174,26 +1337,20 @@ class PetRepository {
           ? (current.happinessAt(now) + PetModel.kPetHappinessBoost).clamp(0.05, 1.0)
           : 1.0;
       if (current != null) {
-        _lastKnownPets[petId] = current.copyWith(
-          happinessValue: nextHappiness,
-          lastPettedAt: now,
-          updatedAt: now,
+        _emitOptimistic(
+          petId,
+          current.copyWith(
+            happinessValue: nextHappiness,
+            lastPettedAt: now,
+            updatedAt: now,
+          ),
         );
       }
-      unawaited(
-        _firestore!
-            .collection('pets')
-            .doc(petId)
-            .set(
-              {
-                'happinessValue': nextHappiness,
-                'lastPettedAt': nowIso,
-                'updatedAt': nowIso,
-              },
-              SetOptions(merge: true),
-            )
-            .catchError((_) {}),
-      );
+      _fireMergeSet(_firestore!.collection('pets').doc(petId), {
+        'happinessValue': nextHappiness,
+        'lastPettedAt': nowIso,
+        'updatedAt': nowIso,
+      });
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
       final nextHappiness =
@@ -1221,26 +1378,20 @@ class PetRepository {
           ? (current.thirstAt(now) + PetModel.kWaterThirstBoost).clamp(0.05, 1.0)
           : 1.0;
       if (current != null) {
-        _lastKnownPets[petId] = current.copyWith(
-          thirstValue: nextThirst,
-          lastWateredAt: now,
-          updatedAt: now,
+        _emitOptimistic(
+          petId,
+          current.copyWith(
+            thirstValue: nextThirst,
+            lastWateredAt: now,
+            updatedAt: now,
+          ),
         );
       }
-      unawaited(
-        _firestore!
-            .collection('pets')
-            .doc(petId)
-            .set(
-              {
-                'thirstValue': nextThirst,
-                'lastWateredAt': nowIso,
-                'updatedAt': nowIso,
-              },
-              SetOptions(merge: true),
-            )
-            .catchError((_) {}),
-      );
+      _fireMergeSet(_firestore!.collection('pets').doc(petId), {
+        'thirstValue': nextThirst,
+        'lastWateredAt': nowIso,
+        'updatedAt': nowIso,
+      });
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
       final nextThirst =
@@ -1255,8 +1406,8 @@ class PetRepository {
     }
   }
 
-  /// Resultado consolidado de un minijuego en UNA transacción atómica a Firestore:
-  /// Si ambos miembros terminan un P2P a la vez, sus monedas y EXP se acumulan sin pisarse.
+  /// Resultado consolidado de un minijuego en 0 ms (Offline-First + delta atómico de monedas).
+  /// Funciona sin internet y sincroniza por cola FIFO persistente sin pisar las monedas de tu pareja.
   Future<void> applyMinigameOutcome({
     required String petId,
     required int coinsDelta,
@@ -1267,14 +1418,17 @@ class PetRepository {
     double happinessBoost = PetModel.kGameHappinessBoost,
   }) async {
     final now = DateTime.now().toUtc();
+    final nowIso = now.toIso8601String();
 
     if (_firestore != null) {
-      final docRef = _firestore!.collection('pets').doc(petId);
-      await _firestore!.runTransaction((tx) async {
-        final snap = await tx.get(docRef);
-        if (!snap.exists || snap.data() == null) return;
-        final current = PetModel.fromMap(snap.data()!, snap.id);
-
+      final current = await _resolveLocalPet(petId, null);
+      final updateData = <String, dynamic>{
+        'updatedAt': nowIso,
+      };
+      if (coinsDelta != 0) {
+        updateData['coins'] = FieldValue.increment(coinsDelta);
+      }
+      if (current != null) {
         final newCoins = (current.coins + coinsDelta).clamp(0, 999999);
         int newLevel = current.level;
         int newExp = current.experience + expDelta;
@@ -1282,7 +1436,6 @@ class PetRepository {
           newExp -= (newLevel * 100);
           newLevel += 1;
         }
-
         final nextHunger = (current.hungerAt(now) - hungerDrain).clamp(0.05, 1.0);
         final nextThirst = (current.thirstAt(now) - thirstDrain).clamp(0.05, 1.0);
         final nextEnergy = current.isSleeping
@@ -1290,24 +1443,38 @@ class PetRepository {
             : (current.energyAt(now) - energyDrain).clamp(0.05, 1.0);
         final nextHappiness = (current.happinessAt(now) + happinessBoost).clamp(0.05, 1.0);
 
-        final updateData = <String, dynamic>{
-          'coins': newCoins,
-          'level': newLevel,
-          'experience': newExp,
-          'hungerValue': nextHunger,
-          'lastFedAt': now.toIso8601String(),
-          'thirstValue': nextThirst,
-          'lastWateredAt': now.toIso8601String(),
-          'happinessValue': nextHappiness,
-          'lastPettedAt': now.toIso8601String(),
-          'updatedAt': now.toIso8601String(),
-        };
+        updateData['level'] = newLevel;
+        updateData['experience'] = newExp;
+        updateData['hungerValue'] = nextHunger;
+        updateData['lastFedAt'] = nowIso;
+        updateData['thirstValue'] = nextThirst;
+        updateData['lastWateredAt'] = nowIso;
+        updateData['happinessValue'] = nextHappiness;
+        updateData['lastPettedAt'] = nowIso;
         if (!current.isSleeping) {
           updateData['energyValue'] = nextEnergy;
-          updateData['lastSleptAt'] = now.toIso8601String();
+          updateData['lastSleptAt'] = nowIso;
         }
-        tx.set(docRef, updateData, SetOptions(merge: true));
-      });
+
+        _emitOptimistic(
+          petId,
+          current.copyWith(
+            coins: newCoins,
+            level: newLevel,
+            experience: newExp,
+            hungerValue: nextHunger,
+            lastFedAt: now,
+            thirstValue: nextThirst,
+            lastWateredAt: now,
+            happinessValue: nextHappiness,
+            lastPettedAt: now,
+            energyValue: current.isSleeping ? current.energyValue : nextEnergy,
+            lastSleptAt: current.isSleeping ? current.lastSleptAt : now,
+            updatedAt: now,
+          ),
+        );
+      }
+      _fireUpdate(_firestore!.collection('pets').doc(petId), updateData);
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
       final newCoins = (current.coins + coinsDelta).clamp(0, 999999);
@@ -1365,16 +1532,19 @@ class PetRepository {
         updateData['lastFedAt'] = nowIso;
         updateData['thirstValue'] = currentThirst;
         updateData['lastWateredAt'] = nowIso;
-        _lastKnownPets[petId] = current.copyWith(
-          isSleeping: isSleeping,
-          energyValue: currentEnergy,
-          hungerValue: currentHunger,
-          lastFedAt: now,
-          thirstValue: currentThirst,
-          lastWateredAt: now,
-          sleepStartedAt: isSleeping ? now : current.sleepStartedAt,
-          lastSleptAt: !isSleeping ? now : current.lastSleptAt,
-          updatedAt: now,
+        _emitOptimistic(
+          petId,
+          current.copyWith(
+            isSleeping: isSleeping,
+            energyValue: currentEnergy,
+            hungerValue: currentHunger,
+            lastFedAt: now,
+            thirstValue: currentThirst,
+            lastWateredAt: now,
+            sleepStartedAt: isSleeping ? now : current.sleepStartedAt,
+            lastSleptAt: !isSleeping ? now : current.lastSleptAt,
+            updatedAt: now,
+          ),
         );
       }
       if (isSleeping) {
@@ -1382,13 +1552,7 @@ class PetRepository {
       } else {
         updateData['lastSleptAt'] = nowIso;
       }
-      unawaited(
-        _firestore!
-            .collection('pets')
-            .doc(petId)
-            .set(updateData, SetOptions(merge: true))
-            .catchError((_) {}),
-      );
+      _fireMergeSet(_firestore!.collection('pets').doc(petId), updateData);
     } else if (_mockPets.containsKey(petId)) {
       final current = _mockPets[petId]!;
       final currentEnergy = current.energyAt(now);
@@ -1437,10 +1601,14 @@ class PetRepository {
     }
 
     if (_firestore != null) {
-      await _firestore!.collection('pets').doc(petId).set({
+      final current = await _resolveLocalPet(petId, null);
+      if (current != null) {
+        _emitOptimistic(petId, current.copyWith(backgroundUrl: backgroundUrl, updatedAt: now.toUtc()));
+      }
+      _fireMergeSet(_firestore!.collection('pets').doc(petId), {
         'backgroundUrl': backgroundUrl,
-        'updatedAt': now.toIso8601String(),
-      }, SetOptions(merge: true));
+        'updatedAt': now.toUtc().toIso8601String(),
+      });
     } else {
       if (_mockPets.containsKey(petId)) {
         final updated = _mockPets[petId]!.copyWith(
@@ -1468,11 +1636,22 @@ class PetRepository {
     );
 
     if (_firestore != null) {
-      await _firestore!.collection('pets').doc(petId).set({
+      final current = await _resolveLocalPet(petId, null);
+      if (current != null) {
+        _emitOptimistic(
+          petId,
+          current.copyWith(
+            bodyImageUrl: bodyUrl,
+            eyesConfig: eyesConfig,
+            updatedAt: now.toUtc(),
+          ),
+        );
+      }
+      _fireMergeSet(_firestore!.collection('pets').doc(petId), {
         'bodyImageUrl': bodyUrl,
         'eyesConfig': eyesConfig.toMap(),
-        'updatedAt': now.toIso8601String(),
-      }, SetOptions(merge: true));
+        'updatedAt': now.toUtc().toIso8601String(),
+      });
     } else {
       if (_mockPets.containsKey(petId)) {
         final updated = _mockPets[petId]!.copyWith(

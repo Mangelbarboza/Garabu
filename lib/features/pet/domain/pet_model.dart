@@ -442,7 +442,10 @@ class PetModel {
         {};
 
     final rawInventory = (map['foodInventory'] as Map<String, dynamic>?)?.map(
-          (key, value) => MapEntry(key, (value as num?)?.toInt() ?? 0),
+          (key, value) {
+            final v = (value as num?)?.toInt() ?? 0;
+            return MapEntry(key, v < 0 ? 0 : v);
+          },
         ) ??
         {};
 
@@ -451,7 +454,7 @@ class PetModel {
             .toList() ??
         PetModel.defaultPhrases;
 
-    final rawCoins = (map['coins'] as num?)?.toInt() ?? 120;
+    final rawCoins = ((map['coins'] as num?)?.toInt() ?? 120).clamp(0, 999999);
     final rawHungerValue = (map['hungerValue'] as num?)?.toDouble() ?? 1.0;
     final rawThirstValue = (map['thirstValue'] as num?)?.toDouble() ?? 1.0;
     final rawHappinessValue = (map['happinessValue'] as num?)?.toDouble() ?? 1.0;

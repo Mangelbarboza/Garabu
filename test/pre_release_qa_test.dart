@@ -546,5 +546,53 @@ void main() {
       expect(BeautyContestRepository.weekIdFor(jan03Evening), '2026-12-28');
       expect(BeautyContestRepository.previousWeekIdFor(jan01), '2026-12-21');
     });
+
+    test('RC10 Offline-First: PetModel.fromMap jamás muestra monedas ni inventario negativo tras deltas concurrentes', () {
+      final pet = PetModel.fromMap({
+        'coupleId': 'c1',
+        'name': 'Mochi',
+        'bodyImageUrl': '',
+        'coins': -45,
+        'foodInventory': {'manzana': -2, 'banano': 3},
+        'createdAt': DateTime.utc(2026, 12, 29).toIso8601String(),
+        'updatedAt': DateTime.utc(2026, 12, 29).toIso8601String(),
+      }, 'p_neg');
+
+      expect(pet.coins, 0);
+      expect(pet.foodInventory['manzana'], 0);
+      expect(pet.foodInventory['banano'], 3);
+    });
+
+    test('RC10 Offline-First: luz, comida, tienda y minijuegos funcionan al instante sin bloqueo', () async {
+      final repo = PetRepository();
+      final pet = await repo.createPet(
+        coupleId: 'qa_offline_1',
+        name: 'Koko',
+        bodyBytes: Uint8List.fromList([7, 8, 9]),
+        eyesConfig: testEyes,
+      );
+
+      // Apagar y encender luz
+      await repo.toggleSleep(petId: pet.id, isSleeping: true, currentPet: pet);
+      expect((await repo.getPet(pet.id))?.isSleeping, isTrue);
+      await repo.toggleSleep(petId: pet.id, isSleeping: false);
+      expect((await repo.getPet(pet.id))?.isSleeping, isFalse);
+
+      // Ganar monedas en minijuego y gastarlas de inmediato en tienda + alimentar
+      await repo.applyMinigameOutcome(petId: pet.id, coinsDelta: 80, expDelta: 40);
+      expect((await repo.getPet(pet.id))?.coins, 200);
+      final bought = await repo.buyFoodBatch(
+        petId: pet.id,
+        quantities: const {'manzana': 2},
+        totalCost: 20,
+      );
+      expect(bought, isTrue);
+      expect((await repo.getPet(pet.id))?.coins, 180);
+      expect((await repo.getPet(pet.id))?.foodInventory['manzana'], 2);
+
+      final fed = await repo.feedPet(petId: pet.id, fruitKey: 'manzana');
+      expect(fed, isTrue);
+      expect((await repo.getPet(pet.id))?.foodInventory['manzana'], 1);
+    });
   });
 }

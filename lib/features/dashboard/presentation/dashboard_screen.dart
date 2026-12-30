@@ -202,8 +202,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     // 5. Verificar racha diaria, notificaciones, señal única de sesión y recompensas offline
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        ref.read(lobbyRepositoryProvider).verifyAndUpdateDailyStreak(widget.couple.id);
-        _syncOfflineRewardsIfNeeded();
+        unawaited(
+          ref
+              .read(lobbyRepositoryProvider)
+              .verifyAndUpdateDailyStreak(widget.couple.id)
+              .catchError((_) {}),
+        );
+        unawaited(_syncOfflineRewardsIfNeeded().catchError((_) {}));
         final notifService = ref.read(notificationServiceProvider);
         notifService.initialize();
         _inAppNotifSub?.cancel();
@@ -218,10 +223,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
         final user = ref.read(currentUserProvider);
         if (user != null) {
-          ref.read(lobbyRepositoryProvider).markSessionOpened(
-                coupleId: widget.couple.id,
-                userId: user.id,
-              );
+          unawaited(
+            ref
+                .read(lobbyRepositoryProvider)
+                .markSessionOpened(
+                  coupleId: widget.couple.id,
+                  userId: user.id,
+                )
+                .catchError((_) {}),
+          );
         }
 
         // Escuchar toques desde el Widget de Android ("draw_note" o "view_note")
@@ -705,9 +715,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   void _triggerInteraction() {
     final user = ref.read(currentUserProvider);
     if (user != null) {
-      ref.read(lobbyRepositoryProvider).recordUserInteraction(
-        coupleId: widget.couple.id,
-        userId: user.id,
+      unawaited(
+        ref
+            .read(lobbyRepositoryProvider)
+            .recordUserInteraction(
+              coupleId: widget.couple.id,
+              userId: user.id,
+            )
+            .catchError((_) {}),
       );
     }
   }

@@ -106,6 +106,7 @@ final connectivityStatusProvider = StreamProvider<bool>((ref) {
 
 class OfflineSyncService {
   static const String _pendingRewardsKey = 'garabu_pending_solo_rewards_v1';
+  static const String _offlineQueuedCoinsNoticeKey = 'garabu_offline_queued_coins_notice_v1';
 
   final Connectivity _connectivity;
 
@@ -182,20 +183,79 @@ class OfflineSyncService {
     await _savePendingRewards(current);
   }
 
+  Future<void> _addOfflineCoinsNotice(int coins) async {
+    if (coins <= 0) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final prev = prefs.getInt(_offlineQueuedCoinsNoticeKey) ?? 0;
+      await prefs.setInt(_offlineQueuedCoinsNoticeKey, prev + coins);
+    } catch (_) {}
+  }
+
+  Future<int> _consumeOfflineCoinsNotice() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final prev = prefs.getInt(_offlineQueuedCoinsNoticeKey) ?? 0;
+      if (prev > 0) {
+        await prefs.remove(_offlineQueuedCoinsNoticeKey);
+      }
+      return prev;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   /// Guarda las recompensas de un minijuego solitario o práctica offline.
-  /// Devuelve `true` si se guardó en cola sin conexión, o `false` si se sincronizó al instante.
+  /// En modo Firestore, aplica el delta atómico (`FieldValue.increment`) en 0 ms tanto online como offline
+  /// (persistido en la cola FIFO local de Firestore, por lo que las monedas se ven y gastan al instante
+  /// sin duplicarse ni pisar a la pareja al reconectar).
+  /// Devuelve `true` si se aplicó sin conexión (pendiente de subir al servidor).
   Future<bool> submitSoloGameReward({
     required PetRepository petRepo,
     required LobbyRepository lobbyRepo,
     required PendingSoloReward reward,
   }) async {
     final isOnline = await checkIsOnline();
+
+    if (petRepo.usesFirestore) {
+      await petRepo.applyMinigameOutcome(
+        petId: reward.petId,
+        coinsDelta: reward.coins,
+        expDelta: reward.exp,
+      );
+      if (reward.coupleId != null && reward.userId != null) {
+        try {
+          await lobbyRepo.recordGameScore(
+            coupleId: reward.coupleId!,
+            gameKey: reward.gameKey,
+            userId: reward.userId!,
+            score: reward.score,
+          );
+          if (reward.extraRecordKey != null && reward.extraRecordValue != null) {
+            await lobbyRepo.recordGameScore(
+              coupleId: reward.coupleId!,
+              gameKey: reward.extraRecordKey!,
+              userId: reward.userId!,
+              score: reward.extraRecordValue!,
+            );
+          }
+        } catch (e) {
+          debugPrint('Aviso guardando récord de juego: $e');
+        }
+      }
+      if (!isOnline) {
+        await _addOfflineCoinsNotice(reward.coins);
+        return true;
+      }
+      return false;
+    }
+
+    // Modo local / tests sin Firestore: conserva la cola explícita en SharedPreferences
     if (!isOnline) {
       await enqueueReward(reward);
       return true;
     }
 
-    // Paso 1: acreditar monedas + EXP primero (si esto tiene éxito, JAMÁS volver a encolar monedas)
     try {
       await petRepo
           .applyMinigameOutcome(
@@ -210,7 +270,6 @@ class OfflineSyncService {
       return true;
     }
 
-    // Paso 2: récords best-effort (si falla, no duplica monedas)
     try {
       if (reward.coupleId != null && reward.userId != null) {
         await lobbyRepo
@@ -238,8 +297,8 @@ class OfflineSyncService {
     return false;
   }
 
-  /// Sincroniza todas las recompensas pendientes acumuladas sin conexión (protegido con mutex).
-  /// Devuelve la cantidad total de monedas sincronizadas.
+  /// Sincroniza recompensas pendientes acumuladas sin conexión (protegido con mutex).
+  /// Devuelve la cantidad total de monedas sincronizadas para notificar al recuperar red.
   Future<int> syncPendingRewards({
     required PetRepository petRepo,
     required LobbyRepository lobbyRepo,
@@ -250,10 +309,10 @@ class OfflineSyncService {
 
     _isSyncing = true;
     try {
+      int syncedCoins = await _consumeOfflineCoinsNotice();
       final pending = await loadPendingRewards();
-      if (pending.isEmpty) return 0;
+      if (pending.isEmpty) return syncedCoins;
 
-      int syncedCoins = 0;
       final syncedTimestamps = <String>{};
 
       for (final reward in pending) {
@@ -268,7 +327,6 @@ class OfflineSyncService {
           syncedCoins += reward.coins;
           syncedTimestamps.add(reward.createdAt.toIso8601String());
 
-          // Récords best-effort (ya acreditadas las monedas)
           if (reward.coupleId != null && reward.userId != null) {
             try {
               await lobbyRepo.recordGameScore(
