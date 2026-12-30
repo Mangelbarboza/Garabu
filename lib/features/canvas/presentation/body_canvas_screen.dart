@@ -20,12 +20,14 @@ class BodyCanvasScreen extends ConsumerStatefulWidget {
   final CoupleModel couple;
   final String petName;
   final PetModel? existingPet;
+  final bool startWaitingForClothes;
 
   const BodyCanvasScreen({
     super.key,
     required this.couple,
     required this.petName,
     this.existingPet,
+    this.startWaitingForClothes = false,
   });
 
   @override
@@ -50,7 +52,7 @@ class _BodyCanvasScreenState extends ConsumerState<BodyCanvasScreen> {
   late bool _hasEyelashes;
 
   bool _isExporting = false;
-  bool _isWaitingClothes = false;
+  late bool _isWaitingClothes = widget.startWaitingForClothes;
 
   final List<Color> _eyePaletteColors = const [
     Color(0xFF2C2420), // Carbón / Negro suave

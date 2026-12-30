@@ -14,6 +14,7 @@ import '../../../core/services/p2p_game_service.dart';
 import '../../../core/theme/garabu_theme.dart';
 import '../../../core/widgets/notebook_background.dart';
 import '../../../core/widgets/garabu_image.dart';
+import '../../../main.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../canvas/presentation/background_canvas_screen.dart';
 import '../../canvas/presentation/body_canvas_screen.dart';
@@ -25,7 +26,6 @@ import '../../daily_question/domain/daily_question_bank.dart';
 import '../../daily_question/presentation/daily_question_bottom_sheet.dart';
 import '../../lobby/data/lobby_repository.dart';
 import '../../lobby/domain/couple_model.dart';
-import '../../lobby/presentation/lobby_screen.dart';
 import '../../mailbox/data/mailbox_repository.dart';
 import '../../mailbox/domain/letter_model.dart';
 import '../../minigames/widgets/garabu_minigame_widgets.dart';
@@ -406,6 +406,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           }
           final image = await boundary.toImage(pixelRatio: 1.5);
           final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+          image.dispose();
+          if (!mounted) return;
           if (byteData != null) {
             final pngBytes = byteData.buffer.asUint8List();
             await HomeWidgetService.syncPetWidget(
@@ -495,8 +497,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             backgroundColor: GarabuTheme.primaryBrown,
           ),
         );
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const LobbyScreen()),
+        Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const AppRouter()),
           (_) => false,
         );
       });
@@ -2454,11 +2456,53 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
     final coupleAsync = ref.watch(currentCoupleProvider(widget.couple.id));
     final currentCouple = coupleAsync.value ?? widget.couple;
+    final myUidForGate = ref.watch(currentUserProvider)?.id;
+    // Verificar expiración por reloj de visita 24h o pérdida de acceso en cada rebuild (no solo en snapshots)
+    if (myUidForGate != null &&
+        !currentCouple.hasAccessForUser(myUidForGate) &&
+        !_hasRedirectedOutOfRoom) {
+      _hasRedirectedOutOfRoom = true;
+      unawaited(HomeWidgetService.clearPetWidget());
+      ref.read(authRepositoryProvider).clearUserCoupleId(myUidForGate);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const AppRouter()),
+          (_) => false,
+        );
+      });
+    }
     final activePetId = currentCouple.resolvedActivePetId;
 
     if (activePetId == null) {
-      return const Scaffold(
-        body: Center(child: Text('Buscando mascota...')),
+      return Scaffold(
+        backgroundColor: GarabuTheme.background,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(color: GarabuTheme.primaryBrown),
+              const SizedBox(height: 16),
+              const Text('Buscando mascota...'),
+              const SizedBox(height: 16),
+              TextButton(
+                onPressed: () async {
+                  final uid = ref.read(currentUserProvider)?.id;
+                  if (uid != null) {
+                    await ref.read(authRepositoryProvider).clearUserCoupleId(uid);
+                  }
+                  if (context.mounted) {
+                    Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                      MaterialPageRoute(builder: (_) => const AppRouter()),
+                      (_) => false,
+                    );
+                  }
+                },
+                child: const Text('Volver al inicio'),
+              ),
+            ],
+          ),
+        ),
       );
     }
 

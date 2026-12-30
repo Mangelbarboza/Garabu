@@ -7,6 +7,8 @@ import '../../../core/utils/flood_fill.dart';
 import '../../../core/utils/image_utils.dart';
 import '../../../core/widgets/notebook_background.dart';
 import '../../../core/widgets/garabu_image.dart';
+import '../../../main.dart';
+import '../../auth/data/auth_repository.dart';
 import '../../dashboard/presentation/dashboard_screen.dart';
 import '../../lobby/data/lobby_repository.dart';
 import '../../lobby/domain/couple_model.dart';
@@ -242,6 +244,24 @@ class _ClothesCanvasScreenState extends ConsumerState<ClothesCanvasScreen> {
                     color: GarabuTheme.textSecondary,
                     height: 1.4,
                   ),
+                ),
+                const SizedBox(height: 24),
+                TextButton.icon(
+                  onPressed: () async {
+                    final uid = ref.read(currentUserProvider)?.id;
+                    if (uid != null) {
+                      await ref.read(authRepositoryProvider).clearUserCoupleId(uid);
+                    }
+                    if (context.mounted) {
+                      Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                        MaterialPageRoute(builder: (_) => const AppRouter()),
+                        (_) => false,
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                  label: const Text('Cancelar y volver al inicio'),
+                  style: TextButton.styleFrom(foregroundColor: GarabuTheme.textSecondary),
                 ),
               ],
             ),

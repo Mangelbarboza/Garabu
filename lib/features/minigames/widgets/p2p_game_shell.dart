@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/services/audio_service.dart';
+import '../../../core/services/offline_sync_service.dart';
 import '../../../core/services/p2p_game_service.dart';
 import '../../../core/theme/garabu_theme.dart';
 import '../../auth/data/auth_repository.dart';
@@ -478,9 +479,11 @@ class P2PRoomController {
       ? ref.read(appStringsProvider).tr('J2', 'P2')
       : (isBotMode ? 'Bot' : partnerName);
 
-  bool get isHost => isParkDuel
-      ? _parkDuel!.isHost
-      : (isBotMode || isLocalMode || (_session?.isHost ?? true));
+  bool get isHost => isSpectator
+      ? false
+      : (isParkDuel
+          ? _parkDuel!.isHost
+          : (isBotMode || isLocalMode || (_session?.isHost ?? true)));
   bool get isLiveP2P => !isBotMode && !isLocalMode && state == P2PConnectionState.connected;
   bool get isReadyToPlay => isLiveP2P || isBotMode || isLocalMode;
 
@@ -631,23 +634,47 @@ class P2PRoomController {
     _rewardClaimed = true;
 
     final coins = iWon ? 30 : (isDraw ? 18 : 12);
-    await ref.read(petRepositoryProvider).applyMinigameOutcome(
-          petId: pet.id,
-          coinsDelta: coins,
-          expDelta: 40,
-        );
+    final petRepo = ref.read(petRepositoryProvider);
+    final lobbyRepo = ref.read(lobbyRepositoryProvider);
 
-    if (_parkDuel != null) {
-      await _parkDuel!.recordResult(iWon: iWon, isDraw: isDraw);
-    } else if (isLiveP2P && iWon) {
-      await ref.read(lobbyRepositoryProvider).recordGameScore(
-            coupleId: couple.id,
-            gameKey: gameKey,
-            userId: myUid,
-            score: 1,
-            incrementBy: 1,
+    try {
+      await petRepo
+          .applyMinigameOutcome(
+            petId: pet.id,
+            coinsDelta: coins,
+            expDelta: 40,
+          )
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {
+      // En modo Bot/Local sin conexión: encolar de forma segura para sincronizar al volver la red
+      await ref.read(offlineSyncServiceProvider).enqueueReward(
+            PendingSoloReward(
+              petId: pet.id,
+              coupleId: couple.id,
+              userId: myUid,
+              gameKey: gameKey,
+              score: iWon ? 1 : 0,
+              coins: coins,
+              exp: 40,
+              createdAt: DateTime.now().toUtc(),
+            ),
           );
+      return;
     }
+
+    try {
+      if (_parkDuel != null) {
+        await _parkDuel!.recordResult(iWon: iWon, isDraw: isDraw);
+      } else if (isLiveP2P && iWon) {
+        await lobbyRepo.recordGameScore(
+          coupleId: couple.id,
+          gameKey: gameKey,
+          userId: myUid,
+          score: 1,
+          incrementBy: 1,
+        );
+      }
+    } catch (_) {}
   }
 
   String statusHeadline() {

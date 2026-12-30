@@ -329,6 +329,7 @@ Future<void> finishSoloMinigame({
 
   // Sincronizar recompensas en segundo plano sin bloquear jamás el diálogo de Game Over
   final offlineNotifier = ValueNotifier<bool>(false);
+  bool notifierDisposed = false;
   unawaited(
     ref
         .read(offlineSyncServiceProvider)
@@ -347,11 +348,15 @@ Future<void> finishSoloMinigame({
           ),
         )
         .then((savedOffline) {
-      offlineNotifier.value = savedOffline;
+      if (!notifierDisposed) offlineNotifier.value = savedOffline;
     }).catchError((_) {}),
   );
 
-  if (!context.mounted) return;
+  if (!context.mounted) {
+    notifierDisposed = true;
+    offlineNotifier.dispose();
+    return;
+  }
 
   final u1 = couple?.user1Name ?? 'P1';
   final u2 = couple?.user2Name ?? 'P2';
@@ -492,5 +497,6 @@ Future<void> finishSoloMinigame({
       ),
     ),
   );
+  notifierDisposed = true;
   offlineNotifier.dispose();
 }

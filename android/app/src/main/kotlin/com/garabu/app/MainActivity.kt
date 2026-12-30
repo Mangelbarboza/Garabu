@@ -43,9 +43,14 @@ class MainActivity : FlutterActivity() {
     private fun captureWidgetAction(intent: Intent?) {
         val action = intent?.getStringExtra("garabu_widget_action")
         if (!action.isNullOrBlank()) {
-            pendingWidgetAction = action
             intent.removeExtra("garabu_widget_action")
-            widgetMethodChannel?.invokeMethod("onWidgetAction", action)
+            val channel = widgetMethodChannel
+            if (channel != null) {
+                pendingWidgetAction = null
+                channel.invokeMethod("onWidgetAction", action)
+            } else {
+                pendingWidgetAction = action
+            }
         }
     }
 
@@ -133,6 +138,9 @@ class MainActivity : FlutterActivity() {
                             )
                             val editor = prefs.edit()
                             editor.putBoolean("is_unlinked", false)
+                            (call.argument<String>("petId"))?.let { editor.putString("pet_id", it) }
+                            (call.argument<String>("coupleId"))?.let { editor.putString("couple_id", it) }
+                            (call.argument<String>("userId"))?.let { editor.putString("user_id", it) }
                             (call.argument<String>("petName"))?.let { editor.putString("pet_name", it) }
                             (call.argument<Int>("streak"))?.let { editor.putInt("streak", it) }
                             (call.argument<String>("streakLitDate"))?.let {
@@ -145,9 +153,30 @@ class MainActivity : FlutterActivity() {
                             (call.argument<Int>("thirst"))?.let { editor.putInt("thirst", it) }
                             (call.argument<Int>("energy"))?.let { editor.putInt("energy", it) }
                             (call.argument<Int>("happiness"))?.let { editor.putInt("happiness", it) }
+                            (call.argument<Number>("hungerBase"))?.let { editor.putFloat("hunger_base", it.toFloat()) }
+                            (call.argument<Number>("thirstBase"))?.let { editor.putFloat("thirst_base", it.toFloat()) }
+                            (call.argument<Number>("energyBase"))?.let { editor.putFloat("energy_base", it.toFloat()) }
+                            (call.argument<Number>("happinessBase"))?.let { editor.putFloat("happiness_base", it.toFloat()) }
+                            (call.argument<Number>("lastFedAtMs"))?.let { editor.putLong("last_fed_ms", it.toLong()) }
+                            (call.argument<Number>("lastWateredAtMs"))?.let { editor.putLong("last_watered_ms", it.toLong()) }
+                            (call.argument<Number>("lastPettedAtMs"))?.let { editor.putLong("last_petted_ms", it.toLong()) }
+                            (call.argument<Number>("sleepStartedAtMs"))?.let { editor.putLong("sleep_started_ms", it.toLong()) }
+                            (call.argument<Number>("lastSleptAtMs"))?.let { editor.putLong("last_slept_ms", it.toLong()) }
                             (call.argument<Boolean>("isSleeping"))?.let { editor.putBoolean("is_sleeping", it) }
                             (call.argument<String>("noteAuthor"))?.let { editor.putString("note_author", it) }
                             (call.argument<String>("noteCaption"))?.let { editor.putString("note_caption", it) }
+                            (call.argument<String>("lastSeenNoteAt"))?.let {
+                                if (it.isNotBlank()) editor.putString("last_seen_note_at", it)
+                            }
+                            (call.argument<String>("lastSeenLetterId"))?.let {
+                                if (it.isNotBlank()) editor.putString("last_seen_letter_id", it)
+                            }
+                            (call.argument<String>("lastSeenDqDate"))?.let {
+                                if (it.isNotBlank()) editor.putString("last_seen_dq_date", it)
+                            }
+                            (call.argument<String>("lastSeenCustodyAt"))?.let {
+                                if (it.isNotBlank()) editor.putString("last_seen_custody_at", it)
+                            }
                             val expiresAtMs = (call.argument<Number>("noteExpiresAtMs"))?.toLong() ?: 0L
                             editor.putLong("note_expires_at_ms", expiresAtMs)
 
@@ -167,6 +196,7 @@ class MainActivity : FlutterActivity() {
                             editor.apply()
 
                             GarabuHomeWidgetProvider.updateAllWidgets(this)
+                            GarabuBackgroundSyncWorker.schedulePeriodic(this)
                             result.success(true)
                         } catch (e: Exception) {
                             result.success(false)
@@ -185,6 +215,7 @@ class MainActivity : FlutterActivity() {
                                 .apply()
                             File(filesDir, "garabu_widget_pet.png").delete()
                             File(filesDir, "garabu_widget_note.png").delete()
+                            GarabuBackgroundSyncWorker.cancel(this)
                             GarabuHomeWidgetProvider.updateAllWidgets(this)
                             result.success(true)
                         } catch (e: Exception) {

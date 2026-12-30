@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image/image.dart' as img;
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 import '../../features/pet/domain/pet_model.dart';
@@ -154,12 +155,29 @@ class NotificationService {
     }
   }
 
+  /// Reduce el PNG de la mascota a una miniatura ligera (<= 96px) para evitar
+  /// TransactionTooLargeException dentro del Intent de alarmas programadas en Android.
+  Uint8List? _shrinkNotifThumbnail(Uint8List? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    if (raw.length <= 14000) return raw;
+    try {
+      final decoded = img.decodeImage(raw);
+      if (decoded == null) return null;
+      final resized = img.copyResize(decoded, width: 96, height: 96, maintainAspect: true);
+      final encoded = Uint8List.fromList(img.encodePng(resized, level: 6));
+      return encoded.length <= 24000 ? encoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   AndroidNotificationDetails _buildAndroidDetails({
     required Uint8List? petBytes,
     required String body,
   }) {
+    final safeBytes = _shrinkNotifThumbnail(petBytes);
     final ByteArrayAndroidBitmap? largeIcon =
-        petBytes != null ? ByteArrayAndroidBitmap(petBytes) : null;
+        safeBytes != null ? ByteArrayAndroidBitmap(safeBytes) : null;
 
     return AndroidNotificationDetails(
       _channelId,

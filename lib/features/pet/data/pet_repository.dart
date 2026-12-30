@@ -1063,13 +1063,15 @@ class PetRepository {
   }
 
   /// Alimentación: Dar fruta, plato fuerte o bebida (optimista 0 ms — funciona offline y sincroniza luego).
+  /// Usa `FieldValue.increment(-1)` en Firestore para jamás pisar compras simultáneas de tu pareja.
   /// Retorna `true` si había inventario disponible y se aplicó.
   Future<bool> feedPet({
     required String petId,
     required String fruitKey,
     PetModel? currentPet,
   }) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
+    final nowIso = now.toIso8601String();
     final foodInfo = findFoodInfoByKey(fruitKey);
     final isEnergyPotion = foodInfo?.isEnergyPotion == true;
     final isDrink = foodInfo?.isDrink ?? (fruitKey == 'agua');
@@ -1092,22 +1094,22 @@ class PetRepository {
           : current.thirstValue;
 
       final updateData = <String, dynamic>{
-        'foodInventory': inventory,
-        'updatedAt': now.toIso8601String(),
+        'foodInventory.$fruitKey': FieldValue.increment(-1),
+        'updatedAt': nowIso,
       };
       if (isEnergyPotion) {
         updateData['energyValue'] = 1.0;
-        updateData['lastSleptAt'] = now.toIso8601String();
+        updateData['lastSleptAt'] = nowIso;
         updateData['isSleeping'] = false;
       } else if (isDrink) {
         updateData['thirstValue'] = nextThirst;
-        updateData['lastWateredAt'] = now.toIso8601String();
+        updateData['lastWateredAt'] = nowIso;
       } else {
         updateData['hungerValue'] = nextHunger;
-        updateData['lastFedAt'] = now.toIso8601String();
+        updateData['lastFedAt'] = nowIso;
       }
 
-      // Actualizar caché en memoria al instante y encolar escritura local en Firestore sin esperar red
+      // Actualizar caché en memoria al instante y encolar actualización atómica por campo sin esperar red
       _lastKnownPets[petId] = current.copyWith(
         foodInventory: inventory,
         hungerValue: (isDrink || isEnergyPotion) ? current.hungerValue : nextHunger,
@@ -1123,7 +1125,7 @@ class PetRepository {
         _firestore!
             .collection('pets')
             .doc(petId)
-            .set(updateData, SetOptions(merge: true))
+            .update(updateData)
             .catchError((_) {}),
       );
       return true;
@@ -1159,12 +1161,13 @@ class PetRepository {
     }
   }
 
-  /// Acariciar mascota: sube el ánimo (+25% bienestar, optimista 0 ms offline-first)
+  /// Acariciar mascota: sube el ánimo (+25% bienestar, optimista 0 ms offline-first, UTC)
   Future<void> petAnimal({
     required String petId,
     PetModel? currentPet,
   }) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
+    final nowIso = now.toIso8601String();
     if (_firestore != null) {
       final current = await _resolveLocalPet(petId, currentPet);
       final nextHappiness = current != null
@@ -1184,8 +1187,8 @@ class PetRepository {
             .set(
               {
                 'happinessValue': nextHappiness,
-                'lastPettedAt': now.toIso8601String(),
-                'updatedAt': now.toIso8601String(),
+                'lastPettedAt': nowIso,
+                'updatedAt': nowIso,
               },
               SetOptions(merge: true),
             )
@@ -1205,12 +1208,13 @@ class PetRepository {
     }
   }
 
-  /// Sed: Dar agua a la mascota (+35% sed, optimista 0 ms offline-first)
+  /// Sed: Dar agua a la mascota (+35% sed, optimista 0 ms offline-first, UTC)
   Future<void> waterPet({
     required String petId,
     PetModel? currentPet,
   }) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
+    final nowIso = now.toIso8601String();
     if (_firestore != null) {
       final current = await _resolveLocalPet(petId, currentPet);
       final nextThirst = current != null
@@ -1230,8 +1234,8 @@ class PetRepository {
             .set(
               {
                 'thirstValue': nextThirst,
-                'lastWateredAt': now.toIso8601String(),
-                'updatedAt': now.toIso8601String(),
+                'lastWateredAt': nowIso,
+                'updatedAt': nowIso,
               },
               SetOptions(merge: true),
             )
@@ -1262,7 +1266,7 @@ class PetRepository {
     double energyDrain = PetModel.kGameEnergyDrain,
     double happinessBoost = PetModel.kGameHappinessBoost,
   }) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     if (_firestore != null) {
       final docRef = _firestore!.collection('pets').doc(petId);
@@ -1338,18 +1342,19 @@ class PetRepository {
     }
   }
 
-  /// Sueño: Apagar / Encender la luz (optimista 0 ms — funciona offline y sincroniza en segundo plano)
+  /// Sueño: Apagar / Encender la luz (optimista 0 ms — funciona offline y sincroniza en segundo plano, UTC)
   Future<void> toggleSleep({
     required String petId,
     required bool isSleeping,
     PetModel? currentPet,
   }) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
+    final nowIso = now.toIso8601String();
     if (_firestore != null) {
       final current = await _resolveLocalPet(petId, currentPet);
       final updateData = <String, dynamic>{
         'isSleeping': isSleeping,
-        'updatedAt': now.toIso8601String(),
+        'updatedAt': nowIso,
       };
       if (current != null) {
         final currentEnergy = current.energyAt(now);
@@ -1357,9 +1362,9 @@ class PetRepository {
         final currentThirst = current.thirstAt(now);
         updateData['energyValue'] = currentEnergy;
         updateData['hungerValue'] = currentHunger;
-        updateData['lastFedAt'] = now.toIso8601String();
+        updateData['lastFedAt'] = nowIso;
         updateData['thirstValue'] = currentThirst;
-        updateData['lastWateredAt'] = now.toIso8601String();
+        updateData['lastWateredAt'] = nowIso;
         _lastKnownPets[petId] = current.copyWith(
           isSleeping: isSleeping,
           energyValue: currentEnergy,
@@ -1373,9 +1378,9 @@ class PetRepository {
         );
       }
       if (isSleeping) {
-        updateData['sleepStartedAt'] = now.toIso8601String();
+        updateData['sleepStartedAt'] = nowIso;
       } else {
-        updateData['lastSleptAt'] = now.toIso8601String();
+        updateData['lastSleptAt'] = nowIso;
       }
       unawaited(
         _firestore!

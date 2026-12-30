@@ -56,7 +56,7 @@ class LobbyRepository {
     required String user1Name,
   }) async {
     final code = _generate6DigitCode();
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     if (_firestore != null) {
       final docRef = _firestore!.collection('couples').doc();
@@ -100,7 +100,7 @@ class LobbyRepository {
     required String user1Name,
   }) async {
     final code = _generate6DigitCode();
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     if (_firestore != null) {
       final docRef = _firestore!.collection('couples').doc();
@@ -141,7 +141,7 @@ class LobbyRepository {
   /// Genera o renueva el código permanente de 6 dígitos para que una persona soltera enlace a su pareja.
   Future<String> generatePartnerLinkCode(String coupleId) async {
     final code = _generate6DigitCode();
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
     if (_firestore != null) {
       await _firestore!.collection('couples').doc(coupleId).set({
         'inviteCode': code,
@@ -158,10 +158,10 @@ class LobbyRepository {
     return code;
   }
 
-  /// Genera un Pase de Visita temporal de 24 horas (código de 6 dígitos que expira automáticamente).
+  /// Genera un Pase de Visita temporal de 24 horas (código de 6 dígitos en UTC que expira automáticamente).
   Future<({String code, DateTime expiresAt})> createGuestVisitPass(String coupleId) async {
     final code = _generate6DigitCode();
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
     final expiresAt = now.add(const Duration(hours: 24));
     if (_firestore != null) {
       await _firestore!.collection('couples').doc(coupleId).set({
@@ -169,6 +169,7 @@ class LobbyRepository {
         'guestVisitUserId': null,
         'guestVisitUserName': null,
         'guestVisitExpiresAt': expiresAt.toIso8601String(),
+        'guestVisitExpiresAtMs': expiresAt.millisecondsSinceEpoch,
         'lastInteraction': now.toIso8601String(),
       }, SetOptions(merge: true));
     } else if (_mockCouples.containsKey(coupleId)) {
@@ -187,13 +188,14 @@ class LobbyRepository {
 
   /// Revoca o finaliza una visita temporal de 24 horas.
   Future<void> revokeGuestVisit(String coupleId) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
     if (_firestore != null) {
       await _firestore!.collection('couples').doc(coupleId).set({
         'guestVisitCode': null,
         'guestVisitUserId': null,
         'guestVisitUserName': null,
         'guestVisitExpiresAt': null,
+        'guestVisitExpiresAtMs': null,
         'lastInteraction': now.toIso8601String(),
       }, SetOptions(merge: true));
     } else if (_mockCouples.containsKey(coupleId)) {
@@ -212,7 +214,7 @@ class LobbyRepository {
     required String user2Name,
   }) async {
     final cleanCode = code.trim().toUpperCase();
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     if (_firestore != null) {
       // 1) Intentar código permanente (sala en espera O mascota soltera sin user2Id)
@@ -1181,7 +1183,7 @@ class LobbyRepository {
     String caption = '',
     int paperColor = 0xFFFFFBF2,
   }) async {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
     final expiresAt = now.add(const Duration(hours: 24));
 
     Map<String, dynamic> buildNextMap(CoupleModel? current) {
@@ -1275,7 +1277,7 @@ class LobbyRepository {
   }) async {
     final clean = answerText.trim();
     if (clean.isEmpty) return false;
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     bool justRevealed = false;
 

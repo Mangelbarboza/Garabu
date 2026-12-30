@@ -181,20 +181,23 @@ class BeautyContestRepository {
   BeautyContestRepository()
       : _firestore = Firebase.apps.isNotEmpty ? FirebaseFirestore.instance : null;
 
-  static int _isoWeekNumber(DateTime d) {
-    final startOfYear = DateTime(d.year, 1, 1);
-    final dayOfYear = d.difference(startOfYear).inDays + 1;
-    return ((dayOfYear - d.weekday + 10) / 7).floor().clamp(1, 53);
+  /// Hora oficial global del concurso (UTC-6 fija) para que todos los países
+  /// abran, cierren y cobren en el mismo instante sin desfases ni trucos de zona horaria.
+  static DateTime _contestClock([DateTime? now]) {
+    final utc = (now ?? DateTime.now()).toUtc();
+    return utc.subtract(const Duration(hours: 6));
   }
 
+  /// Fecha del lunes de esa semana en formato `YYYY-MM-DD`:
+  /// nunca se parte a mitad de semana en Año Nuevo (ej. 28 dic -> 3 ene comparten `2026-12-28`).
   static String weekIdFor([DateTime? now]) {
-    final d = now ?? DateTime.now();
-    final w = _isoWeekNumber(d);
-    return '${d.year}-W${w.toString().padLeft(2, '0')}';
+    final d = _contestClock(now);
+    final monday = DateTime.utc(d.year, d.month, d.day - (d.weekday - DateTime.monday));
+    return '${monday.year}-${monday.month.toString().padLeft(2, '0')}-${monday.day.toString().padLeft(2, '0')}';
   }
 
   static String previousWeekIdFor([DateTime? now]) {
-    final prev = (now ?? DateTime.now()).subtract(const Duration(days: 7));
+    final prev = (now ?? DateTime.now()).toUtc().subtract(const Duration(days: 7));
     return weekIdFor(prev);
   }
 
@@ -204,22 +207,23 @@ class BeautyContestRepository {
         if (t.id == overrideThemeId) return t;
       }
     }
-    final d = now ?? DateTime.now();
-    final idx = (_isoWeekNumber(d) + d.year) % kWeeklyContestThemes.length;
+    final d = _contestClock(now);
+    final monday = DateTime.utc(d.year, d.month, d.day - (d.weekday - DateTime.monday));
+    final weekOrdinal = monday.millisecondsSinceEpoch ~/ (7 * 86400 * 1000);
+    final idx = weekOrdinal.abs() % kWeeklyContestThemes.length;
     return kWeeklyContestThemes[idx];
   }
 
-  /// Calendario semanal oficial:
+  /// Calendario semanal oficial (en hora fija UTC-6):
   /// - Abierto: Lunes 7:00 AM -> Domingo 7:00 PM (19:00)
   /// - Pausa / Cierre: Domingo 7:00 PM -> Lunes 7:00 AM
   static ContestScheduleStatus computeScheduleStatus({
     DateTime? now,
     ContestAdminConfig config = const ContestAdminConfig(),
   }) {
-    final t = now ?? DateTime.now();
-    // Lunes de esta semana a las 07:00
+    final t = _contestClock(now);
     final daysSinceMonday = t.weekday - DateTime.monday;
-    final mondayOpen = DateTime(t.year, t.month, t.day - daysSinceMonday, 7, 0);
+    final mondayOpen = DateTime.utc(t.year, t.month, t.day - daysSinceMonday, 7, 0);
     final sundayClose = mondayOpen.add(const Duration(days: 6, hours: 12)); // Domingo 19:00
     final nextMondayOpen = mondayOpen.add(const Duration(days: 7)); // Próximo lunes 07:00
 
@@ -243,7 +247,7 @@ class BeautyContestRepository {
     return ContestScheduleStatus(
       isOpen: isOpen,
       remaining: rem.isNegative ? Duration.zero : rem,
-      nextTransitionAt: nextTransition,
+      nextTransitionAt: nextTransition.add(const Duration(hours: 6)).toLocal(),
     );
   }
 

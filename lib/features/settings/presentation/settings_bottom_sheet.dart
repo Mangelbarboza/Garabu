@@ -6,10 +6,10 @@ import '../../../core/services/home_widget_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/theme/garabu_theme.dart';
 import '../../../core/widgets/privacy_screen.dart';
+import '../../../main.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../lobby/data/lobby_repository.dart';
 import '../../lobby/domain/couple_model.dart';
-import '../../lobby/presentation/lobby_screen.dart';
 import '../../pet/domain/pet_model.dart';
 import '../data/audio_settings_provider.dart';
 import '../data/notification_settings_provider.dart';
@@ -696,8 +696,8 @@ class SettingsBottomSheet extends ConsumerWidget {
                 await ref.read(lobbyRepositoryProvider).revokeGuestVisit(couple.id);
                 await ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
                 if (context.mounted) {
-                  Navigator.of(context).pushAndRemoveUntil(
-                    MaterialPageRoute(builder: (_) => const LobbyScreen()),
+                  Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                    MaterialPageRoute(builder: (_) => const AppRouter()),
                     (_) => false,
                   );
                 }
@@ -1017,7 +1017,201 @@ class SettingsBottomSheet extends ConsumerWidget {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        // 3. Guardería en Pausa: permitir a un usuario soltero unirse al Garabu de otra persona sin perder el suyo
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: GarabuTheme.paperWhite,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0xFF43A047).withValues(alpha: 0.45), width: 1.4),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF43A047).withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.vpn_key_rounded, color: Color(0xFF2E7D32), size: 22),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          s.tr('Unirme con un código', 'Join with a code'),
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: GarabuTheme.deepEspresso,
+                          ),
+                        ),
+                        Text(
+                          s.tr(
+                            'Tu $petName queda a salvo en la Guardería en Pausa y podrás recuperarlo intacto.',
+                            'Your $petName stays safe in Pause Daycare so you can restore it intact anytime.',
+                          ),
+                          style: const TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => _showSoloJoinOtherCodeDialog(context, ref, couple, s),
+                  icon: const Icon(Icons.login_rounded, size: 18),
+                  label: Text(
+                    s.tr('Ingresar código de pareja o visita', 'Enter partner or visit code'),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF2E7D32),
+                    side: const BorderSide(color: Color(0xFF43A047), width: 1.4),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
+    );
+  }
+
+  void _showSoloJoinOtherCodeDialog(
+    BuildContext context,
+    WidgetRef ref,
+    CoupleModel currentSoloCouple,
+    AppStrings s,
+  ) {
+    final codeCtrl = TextEditingController();
+    final petName = pet?.name ?? 'Garabu';
+    final petLevel = pet?.level ?? 1;
+    bool busy = false;
+    String? err;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: Text(
+            s.tr('Unirme a otro Garabu', 'Join another Garabu'),
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: GarabuTheme.deepEspresso),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF8E1),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFFFD54F)),
+                ),
+                child: Text(
+                  s.tr(
+                    'Guardería en Pausa: $petName (Nivel $petLevel) quedará guardado y congelado sin perder dibujos, frutas ni vitales. Si alguna vez regresas a modo soltero, lo recuperarás intacto.',
+                    'Pause Daycare: $petName (Level $petLevel) will be safely paused with all drawings, fruits & stats frozen. If you ever return to solo mode, you get it back intact.',
+                  ),
+                  style: const TextStyle(fontSize: 12, color: GarabuTheme.deepEspresso, height: 1.35),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: codeCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 4),
+                decoration: InputDecoration(
+                  hintText: '000000',
+                  counterText: '',
+                  filled: true,
+                  fillColor: GarabuTheme.paperWhite,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+              if (err != null) ...[
+                const SizedBox(height: 8),
+                Text(err!, style: const TextStyle(fontSize: 12, color: Color(0xFFD32F2F))),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.of(ctx).pop(),
+              child: Text(s.cancel, style: const TextStyle(color: GarabuTheme.textSecondary)),
+            ),
+            ElevatedButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      final code = codeCtrl.text.trim();
+                      if (code.length < 6) {
+                        setLocal(() => err = s.tr('Ingresa un código de 6 dígitos.', 'Enter a 6-digit code.'));
+                        return;
+                      }
+                      final user = ref.read(currentUserProvider);
+                      if (user == null) return;
+                      setLocal(() {
+                        busy = true;
+                        err = null;
+                      });
+                      try {
+                        final joined = await ref.read(lobbyRepositoryProvider).joinWithCode(
+                              code: code,
+                              user2Id: user.id,
+                              user2Name: user.name,
+                            );
+                        await ref.read(authRepositoryProvider).archiveSoloAndSwitchToCouple(
+                              userId: user.id,
+                              soloCoupleId: currentSoloCouple.id,
+                              soloPetId: pet?.id ?? currentSoloCouple.resolvedActivePetId,
+                              soloPetName: pet?.name,
+                              newCoupleId: joined.id,
+                            );
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        if (context.mounted) {
+                          Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                            MaterialPageRoute(builder: (_) => const AppRouter()),
+                            (_) => false,
+                          );
+                        }
+                      } catch (e) {
+                        setLocal(() {
+                          busy = false;
+                          err = e.toString().replaceAll('Exception:', '').trim();
+                        });
+                      }
+                    },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF2E7D32),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+              child: Text(
+                busy ? '...' : s.tr('Pausar mío y unirme', 'Pause mine & join'),
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1115,8 +1309,8 @@ class SettingsBottomSheet extends ConsumerWidget {
                 if (!amCreator && myUid != null) {
                   await ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
                   if (context.mounted) {
-                    Navigator.of(context).pushAndRemoveUntil(
-                      MaterialPageRoute(builder: (_) => const LobbyScreen()),
+                    Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                      MaterialPageRoute(builder: (_) => const AppRouter()),
                       (_) => false,
                     );
                   }
@@ -1317,8 +1511,8 @@ class SettingsBottomSheet extends ConsumerWidget {
                             );
                         await ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
                         if (context.mounted) {
-                          Navigator.of(context).pushAndRemoveUntil(
-                            MaterialPageRoute(builder: (_) => const LobbyScreen()),
+                          Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                            MaterialPageRoute(builder: (_) => const AppRouter()),
                             (_) => false,
                           );
                         }
@@ -1417,8 +1611,8 @@ class SettingsBottomSheet extends ConsumerWidget {
                             );
                         await ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
                         if (context.mounted) {
-                          Navigator.of(context).pushAndRemoveUntil(
-                            MaterialPageRoute(builder: (_) => const LobbyScreen()),
+                          Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                            MaterialPageRoute(builder: (_) => const AppRouter()),
                             (_) => false,
                           );
                         }
@@ -1528,61 +1722,71 @@ class SettingsBottomSheet extends ConsumerWidget {
               s,
             ),
             const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: myUid == null
-                    ? null
-                    : () async {
-                        final confirmed = await _confirmDoubleAction(
-                          context,
-                          s: s,
-                          title: s.tr('Decisión automática de Garabu', 'Automatic Garabu decision'),
-                          message: s.tr(
-                            'La app entregará la custodia única de $petName a quien registró mayor puntuación de cuidado congelada. '
-                            'La otra persona volverá al inicio sin copia. ¿Proceder?',
-                            'The app will award unique custody of $petName to whoever has the higher frozen care score. '
-                            'The other person returns to the start screen with no copy. Proceed?',
-                          ),
-                          confirmLabel: s.tr('Que la app decida ahora', 'Let the app decide now'),
-                        );
-                        if (!confirmed) return;
-                        final winnerId = await ref
-                            .read(lobbyRepositoryProvider)
-                            .resolveCustodyAutomatically(couple.id);
-                        if (winnerId != null && winnerId != myUid) {
-                          await ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
-                          if (context.mounted) {
-                            Navigator.of(context).pushAndRemoveUntil(
-                              MaterialPageRoute(builder: (_) => const LobbyScreen()),
-                              (_) => false,
+            Builder(builder: (_) {
+              final rawEnd = req['disputeEndsAt'] as String?;
+              final endAt = rawEnd != null ? DateTime.tryParse(rawEnd) : null;
+              final disputeReady = endAt != null && !DateTime.now().toUtc().isBefore(endAt.toUtc());
+              final rem = endAt != null
+                  ? _formatRemainingDuration(endAt.toUtc().difference(DateTime.now().toUtc()), s)
+                  : '48h';
+              return SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: (myUid == null || !disputeReady)
+                      ? null
+                      : () async {
+                          final confirmed = await _confirmDoubleAction(
+                            context,
+                            s: s,
+                            title: s.tr('Decisión automática de Garabu', 'Automatic Garabu decision'),
+                            message: s.tr(
+                              'La app entregará la custodia única de $petName a quien registró mayor puntuación de cuidado congelada. '
+                              'La otra persona volverá al inicio sin copia. ¿Proceder?',
+                              'The app will award unique custody of $petName to whoever has the higher frozen care score. '
+                              'The other person returns to the start screen with no copy. Proceed?',
+                            ),
+                            confirmLabel: s.tr('Que la app decida ahora', 'Let the app decide now'),
+                          );
+                          if (!confirmed) return;
+                          final winnerId = await ref
+                              .read(lobbyRepositoryProvider)
+                              .resolveCustodyAutomatically(couple.id);
+                          if (winnerId != null && winnerId != myUid) {
+                            await ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
+                            if (context.mounted) {
+                              Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                                MaterialPageRoute(builder: (_) => const AppRouter()),
+                                (_) => false,
+                              );
+                            }
+                          } else if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(s.tr(
+                                  'Resuelto: $petName se queda contigo.',
+                                  'Resolved: $petName stays with you.',
+                                )),
+                              ),
                             );
                           }
-                        } else if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(s.tr(
-                                'Resuelto: $petName se queda contigo.',
-                                'Resolved: $petName stays with you.',
-                              )),
-                            ),
-                          );
-                        }
-                      },
-                icon: const Icon(Icons.balance_rounded, size: 18),
-                label: Text(
-                  s.tr('Que la app decida ahora', 'Let the app decide now'),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+                        },
+                  icon: const Icon(Icons.balance_rounded, size: 18),
+                  label: Text(
+                    disputeReady
+                        ? s.tr('Que la app decida ahora', 'Let the app decide now')
+                        : s.tr('Decisión automática en $rem', 'Auto-decision in $rem'),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFD32F2F),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                  ),
                 ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFD32F2F),
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  padding: const EdgeInsets.symmetric(vertical: 11),
-                ),
-              ),
-            ),
+              );
+            }),
             const SizedBox(height: 8),
             SizedBox(
               width: double.infinity,
@@ -1608,8 +1812,8 @@ class SettingsBottomSheet extends ConsumerWidget {
                             );
                         await ref.read(authRepositoryProvider).clearUserCoupleId(myUid);
                         if (context.mounted) {
-                          Navigator.of(context).pushAndRemoveUntil(
-                            MaterialPageRoute(builder: (_) => const LobbyScreen()),
+                          Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                            MaterialPageRoute(builder: (_) => const AppRouter()),
                             (_) => false,
                           );
                         }
@@ -1850,8 +2054,13 @@ class SettingsBottomSheet extends ConsumerWidget {
           ElevatedButton(
             onPressed: () async {
               Navigator.of(ctx).pop();
-              Navigator.of(context).pop();
               await ref.read(authRepositoryProvider).signOut();
+              if (context.mounted) {
+                Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                  MaterialPageRoute(builder: (_) => const AppRouter()),
+                  (_) => false,
+                );
+              }
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: GarabuTheme.primaryBrown,
@@ -1931,7 +2140,12 @@ class SettingsBottomSheet extends ConsumerWidget {
               try {
                 await ref.read(authRepositoryProvider).deleteAccount();
                 if (ctx.mounted) Navigator.of(ctx).pop();
-                if (context.mounted) Navigator.of(context).pop();
+                if (context.mounted) {
+                  Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                    MaterialPageRoute(builder: (_) => const AppRouter()),
+                    (_) => false,
+                  );
+                }
               } catch (error) {
                 if (!ctx.mounted) return;
                 Navigator.of(ctx).pop();

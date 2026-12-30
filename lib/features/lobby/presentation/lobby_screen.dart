@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/garabu_theme.dart';
+import '../../../main.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../canvas/presentation/clothes_canvas_screen.dart';
 import '../../canvas/presentation/pet_naming_dialog.dart';
@@ -10,19 +11,21 @@ import '../data/lobby_repository.dart';
 import '../domain/couple_model.dart';
 
 class LobbyScreen extends ConsumerStatefulWidget {
-  const LobbyScreen({super.key});
+  final CoupleModel? initialWaitingCouple;
+
+  const LobbyScreen({super.key, this.initialWaitingCouple});
 
   @override
   ConsumerState<LobbyScreen> createState() => _LobbyScreenState();
 }
 
 class _LobbyScreenState extends ConsumerState<LobbyScreen> {
-  bool _hasSelectedCoupleMode = false;
+  late bool _hasSelectedCoupleMode = widget.initialWaitingCouple != null;
   int _selectedOption = 0; // 0 = Invitar persona, 1 = Ingresar código
   final _codeController = TextEditingController();
   bool _isLoading = false;
   String? _errorMessage;
-  CoupleModel? _createdCouple;
+  late CoupleModel? _createdCouple = widget.initialWaitingCouple;
 
   @override
   void dispose() {
@@ -195,17 +198,46 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     return Scaffold(
       backgroundColor: GarabuTheme.background,
       appBar: AppBar(
-        leading: _hasSelectedCoupleMode && _createdCouple == null
+        leading: _hasSelectedCoupleMode
             ? IconButton(
                 tooltip: 'Cambiar modalidad',
                 icon: const Icon(Icons.arrow_back_ios_new_rounded, color: GarabuTheme.deepEspresso, size: 20),
-                onPressed: () => setState(() {
-                  _hasSelectedCoupleMode = false;
-                  _errorMessage = null;
-                }),
+                onPressed: () async {
+                  if (_createdCouple != null) {
+                    final uid = ref.read(currentUserProvider)?.id;
+                    if (uid != null) {
+                      await ref.read(authRepositoryProvider).clearUserCoupleId(
+                            uid,
+                            restoreArchivedSolo: false,
+                          );
+                    }
+                  }
+                  if (mounted) {
+                    setState(() {
+                      _createdCouple = null;
+                      _hasSelectedCoupleMode = false;
+                      _errorMessage = null;
+                    });
+                  }
+                },
               )
             : null,
         title: Text(_hasSelectedCoupleMode ? 'Comenzar en Pareja' : 'Elige tu modalidad'),
+        actions: [
+          IconButton(
+            tooltip: 'Cerrar sesión',
+            icon: const Icon(Icons.logout_rounded, color: GarabuTheme.textSecondary, size: 21),
+            onPressed: () async {
+              await ref.read(authRepositoryProvider).signOut();
+              if (context.mounted) {
+                Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                  MaterialPageRoute(builder: (_) => const AppRouter()),
+                  (_) => false,
+                );
+              }
+            },
+          ),
+        ],
       ),
       body: SafeArea(
         child: Center(
@@ -492,9 +524,77 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
   }
 
   Widget _buildModeSelectorView() {
+    final currentUser = ref.watch(currentUserProvider);
+    final hasArchived = currentUser?.hasArchivedSoloPet == true;
+    final archivedName = (currentUser?.archivedSoloPetName?.isNotEmpty == true)
+        ? currentUser!.archivedSoloPetName!
+        : 'tu Garabu';
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (hasArchived) ...[
+          Material(
+            color: const Color(0xFFFFF8E1),
+            borderRadius: BorderRadius.circular(20),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: _isLoading
+                  ? null
+                  : () async {
+                      final uid = currentUser?.id;
+                      if (uid == null) return;
+                      setState(() => _isLoading = true);
+                      try {
+                        await ref.read(authRepositoryProvider).restoreArchivedSoloIfAny(uid);
+                        if (mounted) {
+                          Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                            MaterialPageRoute(builder: (_) => const AppRouter()),
+                            (_) => false,
+                          );
+                        }
+                      } finally {
+                        if (mounted) setState(() => _isLoading = false);
+                      }
+                    },
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFFFFB300), width: 1.8),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.pets_rounded, color: Color(0xFFE65100), size: 28),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Recuperar a $archivedName (en pausa)',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: GarabuTheme.deepEspresso,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          const Text(
+                            'Guardado a salvo en la Guardería sin perder sus dibujos ni nivel.',
+                            style: TextStyle(fontSize: 12, color: GarabuTheme.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.arrow_forward_ios_rounded, size: 16, color: Color(0xFFE65100)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+        ],
         const Text(
           '¿Cómo quieres cuidar a tu Garabu?',
           textAlign: TextAlign.center,

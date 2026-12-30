@@ -38,44 +38,61 @@ class AuthRepository {
     if (_auth == null || _firestore == null) {
       return _controller.stream;
     }
-    return _auth!.authStateChanges().asyncMap((User? user) async {
-      if (user == null) {
-        _currentMockUser = null;
-        return null;
-      }
-      try {
-        final userDoc = await _firestore!.collection('users').doc(user.uid).get();
-        if (userDoc.exists && userDoc.data() != null) {
-          final model = UserModel.fromMap(userDoc.data()!, user.uid);
-          _currentMockUser = model;
-          return model;
-        }
-        final fallbackUser = UserModel(
-          id: user.uid,
-          name: (user.displayName != null && user.displayName!.isNotEmpty)
-              ? user.displayName!
-              : (user.email?.split('@').first ?? 'Usuario'),
-          email: user.email ?? '',
-          age: 18,
-          createdAt: DateTime.now(),
-        );
-        await _firestore!.collection('users').doc(user.uid).set(
-          fallbackUser.toMap(),
-          SetOptions(merge: true),
-        );
-        _currentMockUser = fallbackUser;
-        return fallbackUser;
-      } catch (e) {
-        debugPrint('Error obteniendo perfil: $e');
-        return UserModel(
-          id: user.uid,
-          name: user.displayName ?? 'Usuario',
-          email: user.email ?? '',
-          age: 18,
-          createdAt: DateTime.now(),
-        );
-      }
-    });
+    // Escucha en vivo FirebaseAuth + el documento users/{uid} en Firestore
+    // para que coupleId y la Guardería en Pausa se reflejen al instante en AppRouter.
+    late StreamController<UserModel?> combined;
+    StreamSubscription<User?>? authSub;
+    StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? docSub;
+
+    combined = StreamController<UserModel?>(
+      onListen: () {
+        authSub = _auth!.authStateChanges().listen((User? user) {
+          docSub?.cancel();
+          docSub = null;
+          if (user == null) {
+            _currentMockUser = null;
+            if (!combined.isClosed) combined.add(null);
+            return;
+          }
+          final docRef = _firestore!.collection('users').doc(user.uid);
+          docSub = docRef.snapshots().listen(
+            (snap) async {
+              if (snap.exists && snap.data() != null) {
+                final model = UserModel.fromMap(snap.data()!, user.uid);
+                _currentMockUser = model;
+                if (!combined.isClosed) combined.add(model);
+              } else {
+                final fallbackUser = UserModel(
+                  id: user.uid,
+                  name: (user.displayName != null && user.displayName!.isNotEmpty)
+                      ? user.displayName!
+                      : (user.email?.split('@').first ?? 'Usuario'),
+                  email: user.email ?? '',
+                  age: 18,
+                  createdAt: DateTime.now().toUtc(),
+                );
+                _currentMockUser = fallbackUser;
+                unawaited(
+                  docRef.set(fallbackUser.toMap(), SetOptions(merge: true)).catchError((_) {}),
+                );
+                if (!combined.isClosed) combined.add(fallbackUser);
+              }
+            },
+            onError: (e) {
+              debugPrint('Error escuchando perfil: $e');
+              if (_currentMockUser != null && !combined.isClosed) {
+                combined.add(_currentMockUser);
+              }
+            },
+          );
+        });
+      },
+      onCancel: () async {
+        await docSub?.cancel();
+        await authSub?.cancel();
+      },
+    );
+    return combined.stream;
   }
 
   UserModel? get currentUser {
@@ -270,21 +287,112 @@ class AuthRepository {
       );
     }
     if (_currentMockUser != null && _currentMockUser!.id == userId) {
-      _currentMockUser = UserModel(
-        id: _currentMockUser!.id,
-        name: _currentMockUser!.name,
-        email: _currentMockUser!.email,
-        age: _currentMockUser!.age,
+      _currentMockUser = _currentMockUser!.copyWith(
         coupleId: coupleId,
-        createdAt: _currentMockUser!.createdAt,
+        clearCoupleId: coupleId == null,
       );
       _controller.add(_currentMockUser);
     }
   }
 
-  Future<void> clearUserCoupleId(String userId) async {
-    await updateUserCoupleId(userId, null);
+  /// Guardería en Pausa: archiva el Garabu personal de un usuario soltero (sin borrarlo)
+  /// y enlaza su cuenta al nuevo `newCoupleId` (pareja o visita 24h).
+  Future<void> archiveSoloAndSwitchToCouple({
+    required String userId,
+    required String soloCoupleId,
+    String? soloPetId,
+    String? soloPetName,
+    required String newCoupleId,
+  }) async {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    if (_firestore != null) {
+      if (soloPetId != null && soloPetId.isNotEmpty) {
+        // Congelar los vitales del Garabu en pausa para que nunca pase hambre ni sueño
+        try {
+          await _firestore!.collection('pets').doc(soloPetId).set({
+            'isArchivedPaused': true,
+            'updatedAt': nowIso,
+          }, SetOptions(merge: true));
+        } catch (_) {}
+      }
+      await _firestore!.collection('users').doc(userId).set({
+        'coupleId': newCoupleId,
+        'archivedSoloCoupleId': soloCoupleId,
+        'archivedSoloPetId': soloPetId,
+        'archivedSoloPetName': soloPetName,
+      }, SetOptions(merge: true));
+    }
+    if (_currentMockUser != null && _currentMockUser!.id == userId) {
+      _currentMockUser = _currentMockUser!.copyWith(
+        coupleId: newCoupleId,
+        archivedSoloCoupleId: soloCoupleId,
+        archivedSoloPetId: soloPetId,
+        archivedSoloPetName: soloPetName,
+      );
+      _controller.add(_currentMockUser);
+    }
+  }
+
+  /// Recupera el Garabu personal guardado en la Guardería en Pausa (y reactiva sus vitales).
+  /// Devuelve el `coupleId` restaurado o `null` si no había ninguno archivado.
+  Future<String?> restoreArchivedSoloIfAny(String userId) async {
+    String? archivedCoupleId;
+    String? archivedPetId;
+
+    if (_firestore != null) {
+      final doc = await _firestore!.collection('users').doc(userId).get();
+      final data = doc.data();
+      archivedCoupleId = data?['archivedSoloCoupleId'] as String?;
+      archivedPetId = data?['archivedSoloPetId'] as String?;
+      if (archivedCoupleId == null || archivedCoupleId.isEmpty) return null;
+
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      if (archivedPetId != null && archivedPetId.isNotEmpty) {
+        try {
+          await _firestore!.collection('pets').doc(archivedPetId).set({
+            'isArchivedPaused': false,
+            'lastFedAt': nowIso,
+            'lastWateredAt': nowIso,
+            'lastPettedAt': nowIso,
+            'lastSleptAt': nowIso,
+            'updatedAt': nowIso,
+          }, SetOptions(merge: true));
+        } catch (_) {}
+      }
+      await _firestore!.collection('users').doc(userId).set({
+        'coupleId': archivedCoupleId,
+        'archivedSoloCoupleId': null,
+        'archivedSoloPetId': null,
+        'archivedSoloPetName': null,
+      }, SetOptions(merge: true));
+    } else if (_currentMockUser != null && _currentMockUser!.id == userId) {
+      archivedCoupleId = _currentMockUser!.archivedSoloCoupleId;
+      if (archivedCoupleId == null || archivedCoupleId.isEmpty) return null;
+    }
+
+    if (_currentMockUser != null && _currentMockUser!.id == userId && archivedCoupleId != null) {
+      _currentMockUser = _currentMockUser!.copyWith(
+        coupleId: archivedCoupleId,
+        clearArchivedSolo: true,
+      );
+      _controller.add(_currentMockUser);
+    }
+    return archivedCoupleId;
+  }
+
+  /// Limpia `coupleId`; si `restoreArchivedSolo` es true y tenía un Garabu en Guardería en Pausa,
+  /// lo restaura automáticamente en lugar de dejarlo sin mascota.
+  Future<String?> clearUserCoupleId(
+    String userId, {
+    bool restoreArchivedSolo = true,
+  }) async {
     await HomeWidgetService.clearPetWidget();
+    if (restoreArchivedSolo) {
+      final restored = await restoreArchivedSoloIfAny(userId);
+      if (restored != null) return restored;
+    }
+    await updateUserCoupleId(userId, null);
+    return null;
   }
 
   Future<void> signOut() async {
@@ -301,18 +409,89 @@ class AuthRepository {
     _controller.add(null);
   }
 
+  /// Elimina la cuenta de forma segura:
+  /// 1) Verifica inicio de sesión reciente (< 5 min).
+  /// 2) Transfiere la custodia limpia a la pareja sobreviviente (si existe) para no dejarla atrapada.
+  /// 3) Respalda `users/{uid}` antes de borrar y lo restaura automáticamente si FirebaseAuth rechaza `delete()`.
   Future<void> deleteAccount() async {
     final currentUid = _auth?.currentUser?.uid ?? _currentMockUser?.id;
     if (_auth != null && _auth!.currentUser != null) {
       final lastSignIn = _auth!.currentUser!.metadata.lastSignInTime;
       if (lastSignIn == null ||
-          DateTime.now().difference(lastSignIn) > const Duration(minutes: 5)) {
+          DateTime.now().toUtc().difference(lastSignIn.toUtc()) > const Duration(minutes: 5)) {
         throw FirebaseAuthException(code: 'requires-recent-login');
       }
+
+      Map<String, dynamic>? userBackup;
       if (_firestore != null && currentUid != null) {
-        await _firestore!.collection('users').doc(currentUid).delete();
+        final userRef = _firestore!.collection('users').doc(currentUid);
+        final userSnap = await userRef.get();
+        userBackup = userSnap.data();
+
+        // Liberar a la pareja sobreviviente para que conserve la mascota y siga su racha sin bloqueos
+        final coupleId = userBackup?['coupleId'] as String?;
+        if (coupleId != null && coupleId.isNotEmpty) {
+          try {
+            final coupleRef = _firestore!.collection('couples').doc(coupleId);
+            final coupleSnap = await coupleRef.get();
+            final cData = coupleSnap.data();
+            if (cData != null) {
+              final u1 = cData['user1Id'] as String?;
+              final u2 = cData['user2Id'] as String?;
+              final guest = cData['guestVisitUserId'] as String?;
+              final nowIso = DateTime.now().toUtc().toIso8601String();
+              if (guest == currentUid) {
+                await coupleRef.set({
+                  'guestVisitUserId': null,
+                  'guestVisitUserName': null,
+                  'guestVisitCode': null,
+                  'guestVisitExpiresAt': null,
+                  'lastInteraction': nowIso,
+                }, SetOptions(merge: true));
+              } else if (u1 == currentUid && u2 != null && u2.isNotEmpty) {
+                await coupleRef.set({
+                  'user1Id': u2,
+                  'user1Name': cData['user2Name'] ?? 'Usuario',
+                  'user2Id': null,
+                  'user2Name': null,
+                  'memberIds': [u2],
+                  'originMode': 'solo',
+                  'creatorUserId': u2,
+                  'activeCustodyRequest': null,
+                  'lastInteraction': nowIso,
+                }, SetOptions(merge: true));
+              } else if (u2 == currentUid && u1 != null && u1.isNotEmpty) {
+                await coupleRef.set({
+                  'user2Id': null,
+                  'user2Name': null,
+                  'memberIds': [u1],
+                  'originMode': 'solo',
+                  'creatorUserId': u1,
+                  'activeCustodyRequest': null,
+                  'lastInteraction': nowIso,
+                }, SetOptions(merge: true));
+              }
+            }
+          } catch (e) {
+            debugPrint('Aviso limpiando sala en deleteAccount: $e');
+          }
+        }
+
+        await userRef.delete();
+        try {
+          await _auth!.currentUser!.delete();
+        } catch (e) {
+          // Si FirebaseAuth rechazó el borrado, restaurar inmediatamente el documento del usuario
+          if (userBackup != null) {
+            try {
+              await userRef.set(userBackup);
+            } catch (_) {}
+          }
+          rethrow;
+        }
+      } else {
+        await _auth!.currentUser!.delete();
       }
-      await _auth!.currentUser!.delete();
     }
     await HomeWidgetService.clearPetWidget();
     _currentMockUser = null;

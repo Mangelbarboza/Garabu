@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:ui' as ui;
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/services/audio_service.dart';
 import '../../../core/theme/garabu_theme.dart';
@@ -92,6 +95,8 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
   String _capturedSpriteBase64 = '';
   String? _coopBannerText;
   Timer? _coopBannerTimer;
+  final Set<String> _blockedPetIds = {};
+  static const String _kBlockedPetsPrefKey = 'garabu_blocked_pets_v1';
 
   // Retos en vivo del Parquecito (solo juegos P2P, 0 Firebase en partida)
   final Map<String, _IncomingParkInvite> _incomingInvites = {};
@@ -104,7 +109,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
   ParkDuelSession? _activeDuelSession;
 
   int get _totalPeopleInRoom =>
-      _pets.values.fold<int>(0, (sum, p) => sum + max(1, p.onlineOwners));
+      _pets.values.fold<int>(0, (acc, p) => acc + max(1, p.onlineOwners));
 
   static const List<String> _parkDuel2v2Keys = [
     'p2p_2v2_hockey',
@@ -180,7 +185,8 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
     );
 
     _lastTickAt = DateTime.now();
-    _tickTimer = Timer.periodic(const Duration(milliseconds: 16), (_) => _onTick());
+    _resumeTickTimer();
+    _loadBlockedPets();
 
     // Suscripción en tiempo real a amistades y solicitudes para evitar inconsistencias entre dispositivos
     _friendsSub = ref
@@ -241,10 +247,14 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
             _spriteCaptureKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
         if (boundary == null) return '';
         final image = await boundary.toImage(pixelRatio: 1.0);
-        final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-        if (byteData == null) return '';
-        final encoded = base64Encode(byteData.buffer.asUint8List());
-        return encoded.length <= 85000 ? encoded : '';
+        try {
+          final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+          if (byteData == null) return '';
+          final encoded = base64Encode(byteData.buffer.asUint8List());
+          return encoded.length <= 85000 ? encoded : '';
+        } finally {
+          image.dispose();
+        }
       }()
           .timeout(const Duration(milliseconds: 1200), onTimeout: () => '');
 
@@ -253,6 +263,63 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
     } catch (_) {
       return _fallbackBodySprite();
     }
+  }
+
+  void _pauseTickTimer() {
+    _tickTimer?.cancel();
+    _tickTimer = null;
+  }
+
+  void _resumeTickTimer() {
+    if (!mounted || _activeDuelSession != null) return;
+    if (_tickTimer != null) return;
+    _lastTickAt = DateTime.now();
+    _tickTimer = Timer.periodic(const Duration(milliseconds: 16), (_) => _onTick());
+  }
+
+  Future<void> _loadBlockedPets() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = prefs.getStringList(_kBlockedPetsPrefKey) ?? const [];
+      if (mounted && list.isNotEmpty) {
+        setState(() => _blockedPetIds.addAll(list));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleBlockPet(String petId) async {
+    setState(() {
+      if (_blockedPetIds.contains(petId)) {
+        _blockedPetIds.remove(petId);
+      } else {
+        _blockedPetIds.add(petId);
+        _pets[petId]?.chatBubbles.clear();
+      }
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_kBlockedPetsPrefKey, _blockedPetIds.toList());
+    } catch (_) {}
+  }
+
+  Future<void> _reportParkPet(ParkPet target, String reason) async {
+    if (!_blockedPetIds.contains(target.id)) {
+      await _toggleBlockPet(target.id);
+    }
+    try {
+      if (Firebase.apps.isNotEmpty) {
+        await FirebaseFirestore.instance.collection('ugc_reports').add({
+          'reporterId': _myUserId,
+          'targetPetId': target.id,
+          'targetPetName': target.name,
+          'targetOwners': target.owners,
+          'source': 'park',
+          'reason': reason,
+          'lastChat': target.chatBubbles.map((b) => b.text).join(' | '),
+          'createdAt': DateTime.now().toUtc().toIso8601String(),
+        });
+      }
+    } catch (_) {}
   }
 
   void _showCoopNotice(String text) {
@@ -313,11 +380,17 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkClientAfk();
+      _resumeTickTimer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _pauseTickTimer();
     }
   }
 
   Future<void> _startParkConnection({int? preferredRoomNumber}) async {
     await _socket?.dispose();
+    if (!mounted) return;
     final me = _pets[widget.pet.id]!;
     _markParkActivity();
     setState(() {
@@ -481,7 +554,10 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
         final senderId = msg['senderId'] as String?;
         final text = msg['text'] as String?;
         final bubbleColor = (msg['bubbleColor'] as num?)?.toInt();
-        if (id != null && text != null && _pets.containsKey(id)) {
+        if (id != null &&
+            text != null &&
+            _pets.containsKey(id) &&
+            !_blockedPetIds.contains(id)) {
           setState(() {
             _pets[id]!.showChat(
               text,
@@ -765,6 +841,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
       duelRepo: ref.read(parkDuelRepositoryProvider),
     );
     _activeDuelSession = session;
+    _pauseTickTimer();
     ParkDuelBridge.stage(session);
 
     Navigator.of(context)
@@ -784,6 +861,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
         session.leave();
         _activeDuelSession = null;
       }
+      _resumeTickTimer();
     });
   }
 
@@ -828,6 +906,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
       duelRepo: ref.read(parkDuelRepositoryProvider),
     );
     _activeDuelSession = session;
+    _pauseTickTimer();
     ParkDuelBridge.stage(session);
 
     Navigator.of(context)
@@ -838,6 +917,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
         session.leave();
         _activeDuelSession = null;
       }
+      _resumeTickTimer();
       if (mounted) {
         ref
             .read(parkDuelRepositoryProvider)
@@ -1113,6 +1193,69 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
                     ),
                   ),
                 ],
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () async {
+                        final wasBlocked = _blockedPetIds.contains(target.id);
+                        await _toggleBlockPet(target.id);
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        if (mounted) {
+                          final s = ref.read(appStringsProvider);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                wasBlocked
+                                    ? s.tr('Mensajes de ${target.name} activados', 'Unmuted ${target.name}')
+                                    : s.tr('Silenciaste a ${target.name}', 'Muted ${target.name}'),
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      icon: Icon(
+                        _blockedPetIds.contains(target.id)
+                            ? Icons.volume_up_rounded
+                            : Icons.volume_off_rounded,
+                        size: 16,
+                        color: GarabuTheme.textSecondary,
+                      ),
+                      label: Text(
+                        _blockedPetIds.contains(target.id)
+                            ? ref.read(appStringsProvider).tr('Activar chat', 'Unmute')
+                            : ref.read(appStringsProvider).tr('Silenciar', 'Mute'),
+                        style: const TextStyle(fontSize: 12, color: GarabuTheme.textSecondary),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    TextButton.icon(
+                      onPressed: () async {
+                        final s = ref.read(appStringsProvider);
+                        await _reportParkPet(target, 'inappropriate_content');
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                s.tr(
+                                  'Reporte enviado y ${target.name} fue silenciado.',
+                                  'Report submitted and ${target.name} was muted.',
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.flag_outlined, size: 16, color: Color(0xFFD32F2F)),
+                      label: Text(
+                        ref.read(appStringsProvider).tr('Reportar', 'Report'),
+                        style: const TextStyle(fontSize: 12, color: Color(0xFFD32F2F)),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ],
           ),
@@ -1927,8 +2070,12 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
                       // Botón Concurso de moda justo a la par de la cantidad de jugadores
                       InkWell(
                         borderRadius: BorderRadius.circular(16),
-                        onTap: () {
+                        onTap: () async {
                           ref.read(audioServiceProvider).playTap();
+                          if (_capturedSpriteBase64.isEmpty) {
+                            _capturedSpriteBase64 = await _captureOwnPetSprite();
+                          }
+                          if (!context.mounted) return;
                           BeautyContestSheet.show(
                             context: context,
                             pet: widget.pet,
@@ -2513,7 +2660,7 @@ class _ParkScreenState extends ConsumerState<ParkScreen> with WidgetsBindingObse
             ),
           )
         // Hasta 2 globos de chat apilados (1 por cada miembro de la pareja con su propio color)
-        else if (pet.chatBubbles.isNotEmpty)
+        else if (pet.chatBubbles.isNotEmpty && !_blockedPetIds.contains(pet.id))
           Positioned(
             left: bubbleLeft,
             top: max(

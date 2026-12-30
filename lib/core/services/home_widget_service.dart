@@ -100,8 +100,19 @@ class HomeWidgetService {
     if (!force && sig == _lastSyncedSig) return;
     _lastSyncedSig = sig;
 
+    final uid = currentUserId ?? couple.user1Id;
+    final dq = couple.dailyQuestion;
+    final dqAnswers = dq?['answers'] as Map<String, dynamic>?;
+    final lastDqDate = (dq != null && dqAnswers != null && dqAnswers.keys.any((k) => k != uid))
+        ? ((dq['date'] as String?) ?? '')
+        : '';
+    final lastCustodyAt = (couple.activeCustodyRequest?['requestedAt'] as String?) ?? '';
+
     try {
       await _channel.invokeMethod<bool>('updateWidget', {
+        'petId': pet.id,
+        'coupleId': couple.id,
+        'userId': uid,
         'petName': pet.name,
         'streak': couple.streak,
         'streakLitDate': streakLitDate,
@@ -110,6 +121,15 @@ class HomeWidgetService {
         'thirst': pet.thirstPercent,
         'energy': pet.energyPercent,
         'happiness': pet.happinessPercent,
+        'hungerBase': pet.hungerValue,
+        'thirstBase': pet.thirstValue,
+        'energyBase': pet.energyValue,
+        'happinessBase': pet.happinessValue,
+        'lastFedAtMs': (pet.lastFedAt ?? pet.createdAt).millisecondsSinceEpoch,
+        'lastWateredAtMs': (pet.lastWateredAt ?? pet.createdAt).millisecondsSinceEpoch,
+        'lastPettedAtMs': (pet.lastPettedAt ?? pet.createdAt).millisecondsSinceEpoch,
+        'sleepStartedAtMs': pet.sleepStartedAt?.millisecondsSinceEpoch ?? 0,
+        'lastSleptAtMs': (pet.lastSleptAt ?? pet.createdAt).millisecondsSinceEpoch,
         'isSleeping': pet.isSleeping,
         'imageBytes': avatarBytes,
         'noteImageBytes': noteBytes,
@@ -117,6 +137,10 @@ class HomeWidgetService {
         'noteCaption': noteCaption,
         'noteExpiresAtMs': noteExpiresAtMs,
         'clearNote': noteBytes == null,
+        'lastSeenNoteAt': noteUpdatedAt,
+        'lastSeenLetterId': '',
+        'lastSeenDqDate': lastDqDate,
+        'lastSeenCustodyAt': lastCustodyAt,
       });
     } catch (_) {}
   }

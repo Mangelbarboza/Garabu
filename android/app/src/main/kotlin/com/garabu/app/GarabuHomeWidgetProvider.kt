@@ -25,6 +25,8 @@ class GarabuHomeWidgetProvider : AppWidgetProvider() {
         for (appWidgetId in appWidgetIds) {
             updateSingleWidget(context, appWidgetManager, appWidgetId)
         }
+        GarabuBackgroundSyncWorker.schedulePeriodic(context)
+        GarabuBackgroundSyncWorker.triggerImmediate(context)
     }
 
     companion object {
@@ -53,11 +55,66 @@ class GarabuHomeWidgetProvider : AppWidgetProvider() {
             val streak = prefs.getInt("streak", 1)
             val streakLitDate = prefs.getString("streak_lit_date", "") ?: ""
             val isStreakFrozen = prefs.getBoolean("is_streak_frozen", false)
-            val hunger = prefs.getInt("hunger", 100).coerceIn(0, 100)
-            val thirst = prefs.getInt("thirst", 100).coerceIn(0, 100)
-            val energy = prefs.getInt("energy", 100).coerceIn(0, 100)
-            val happiness = prefs.getInt("happiness", 100).coerceIn(0, 100)
             val isSleeping = prefs.getBoolean("is_sleeping", false)
+            val nowMs = System.currentTimeMillis()
+            val lastFedMs = prefs.getLong("last_fed_ms", 0L)
+            val lastWateredMs = prefs.getLong("last_watered_ms", 0L)
+            val lastPettedMs = prefs.getLong("last_petted_ms", 0L)
+            val sleepStartedMs = prefs.getLong("sleep_started_ms", 0L)
+            val lastSleptMs = prefs.getLong("last_slept_ms", 0L)
+
+            val hunger = if (lastFedMs > 0L) {
+                GarabuBackgroundSyncWorker.computeVitalPercent(
+                    prefs.getFloat("hunger_base", 1f).toDouble(),
+                    lastFedMs,
+                    nowMs,
+                    8.0,
+                    false
+                )
+            } else {
+                prefs.getInt("hunger", 100).coerceIn(0, 100)
+            }
+            val thirst = if (lastWateredMs > 0L) {
+                GarabuBackgroundSyncWorker.computeVitalPercent(
+                    prefs.getFloat("thirst_base", 1f).toDouble(),
+                    lastWateredMs,
+                    nowMs,
+                    6.0,
+                    false
+                )
+            } else {
+                prefs.getInt("thirst", 100).coerceIn(0, 100)
+            }
+            val happiness = if (lastPettedMs > 0L) {
+                GarabuBackgroundSyncWorker.computeVitalPercent(
+                    prefs.getFloat("happiness_base", 1f).toDouble(),
+                    lastPettedMs,
+                    nowMs,
+                    10.0,
+                    false
+                )
+            } else {
+                prefs.getInt("happiness", 100).coerceIn(0, 100)
+            }
+            val energy = if (isSleeping && sleepStartedMs > 0L) {
+                GarabuBackgroundSyncWorker.computeVitalPercent(
+                    prefs.getFloat("energy_base", 1f).toDouble(),
+                    sleepStartedMs,
+                    nowMs,
+                    7.5,
+                    true
+                )
+            } else if (!isSleeping && lastSleptMs > 0L) {
+                GarabuBackgroundSyncWorker.computeVitalPercent(
+                    prefs.getFloat("energy_base", 1f).toDouble(),
+                    lastSleptMs,
+                    nowMs,
+                    12.0,
+                    false
+                )
+            } else {
+                prefs.getInt("energy", 100).coerceIn(0, 100)
+            }
             val noteAuthor = prefs.getString("note_author", "") ?: ""
             val noteCaption = prefs.getString("note_caption", "") ?: ""
             val noteExpiresAtMs = prefs.getLong("note_expires_at_ms", 0L)

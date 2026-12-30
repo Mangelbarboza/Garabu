@@ -254,6 +254,7 @@ class P2PGameSession {
       }
 
       if (type == 'couple_waiting') {
+        _connectAttempts = 0;
         isHost = true;
         _setState(P2PConnectionState.waitingForPartner);
         unawaited(_publishWaitingInvite());
@@ -261,6 +262,7 @@ class P2PGameSession {
       }
 
       if (type == 'couple_matched') {
+        _connectAttempts = 0;
         isHost = decoded['isHost'] == true;
         _setState(P2PConnectionState.connected);
         if (isHost) {

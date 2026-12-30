@@ -18,7 +18,6 @@ dependencies:
   firebase_auth: ^5.1.0
   google_sign_in: ^6.2.2
   cloud_firestore: ^5.0.1
-  firebase_storage: ^12.0.1
 
   # UI & Utilities
   google_fonts: ^6.2.1
@@ -29,7 +28,6 @@ dependencies:
   flutter_local_notifications: ^18.0.1
   timezone: ^0.10.0
   audioplayers: ^6.1.0
-  flutter_webrtc: ^1.7.0
   web_socket_channel: ^3.0.1
   http: ^1.2.2
 

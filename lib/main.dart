@@ -182,8 +182,11 @@ class AppRouter extends ConsumerWidget {
           ),
           error: (e, _) => const LobbyScreen(),
           data: (couple) {
-            if (couple == null || couple.status == 'waiting_partner') {
+            if (couple == null) {
               return const LobbyScreen();
+            }
+            if (couple.status == 'waiting_partner') {
+              return LobbyScreen(initialWaitingCouple: couple);
             }
 
             // Si el usuario perdió acceso (custodia transferida, desvinculado o visita de 24h expirada)
@@ -209,9 +212,11 @@ class AppRouter extends ConsumerWidget {
               if (user.id == couple.user2Id) {
                 return ClothesCanvasScreen(couple: couple);
               } else {
+                // El creador ya guardó el cuerpo; mostrar pantalla de espera en vez de duplicar mascota
                 return BodyCanvasScreen(
                   couple: couple,
-                  petName: 'Nuestra Mascota',
+                  petName: 'tu Garabu',
+                  startWaitingForClothes: true,
                 );
               }
             }

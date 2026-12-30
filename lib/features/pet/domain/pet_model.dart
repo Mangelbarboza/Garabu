@@ -188,6 +188,7 @@ class PetModel {
   final DateTime? sleepStartedAt;
   final DateTime? lastSleptAt;
   final bool isSleeping;
+  final bool isArchivedPaused;
   final int level;
   final int experience;
   final double hungerValue;
@@ -246,6 +247,7 @@ class PetModel {
     this.sleepStartedAt,
     this.lastSleptAt,
     this.isSleeping = false,
+    this.isArchivedPaused = false,
     this.hungerValue = 1.0,
     this.thirstValue = 1.0,
     this.happinessValue = 1.0,
@@ -275,22 +277,25 @@ class PetModel {
     return backgroundUrl;
   }
 
-  /// Calcula horas efectivas de decaimiento aplicando desaceleración 3× mientras duerme.
+  /// Calcula horas efectivas de decaimiento aplicando desaceleración 3× mientras duerme (UTC-safe).
   double _effectiveVitalDecayHours(DateTime anchor, DateTime now) {
-    final totalHours = now.difference(anchor).inSeconds / 3600.0;
+    final aUtc = anchor.toUtc();
+    final nUtc = now.toUtc();
+    final totalHours = nUtc.difference(aUtc).inSeconds / 3600.0;
     if (totalHours <= 0) return 0.0;
     if (!isSleeping) return totalHours;
-    final sleepStart = sleepStartedAt;
-    if (sleepStart == null || !sleepStart.isAfter(anchor)) {
+    final sleepStart = sleepStartedAt?.toUtc();
+    if (sleepStart == null || !sleepStart.isAfter(aUtc)) {
       return totalHours / kSleepVitalSlowdownFactor;
     }
-    final awakeHours = (sleepStart.difference(anchor).inSeconds / 3600.0).clamp(0.0, totalHours);
+    final awakeHours = (sleepStart.difference(aUtc).inSeconds / 3600.0).clamp(0.0, totalHours);
     final asleepHours = (totalHours - awakeHours).clamp(0.0, totalHours);
     return awakeHours + (asleepHours / kSleepVitalSlowdownFactor);
   }
 
-  // Getters de salud y vitalidad normalizados (0.05 a 1.0) con cálculo continuo realista
+  // Getters de salud y vitalidad normalizados (0.05 a 1.0) con cálculo continuo realista y UTC-safe
   double hungerAt(DateTime now) {
+    if (isArchivedPaused) return hungerValue.clamp(0.05, 1.0);
     final anchor = lastFedAt ?? createdAt;
     final effHours = _effectiveVitalDecayHours(anchor, now);
     final lost = effHours / kHungerFullDecayHours;
@@ -298,32 +303,36 @@ class PetModel {
   }
 
   double thirstAt(DateTime now) {
+    if (isArchivedPaused) return thirstValue.clamp(0.05, 1.0);
     final anchor = lastWateredAt ?? createdAt;
     final effHours = _effectiveVitalDecayHours(anchor, now);
     final lost = effHours / kThirstFullDecayHours;
     return (thirstValue - lost).clamp(0.05, 1.0);
   }
 
-  /// Energía continua realista:
+  /// Energía continua realista (UTC-safe):
   /// - Despierto: aguanta 12h reales (100% → 0%, ~8.3%/hora) para llegar con sueño a la noche.
   /// - Dormido: recarga continuamente (+13.3%/hora, ~7.5h de 0% a 100%).
   double energyAt(DateTime now) {
+    if (isArchivedPaused) return energyValue.clamp(0.05, 1.0);
+    final nUtc = now.toUtc();
     if (isSleeping) {
-      final sleepTime = sleepStartedAt ?? createdAt;
-      final sleptHours = (now.difference(sleepTime).inSeconds / 3600.0).clamp(0.0, 48.0);
+      final sleepTime = (sleepStartedAt ?? createdAt).toUtc();
+      final sleptHours = (nUtc.difference(sleepTime).inSeconds / 3600.0).clamp(0.0, 48.0);
       final gained = sleptHours / kSleepFullRechargeHours;
       return (energyValue + gained).clamp(0.05, 1.0);
     } else {
-      final wakeTime = lastSleptAt ?? createdAt;
-      final awakeHours = (now.difference(wakeTime).inSeconds / 3600.0).clamp(0.0, 72.0);
+      final wakeTime = (lastSleptAt ?? createdAt).toUtc();
+      final awakeHours = (nUtc.difference(wakeTime).inSeconds / 3600.0).clamp(0.0, 72.0);
       final lost = awakeHours / kAwakeFullDecayHours;
       return (energyValue - lost).clamp(0.05, 1.0);
     }
   }
 
   double happinessAt(DateTime now) {
-    final anchor = lastPettedAt ?? createdAt;
-    final diffHours = now.difference(anchor).inSeconds / 3600.0;
+    if (isArchivedPaused) return happinessValue.clamp(0.05, 1.0);
+    final anchor = (lastPettedAt ?? createdAt).toUtc();
+    final diffHours = now.toUtc().difference(anchor).inSeconds / 3600.0;
     final lost = (diffHours > 0 ? diffHours : 0.0) / kHappinessFullDecayHours;
     return (happinessValue - lost).clamp(0.05, 1.0);
   }
@@ -372,18 +381,19 @@ class PetModel {
       'coins': coins,
       'level': level,
       'experience': experience,
-      'lastFedAt': lastFedAt?.toIso8601String(),
-      'lastWateredAt': lastWateredAt?.toIso8601String(),
-      'lastPettedAt': lastPettedAt?.toIso8601String(),
-      'sleepStartedAt': sleepStartedAt?.toIso8601String(),
-      'lastSleptAt': lastSleptAt?.toIso8601String(),
+      'lastFedAt': lastFedAt?.toUtc().toIso8601String(),
+      'lastWateredAt': lastWateredAt?.toUtc().toIso8601String(),
+      'lastPettedAt': lastPettedAt?.toUtc().toIso8601String(),
+      'sleepStartedAt': sleepStartedAt?.toUtc().toIso8601String(),
+      'lastSleptAt': lastSleptAt?.toUtc().toIso8601String(),
       'isSleeping': isSleeping,
+      'isArchivedPaused': isArchivedPaused,
       'hungerValue': hungerValue,
       'thirstValue': thirstValue,
       'happinessValue': happinessValue,
       'energyValue': energyValue,
-      'createdAt': createdAt.toIso8601String(),
-      'updatedAt': updatedAt.toIso8601String(),
+      'createdAt': createdAt.toUtc().toIso8601String(),
+      'updatedAt': updatedAt.toUtc().toIso8601String(),
     };
   }
 
@@ -484,6 +494,7 @@ class PetModel {
           ? DateTime.tryParse(map['lastSleptAt'])
           : null,
       isSleeping: map['isSleeping'] as bool? ?? false,
+      isArchivedPaused: map['isArchivedPaused'] as bool? ?? false,
       hungerValue: rawHungerValue,
       thirstValue: rawThirstValue,
       happinessValue: rawHappinessValue,
@@ -522,6 +533,7 @@ class PetModel {
     DateTime? sleepStartedAt,
     DateTime? lastSleptAt,
     bool? isSleeping,
+    bool? isArchivedPaused,
     double? hungerValue,
     double? thirstValue,
     double? happinessValue,
@@ -554,6 +566,7 @@ class PetModel {
       sleepStartedAt: sleepStartedAt ?? this.sleepStartedAt,
       lastSleptAt: lastSleptAt ?? this.lastSleptAt,
       isSleeping: isSleeping ?? this.isSleeping,
+      isArchivedPaused: isArchivedPaused ?? this.isArchivedPaused,
       hungerValue: hungerValue ?? this.hungerValue,
       thirstValue: thirstValue ?? this.thirstValue,
       happinessValue: happinessValue ?? this.happinessValue,

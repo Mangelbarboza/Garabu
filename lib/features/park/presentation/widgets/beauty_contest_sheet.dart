@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/l10n/app_strings.dart';
@@ -92,6 +94,7 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
   }
 
   Future<void> _loadContest() async {
+    if (!mounted) return;
     setState(() => _loading = true);
     final repo = ref.read(beautyContestRepositoryProvider);
     final config = await repo.getAdminConfig();
@@ -150,12 +153,61 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
     setState(() {
       _voteQueue.removeWhere((e) => e.petId == entry.petId);
     });
-    await ref.read(beautyContestRepositoryProvider).castVote(
-          weekId: _weekId,
-          entryPetId: entry.petId,
-          voterUid: widget.voterUid,
-          isLike: isLike,
+    try {
+      await ref.read(beautyContestRepositoryProvider).castVote(
+            weekId: _weekId,
+            entryPetId: entry.petId,
+            voterUid: widget.voterUid,
+            isLike: isLike,
+          );
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          if (!_voteQueue.any((e) => e.petId == entry.petId)) {
+            _voteQueue.insert(0, entry);
+          }
+        });
+        final s = ref.read(appStringsProvider);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              s.tr('No se pudo registrar el voto. Revisa tu conexión.', 'Could not save vote. Check your connection.'),
+            ),
+          ),
         );
+      }
+    }
+  }
+
+  Future<void> _onReportEntry(ContestEntry entry) async {
+    ref.read(audioServiceProvider).playTap();
+    setState(() {
+      _voteQueue.removeWhere((e) => e.petId == entry.petId);
+    });
+    try {
+      if (Firebase.apps.isNotEmpty) {
+        await FirebaseFirestore.instance.collection('ugc_reports').add({
+          'reporterId': widget.voterUid,
+          'targetPetId': entry.petId,
+          'targetPetName': entry.petName,
+          'targetOwners': entry.owners,
+          'weekId': _weekId,
+          'source': 'beauty_contest',
+          'reason': 'inappropriate_drawing',
+          'createdAt': DateTime.now().toUtc().toIso8601String(),
+        });
+      }
+    } catch (_) {}
+    if (mounted) {
+      final s = ref.read(appStringsProvider);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            s.tr('Reporte enviado. Gracias por mantener Garabu seguro.', 'Report sent. Thanks for keeping Garabu safe.'),
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _onSubmitPet() async {
@@ -567,6 +619,15 @@ class _BeautyContestSheetState extends ConsumerState<BeautyContestSheet> {
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 6),
+        TextButton.icon(
+          onPressed: () => _onReportEntry(current),
+          icon: const Icon(Icons.flag_outlined, size: 15, color: GarabuTheme.textSecondary),
+          label: Text(
+            s.tr('Reportar diseño', 'Report design'),
+            style: const TextStyle(fontSize: 11.5, color: GarabuTheme.textSecondary),
+          ),
         ),
       ],
     );

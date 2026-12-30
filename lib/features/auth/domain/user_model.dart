@@ -4,6 +4,11 @@ class UserModel {
   final String email;
   final int age;
   final String? coupleId;
+  // Guardería en Pausa: si un usuario soltero se une al Garabu de otra persona,
+  // su mascota personal queda guardada en pausa para poder recuperarla intacta después.
+  final String? archivedSoloCoupleId;
+  final String? archivedSoloPetId;
+  final String? archivedSoloPetName;
   final DateTime createdAt;
 
   const UserModel({
@@ -12,8 +17,14 @@ class UserModel {
     required this.email,
     required this.age,
     this.coupleId,
+    this.archivedSoloCoupleId,
+    this.archivedSoloPetId,
+    this.archivedSoloPetName,
     required this.createdAt,
   });
+
+  bool get hasArchivedSoloPet =>
+      archivedSoloCoupleId != null && archivedSoloCoupleId!.isNotEmpty;
 
   Map<String, dynamic> toMap() {
     return {
@@ -22,7 +33,10 @@ class UserModel {
       'email': email,
       'age': age,
       'coupleId': coupleId,
-      'createdAt': createdAt.toIso8601String(),
+      'archivedSoloCoupleId': archivedSoloCoupleId,
+      'archivedSoloPetId': archivedSoloPetId,
+      'archivedSoloPetName': archivedSoloPetName,
+      'createdAt': createdAt.toUtc().toIso8601String(),
     };
   }
 
@@ -32,10 +46,13 @@ class UserModel {
       name: map['name'] ?? '',
       email: map['email'] ?? '',
       age: (map['age'] as num?)?.toInt() ?? 18,
-      coupleId: map['coupleId'],
+      coupleId: map['coupleId'] as String?,
+      archivedSoloCoupleId: map['archivedSoloCoupleId'] as String?,
+      archivedSoloPetId: map['archivedSoloPetId'] as String?,
+      archivedSoloPetName: map['archivedSoloPetName'] as String?,
       createdAt: map['createdAt'] != null
-          ? DateTime.tryParse(map['createdAt']) ?? DateTime.now()
-          : DateTime.now(),
+          ? DateTime.tryParse(map['createdAt']) ?? DateTime.now().toUtc()
+          : DateTime.now().toUtc(),
     );
   }
 
@@ -45,6 +62,11 @@ class UserModel {
     String? email,
     int? age,
     String? coupleId,
+    bool clearCoupleId = false,
+    String? archivedSoloCoupleId,
+    String? archivedSoloPetId,
+    String? archivedSoloPetName,
+    bool clearArchivedSolo = false,
     DateTime? createdAt,
   }) {
     return UserModel(
@@ -52,7 +74,16 @@ class UserModel {
       name: name ?? this.name,
       email: email ?? this.email,
       age: age ?? this.age,
-      coupleId: coupleId ?? this.coupleId,
+      coupleId: clearCoupleId ? null : (coupleId ?? this.coupleId),
+      archivedSoloCoupleId: clearArchivedSolo
+          ? null
+          : (archivedSoloCoupleId ?? this.archivedSoloCoupleId),
+      archivedSoloPetId: clearArchivedSolo
+          ? null
+          : (archivedSoloPetId ?? this.archivedSoloPetId),
+      archivedSoloPetName: clearArchivedSolo
+          ? null
+          : (archivedSoloPetName ?? this.archivedSoloPetName),
       createdAt: createdAt ?? this.createdAt,
     );
   }

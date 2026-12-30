@@ -28,7 +28,8 @@ service cloud.firestore {
 
     function isGuestOfCoupleData(data) {
       return isSignedIn() &&
-        data.get('guestVisitUserId', null) == request.auth.uid;
+        data.get('guestVisitUserId', null) == request.auth.uid &&
+        data.get('guestVisitExpiresAtMs', 9999999999999) > request.time.toMillis();
     }
 
     function isMemberOfCoupleData(data) {
@@ -169,8 +170,12 @@ service cloud.firestore {
         allow read: if isSignedIn();
         allow create: if isSignedIn();
         allow update: if isSignedIn() &&
+          request.resource.data.get('petName', '') == resource.data.get('petName', '') &&
+          request.resource.data.get('spriteBase64', '') == resource.data.get('spriteBase64', '') &&
           request.resource.data.get('likes', 0) >= resource.data.get('likes', 0) &&
-          request.resource.data.get('dislikes', 0) >= resource.data.get('dislikes', 0);
+          request.resource.data.get('likes', 0) <= resource.data.get('likes', 0) + 1 &&
+          request.resource.data.get('dislikes', 0) >= resource.data.get('dislikes', 0) &&
+          request.resource.data.get('dislikes', 0) <= resource.data.get('dislikes', 0) + 1;
         allow delete: if false;
       }
 
@@ -180,6 +185,13 @@ service cloud.firestore {
           request.resource.data.get('voterUid', '') == request.auth.uid;
         allow update, delete: if false;
       }
+    }
+
+    // Reportes de moderación UGC (Parquecito y Concurso de Moda) exigidos por política Google Play.
+    match /ugc_reports/{reportId} {
+      allow create: if isSignedIn() &&
+        request.resource.data.get('reporterUid', '') == request.auth.uid;
+      allow read, update, delete: if isAdmin();
     }
 
     // Denegar cualquier otra colección o ruta no declarada explícitamente.

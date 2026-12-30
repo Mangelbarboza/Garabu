@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:garabu/core/l10n/app_strings.dart';
 import 'package:garabu/core/services/p2p_game_service.dart';
+import 'package:garabu/features/auth/domain/user_model.dart';
 import 'package:garabu/features/auth/presentation/auth_screen.dart';
 import 'package:garabu/features/lobby/data/lobby_repository.dart';
 import 'package:garabu/features/minigames/p2p_bingo_screen.dart';
@@ -436,6 +437,114 @@ void main() {
       expect(scoreForDiscoPiece(piece: pTop, bonusCenter: bonus, bonusRadius: 0.135, bonusMultiplier: 2), 1);
       expect(scoreForDiscoPiece(piece: pBot, bonusCenter: bonus, bonusRadius: 0.135, bonusMultiplier: 2), 0);
       expect(scoreForDiscoPiece(piece: p2x, bonusCenter: bonus, bonusRadius: 0.135, bonusMultiplier: 2), 2);
+    });
+  });
+
+  group('RC9 Senior QA — Guardería en Pausa, UTC y Concurso Año Nuevo', () {
+    test('UserModel persiste y limpia datos de Guardería en Pausa', () {
+      final base = UserModel(
+        id: 'u_solo',
+        name: 'Angel',
+        age: 24,
+        email: 'angel@garabu.app',
+        coupleId: 'solo_couple_1',
+        createdAt: DateTime.utc(2026, 12, 1),
+      );
+      expect(base.hasArchivedSoloPet, isFalse);
+
+      final archived = base.copyWith(
+        coupleId: 'shared_couple_2',
+        archivedSoloCoupleId: 'solo_couple_1',
+        archivedSoloPetId: 'pet_solo_1',
+        archivedSoloPetName: 'Mochi',
+      );
+      expect(archived.hasArchivedSoloPet, isTrue);
+
+      final roundTrip = UserModel.fromMap(archived.toMap(), archived.id);
+      expect(roundTrip.coupleId, 'shared_couple_2');
+      expect(roundTrip.archivedSoloCoupleId, 'solo_couple_1');
+      expect(roundTrip.archivedSoloPetId, 'pet_solo_1');
+      expect(roundTrip.archivedSoloPetName, 'Mochi');
+      expect(roundTrip.hasArchivedSoloPet, isTrue);
+
+      final restored = roundTrip.copyWith(
+        coupleId: roundTrip.archivedSoloCoupleId,
+        clearArchivedSolo: true,
+      );
+      expect(restored.coupleId, 'solo_couple_1');
+      expect(restored.hasArchivedSoloPet, isFalse);
+    });
+
+    test('PetModel.isArchivedPaused congela totalmente el desgaste de vitales', () {
+      final t0 = DateTime.utc(2026, 12, 1, 12, 0);
+      final tLater = t0.add(const Duration(days: 15));
+      final paused = PetModel(
+        id: 'pet_paused',
+        coupleId: 'solo_c1',
+        name: 'Mochi',
+        bodyImageUrl: '',
+        eyesConfig: testEyes,
+        hungerValue: 0.82,
+        thirstValue: 0.74,
+        energyValue: 0.91,
+        happinessValue: 0.88,
+        lastFedAt: t0,
+        lastWateredAt: t0,
+        lastSleptAt: t0,
+        lastPettedAt: t0,
+        isArchivedPaused: true,
+        createdAt: t0,
+        updatedAt: t0,
+      );
+
+      expect(paused.hungerAt(tLater), closeTo(0.82, 0.0001));
+      expect(paused.thirstAt(tLater), closeTo(0.74, 0.0001));
+      expect(paused.energyAt(tLater), closeTo(0.91, 0.0001));
+      expect(paused.happinessAt(tLater), closeTo(0.88, 0.0001));
+
+      final mapRoundTrip = PetModel.fromMap(paused.toMap(), paused.id);
+      expect(mapRoundTrip.isArchivedPaused, isTrue);
+      expect(mapRoundTrip.hungerAt(tLater), closeTo(0.82, 0.0001));
+    });
+
+    test('PetModel calcula vitales en UTC de forma idéntica sin desfase de zona horaria', () {
+      final utcAnchor = DateTime.utc(2026, 12, 29, 18, 0);
+      final pet = PetModel(
+        id: 'pet_utc',
+        coupleId: 'c_utc',
+        name: 'Toby',
+        bodyImageUrl: '',
+        eyesConfig: testEyes,
+        hungerValue: 1.0,
+        thirstValue: 1.0,
+        energyValue: 1.0,
+        happinessValue: 1.0,
+        lastFedAt: utcAnchor,
+        lastWateredAt: utcAnchor,
+        lastSleptAt: utcAnchor,
+        lastPettedAt: utcAnchor,
+        createdAt: utcAnchor,
+        updatedAt: utcAnchor,
+      );
+
+      final checkUtc = utcAnchor.add(const Duration(hours: 6));
+      final checkLocal = checkUtc.toLocal();
+      expect(pet.hungerAt(checkUtc), closeTo(pet.hungerAt(checkLocal), 0.0001));
+      expect(pet.thirstAt(checkUtc), closeTo(pet.thirstAt(checkLocal), 0.0001));
+      expect(pet.energyAt(checkUtc), closeTo(pet.energyAt(checkLocal), 0.0001));
+      expect(pet.happinessAt(checkUtc), closeTo(pet.happinessAt(checkLocal), 0.0001));
+    });
+
+    test('BeautyContestRepository.weekIdFor no divide el concurso al cruzar Año Nuevo', () {
+      // Lunes 28 Dic 2026 (mediodía UTC-6 = 18:00 UTC) .. Domingo 3 Ene 2027 (6 PM UTC-6 = 00:00 UTC del 4 Ene)
+      final dec31 = DateTime.utc(2026, 12, 31, 18, 0);
+      final jan01 = DateTime.utc(2027, 1, 1, 18, 0);
+      final jan03Evening = DateTime.utc(2027, 1, 3, 23, 0); // 5 PM UTC-6
+
+      expect(BeautyContestRepository.weekIdFor(dec31), '2026-12-28');
+      expect(BeautyContestRepository.weekIdFor(jan01), '2026-12-28');
+      expect(BeautyContestRepository.weekIdFor(jan03Evening), '2026-12-28');
+      expect(BeautyContestRepository.previousWeekIdFor(jan01), '2026-12-21');
     });
   });
 }

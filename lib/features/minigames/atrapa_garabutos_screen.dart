@@ -395,6 +395,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
     final s = ref.read(appStringsProvider);
 
     final offlineNotifier = ValueNotifier<bool>(false);
+    bool notifierDisposed = false;
     unawaited(
       ref
           .read(offlineSyncServiceProvider)
@@ -414,11 +415,18 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
               createdAt: DateTime.now(),
             ),
           )
-          .then((savedOffline) => offlineNotifier.value = savedOffline)
+          .then((savedOffline) {
+            if (!notifierDisposed) offlineNotifier.value = savedOffline;
+            return savedOffline;
+          })
           .catchError((_) => false),
     );
 
-    if (!mounted) return;
+    if (!mounted) {
+      notifierDisposed = true;
+      offlineNotifier.dispose();
+      return;
+    }
 
     final u1 = widget.couple?.user1Name ?? s.tr('Jugador 1', 'Player 1');
     final u2 = widget.couple?.user2Name ?? s.tr('Pareja', 'Partner');
@@ -599,6 +607,7 @@ class _AtrapaGarabutosScreenState extends ConsumerState<AtrapaGarabutosScreen>
         ],
       ),
     );
+    notifierDisposed = true;
     offlineNotifier.dispose();
   }
 

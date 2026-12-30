@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../l10n/app_strings.dart';
 
 const garabuPrivacyText = '''Garabu — Política de privacidad
-Tropic Code · Actualizada el 16 de diciembre de 2026
+Tropic Code · Actualizada el 29 de diciembre de 2026
 Contacto: Angelbarbozareyes29@gmail.com
 
 Garabu es un juego de mascota virtual para personas de 13 años en adelante (16 años en regiones donde la ley exija mayor edad de consentimiento digital). Es gratuito y no muestra anuncios de terceros.
@@ -14,8 +14,7 @@ Guardamos en Cloud Firestore la sala compartida o individual, códigos de invita
 
 Servicios en tiempo real y terceros
 • Google Firebase (Authentication y Cloud Firestore): almacenamiento y sincronización cifrados en tránsito.
-• Servidor del Parquecito Comunal (Render, WebSocket TLS): retransmite en memoria tu posición, mensajes de chat temporales y duelos en vivo mientras estás dentro del parque; estos mensajes de chat no se guardan de forma permanente.
-• Conexiones P2P (WebRTC / STUN-TURN): se usan para minijuegos en vivo de baja latencia entre jugadores.
+• Servidor en tiempo real (Render, WebSocket TLS): retransmite en memoria tu posición en el Parquecito Comunal, burbujas de chat temporales y partidas multijugador en vivo de baja latencia; el chat del parque no se guarda de forma permanente.
 No vendemos tus datos ni los usamos para publicidad. La aplicación no solicita acceso a ubicación, contactos, cámara ni micrófono.
 
 Conservación y eliminación
@@ -27,7 +26,7 @@ Puedes editar los contenidos de tu mascota, cerrar sesión, desactivar notificac
 ''';
 
 const garabuPrivacyTextEn = '''Garabu — Privacy Policy
-Tropic Code · Updated December 16, 2026
+Tropic Code · Updated December 29, 2026
 Contact: Angelbarbozareyes29@gmail.com
 
 Garabu is a virtual pet app for users aged 13 and older (16+ where required by local digital consent laws). It is free to play and contains no third-party ads.
@@ -38,8 +37,7 @@ We store your solo or couple room, invite codes, pet/garment/fruit/background dr
 
 Real-Time & Third-Party Services
 • Google Firebase (Authentication & Cloud Firestore): encrypted-in-transit auth and database storage.
-• Communal Park Server (Render, TLS WebSocket): relays in-memory pet movement, temporary chat bubbles, and live duels while you are inside the park; park chat is ephemeral and not stored permanently.
-• Peer-to-Peer Connections (WebRTC / STUN-TURN): used for low-latency live minigames.
+• Real-Time Server (Render, TLS WebSocket): relays in-memory park movement, temporary chat bubbles, and low-latency live multiplayer matches; park chat is ephemeral and not stored permanently.
 We never sell your data or use it for advertising. Garabu does not request access to your location, contacts, camera, or microphone.
 
 Retention & Account Deletion

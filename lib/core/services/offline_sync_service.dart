@@ -174,13 +174,15 @@ class OfflineSyncService {
     }
   }
 
+  static bool _isSyncing = false;
+
   Future<void> enqueueReward(PendingSoloReward reward) async {
     final current = await loadPendingRewards();
     current.add(reward);
     await _savePendingRewards(current);
   }
 
-  /// Guarda las recompensas de un minijuego solitario.
+  /// Guarda las recompensas de un minijuego solitario o práctica offline.
   /// Devuelve `true` si se guardó en cola sin conexión, o `false` si se sincronizó al instante.
   Future<bool> submitSoloGameReward({
     required PetRepository petRepo,
@@ -193,80 +195,112 @@ class OfflineSyncService {
       return true;
     }
 
+    // Paso 1: acreditar monedas + EXP primero (si esto tiene éxito, JAMÁS volver a encolar monedas)
     try {
-      await _applyRewardToCloud(
-        petRepo: petRepo,
-        lobbyRepo: lobbyRepo,
-        reward: reward,
-      ).timeout(const Duration(seconds: 5));
-      return false;
+      await petRepo
+          .applyMinigameOutcome(
+            petId: reward.petId,
+            coinsDelta: reward.coins,
+            expDelta: reward.exp,
+          )
+          .timeout(const Duration(seconds: 6));
     } catch (e) {
-      debugPrint('Fallo al sincronizar recompensa, guardando offline: $e');
+      debugPrint('Fallo al acreditar monedas en nube, guardando offline: $e');
       await enqueueReward(reward);
       return true;
     }
-  }
 
-  Future<void> _applyRewardToCloud({
-    required PetRepository petRepo,
-    required LobbyRepository lobbyRepo,
-    required PendingSoloReward reward,
-  }) async {
-    // Una sola escritura optimizada: monedas + EXP + desgaste realista (-15% comida/agua/sueño) + bienestar (+25%)
-    await petRepo.applyMinigameOutcome(
-      petId: reward.petId,
-      coinsDelta: reward.coins,
-      expDelta: reward.exp,
-    );
-
-    if (reward.coupleId != null && reward.userId != null) {
-      await lobbyRepo.recordGameScore(
-        coupleId: reward.coupleId!,
-        gameKey: reward.gameKey,
-        userId: reward.userId!,
-        score: reward.score,
-      );
-      if (reward.extraRecordKey != null && reward.extraRecordValue != null) {
-        await lobbyRepo.recordGameScore(
-          coupleId: reward.coupleId!,
-          gameKey: reward.extraRecordKey!,
-          userId: reward.userId!,
-          score: reward.extraRecordValue!,
-        );
+    // Paso 2: récords best-effort (si falla, no duplica monedas)
+    try {
+      if (reward.coupleId != null && reward.userId != null) {
+        await lobbyRepo
+            .recordGameScore(
+              coupleId: reward.coupleId!,
+              gameKey: reward.gameKey,
+              userId: reward.userId!,
+              score: reward.score,
+            )
+            .timeout(const Duration(seconds: 5));
+        if (reward.extraRecordKey != null && reward.extraRecordValue != null) {
+          await lobbyRepo
+              .recordGameScore(
+                coupleId: reward.coupleId!,
+                gameKey: reward.extraRecordKey!,
+                userId: reward.userId!,
+                score: reward.extraRecordValue!,
+              )
+              .timeout(const Duration(seconds: 5));
+        }
       }
+    } catch (e) {
+      debugPrint('Aviso guardando récord de juego: $e');
     }
+    return false;
   }
 
-  /// Sincroniza todas las recompensas pendientes acumuladas sin conexión.
+  /// Sincroniza todas las recompensas pendientes acumuladas sin conexión (protegido con mutex).
   /// Devuelve la cantidad total de monedas sincronizadas.
   Future<int> syncPendingRewards({
     required PetRepository petRepo,
     required LobbyRepository lobbyRepo,
   }) async {
+    if (_isSyncing) return 0;
     final isOnline = await checkIsOnline();
     if (!isOnline) return 0;
 
-    final pending = await loadPendingRewards();
-    if (pending.isEmpty) return 0;
+    _isSyncing = true;
+    try {
+      final pending = await loadPendingRewards();
+      if (pending.isEmpty) return 0;
 
-    int syncedCoins = 0;
-    final remaining = <PendingSoloReward>[];
+      int syncedCoins = 0;
+      final syncedTimestamps = <String>{};
 
-    for (final reward in pending) {
-      try {
-        await _applyRewardToCloud(
-          petRepo: petRepo,
-          lobbyRepo: lobbyRepo,
-          reward: reward,
-        );
-        syncedCoins += reward.coins;
-      } catch (e) {
-        debugPrint('No se pudo sincronizar recompensa pendiente: $e');
-        remaining.add(reward);
+      for (final reward in pending) {
+        try {
+          await petRepo
+              .applyMinigameOutcome(
+                petId: reward.petId,
+                coinsDelta: reward.coins,
+                expDelta: reward.exp,
+              )
+              .timeout(const Duration(seconds: 6));
+          syncedCoins += reward.coins;
+          syncedTimestamps.add(reward.createdAt.toIso8601String());
+
+          // Récords best-effort (ya acreditadas las monedas)
+          if (reward.coupleId != null && reward.userId != null) {
+            try {
+              await lobbyRepo.recordGameScore(
+                coupleId: reward.coupleId!,
+                gameKey: reward.gameKey,
+                userId: reward.userId!,
+                score: reward.score,
+              );
+              if (reward.extraRecordKey != null && reward.extraRecordValue != null) {
+                await lobbyRepo.recordGameScore(
+                  coupleId: reward.coupleId!,
+                  gameKey: reward.extraRecordKey!,
+                  userId: reward.userId!,
+                  score: reward.extraRecordValue!,
+                );
+              }
+            } catch (_) {}
+          }
+        } catch (e) {
+          debugPrint('No se pudo sincronizar recompensa pendiente: $e');
+        }
       }
-    }
 
-    await _savePendingRewards(remaining);
-    return syncedCoins;
+      // Re-leer la cola actual para no borrar recompensas nuevas encoladas mientras sincronizábamos
+      final latestQueue = await loadPendingRewards();
+      final remaining = latestQueue
+          .where((r) => !syncedTimestamps.contains(r.createdAt.toIso8601String()))
+          .toList();
+      await _savePendingRewards(remaining);
+      return syncedCoins;
+    } finally {
+      _isSyncing = false;
+    }
   }
 }
